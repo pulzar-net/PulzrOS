@@ -26,6 +26,8 @@ const COMMON_PORTS = [21, 22, 23, 53, 80, 81, 443, 554, 1883, 1900, 5000, 6668, 
 // /tmp is RAM: one capture at a time, and a ceiling on what it may hold.
 const CAPTURE_MAX_PACKETS = 10000;
 const CAPTURE_MAX_SECONDS = 600;
+// Bytes kept of each packet: whole frames on an Ethernet or Wi-Fi LAN.
+const SNAPLEN = 2048;
 
 clamp = (n, lo, hi) => n < lo ? lo : (n > hi ? hi : n);
 
@@ -144,15 +146,23 @@ captureStart = function(args, s) {
         push(expr, args.protocol);
     }
     const seconds = clamp(int(args.seconds ?? 60), 5, CAPTURE_MAX_SECONDS);
-    const packets = clamp(int(args.packets ?? 5000), 10, CAPTURE_MAX_PACKETS);
+    // /tmp is RAM, and on a small router (the Opal has about 24 MB free idle)
+    // a capture must leave room for everything else, a firmware update's
+    // handoff above all: at most a quarter of what is available now, and none
+    // below 32 MB.
+    const avail = int(match(readfile('/proc/meminfo') ?? '', /MemAvailable:\s+([0-9]+) kB/)?.[1] ?? 0) * 1024;
+    if (avail < 32 * 1024 * 1024)
+        return { error: sprintf('Only %d MB of memory is free; a capture needs 32.', avail / 1048576) };
+    const fits = int(avail / 4 / SNAPLEN);
+    const packets = clamp(int(args.packets ?? 5000), 10, fits < CAPTURE_MAX_PACKETS ? fits : CAPTURE_MAX_PACKETS);
     const id = auth.randomHex(4);
     const dir = captureDir(id);
     system(['/bin/mkdir', '-p', dir]);
     const filter = join(' and ', expr);
     auth.writeJson(dir + '/meta.json', { id: id, interface: iface, filter: filter || null, seconds: seconds,
                                          packets: packets, started: auth.now(), by: s.subject });
-    const tcpdump = sprintf("tcpdump -i %s -nn -s 2048 -U -c %d -w %s/capture.pcap%s",
-                            auth.shellQuote(iface), packets, dir, filter ? ' ' + auth.shellQuote(filter) : '');
+    const tcpdump = sprintf("tcpdump -i %s -nn -s %d -U -c %d -w %s/capture.pcap%s",
+                            auth.shellQuote(iface), SNAPLEN, packets, dir, filter ? ' ' + auth.shellQuote(filter) : '');
     // Stopped by its packet count, by `seconds`, or by capture_stop.
     const script = sprintf("(%s 2>%s/stderr & p=$!; echo $p > %s/pid; (sleep %d; kill $p 2>/dev/null) & wait $p; touch %s/done) </dev/null >/dev/null 2>&1 &",
                            tcpdump, dir, dir, seconds, dir);
