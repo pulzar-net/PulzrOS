@@ -17,8 +17,8 @@ ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 FIRMWARE="${ROOT_DIR}/feed/pulzr-base/files/usr/sbin/pulzr-firmware"
 fail=0
 
-run_case() {   # <name> <MemAvailable kB before> <after stopping kB> [bad]
-    local name="$1" before="$2" after="$3" bad="${4:-}"
+run_case() {   # <name> <MemAvailable kB before> <after stopping kB> [bad] [after the board's hook kB]
+    local name="$1" before="$2" after="$3" bad="${4:-}" hooked="${5:-}"
     local box; box="$(mktemp -d)"
     local stubs="${box}/bin" initd="${box}/init.d"
     mkdir -p "${stubs}" "${initd}" "${box}/tmp" "${box}/overlay"
@@ -38,7 +38,15 @@ run_case() {   # <name> <MemAvailable kB before> <after stopping kB> [bad]
         chmod +x "${initd}/${s}"
     done
 
+    # The board's hook, when the case has one: it frees memory, and says so.
+    if [ -n "${hooked}" ]; then
+        printf '#!/bin/sh\necho "hook $1" >> "%s/actions"\n[ "$1" = free ] && printf "MemAvailable:   %s kB\\n" > "%s/meminfo"\nexit 0\n' \
+            "${box}" "${hooked}" "${box}" > "${box}/handoff-free"
+        chmod +x "${box}/handoff-free"
+    fi
+
     sed -e 's|^\. /etc/pulzr/board.conf|:|' \
+        -e "s|/usr/libexec/pulzr/handoff-free|${box}/handoff-free|" \
         -e "s|^JOURNAL_DIR=.*|JOURNAL_DIR=${box}/journal|" \
         -e "s|/usr/sbin/pulzr-legacy back|:|" \
         -e "s|/proc/meminfo|${box}/meminfo|g" \
@@ -77,6 +85,31 @@ box="$(run_case tight 3000 20000 | tail -n1)"
 check tight "[ -f '${box}/flashed' ]" "not flashed after stopping services"
 check tight "grep -q 'dnsmasq stop' '${box}/actions' && grep -q 'wpad stop' '${box}/actions'" "services not stopped"
 check tight "! grep -qE '^(log|network) ' '${box}/actions'" "log or network was stopped"
+rm -rf "${box}"
+
+# Roomy with a hook: the hook is not asked, since nothing needs freeing.
+box="$(run_case roomy-hook 20000 20000 '' 30000 | tail -n1)"
+check roomy-hook "[ -f '${box}/flashed' ]" "not flashed"
+check roomy-hook "! grep -q '^hook' '${box}/actions'" "the board's hook ran with memory to spare"
+rm -rf "${box}"
+
+# Short with the services stopped, enough once the board frees its share (the
+# GL-SFT1200's Wi-Fi driver): flashed, and the journal on the flash says how
+# much there was before the copy, for a gateway that hangs after it.
+box="$(run_case freed 3000 10000 '' 25000 | tail -n1)"
+check freed "[ -f '${box}/flashed' ]" "not flashed after the board freed memory"
+check freed "grep -q '^hook free' '${box}/actions' && ! grep -q '^hook restore' '${box}/actions'" "the hook was not asked to free, or was asked to restore"
+check freed "grep -q '^handoff_available_mb=24$' '${box}/journal/journal'" "the journal lacks the memory before the copy"
+check freed "grep -q '^handoff_reserve_mb=16$' '${box}/journal/journal'" "the journal lacks the reserve"
+rm -rf "${box}"
+
+# Still short after the board's share: nothing flashed, and the board gets
+# its share back (its Wi-Fi uplink) before the services start again.
+box="$(run_case freed-short 3000 10000 '' 12000 | tail -n1)"
+check freed-short "[ ! -f '${box}/flashed' ]" "flashed without the memory for it"
+check freed-short "grep -q '^hook restore' '${box}/actions'" "the board's share was not given back"
+check freed-short "[ \"\$(grep -n -E '^(hook restore|dnsmasq start)' '${box}/actions' | head -n1 | cut -d: -f2)\" = 'hook restore' ]" "services started before the board's Wi-Fi"
+check freed-short "grep -q '^reason=Not enough memory' '${box}/journal/journal'" "no reason in the journal"
 rm -rf "${box}"
 
 # Still short: nothing flashed, services started again, the journal says why.

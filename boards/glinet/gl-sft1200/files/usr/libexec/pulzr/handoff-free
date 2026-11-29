@@ -1,0 +1,36 @@
+#!/bin/sh
+#
+# Memory for an upgrade, from the radios: called by pulzr-firmware handoff
+# once the services are stopped and the image still does not fit beside the
+# 16 MB the upgrade keeps for itself.
+#
+#   handoff-free free      take the Wi-Fi down and unload siwifi
+#   handoff-free restore   load it again and bring the Wi-Fi back up
+#
+# siwifi holds ~13 MB (the LMAC's RX and TX buffers, both radios): 39 MB
+# available with the services stopped became 52 MB without it, on the bench
+# Opal. The image is already on the gateway by then, so the Wi-Fi uplink is
+# not needed again unless nothing is flashed, which is what restore is for.
+# The phys come back renumbered (phy0/phy1 become phy2/phy3); netifd names
+# the stations from them, and nothing here keeps the old names.
+
+MODULES_DOWN="sf16a18_fmac sf16a18_rf startcore"
+MODULES_UP="startcore sf16a18_rf sf16a18_fmac"
+
+case "$1" in
+free)
+    wifi down >/dev/null 2>&1
+    sleep 2
+    for m in ${MODULES_DOWN}; do rmmod "${m}" >/dev/null 2>&1; done
+    ;;
+restore)
+    for m in ${MODULES_UP}; do modprobe "${m}" >/dev/null 2>&1; done
+    sleep 3
+    wifi up >/dev/null 2>&1
+    ;;
+*)
+    echo "usage: handoff-free free|restore" >&2
+    exit 2
+    ;;
+esac
+exit 0

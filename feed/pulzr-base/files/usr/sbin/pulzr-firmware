@@ -276,8 +276,18 @@ handoff)
     mode="${3:-copy}"
     staged=/tmp/pulzr-firmware.img
     stopped=/tmp/.pulzr-handoff.stopped
-    # What the kernel and sysupgrade's own stage keep beside the image.
-    reserve=$((4 * 1024 * 1024))
+    # What the kernel and sysupgrade's own stage need beside the image: its
+    # RAM root, the flash writes' buffers and the programs it runs, none of
+    # which /tmp's copy of the image can give back. 4 MB was not enough: on
+    # Cigar Curer (GL-SFT1200, 115 MB) the check passed with a 20.8 MB rc.18
+    # image and userspace hung until a power cycle (job 28, 29 Nov 2026).
+    reserve=$((16 * 1024 * 1024))
+    # A board can give back more than the services do: the GL-SFT1200's
+    # unloads its Wi-Fi driver, which holds ~13 MB (measured on the bench).
+    # Called with `free` only when memory is still short, and `restore` when
+    # nothing is flashed after all.
+    free_hook=/usr/libexec/pulzr/handoff-free
+    freed=''
     [ -s "${image}" ] || { log "handoff: no such image: ${image}"; exit 1; }
     want="$(get target_sha256 2>/dev/null)"
     size="$(wc -c < "${image}")"
@@ -290,6 +300,8 @@ handoff)
         log "handoff: ${why}; nothing flashed"
         rm -f "${staged}"
         [ "${mode}" = move ] && rm -f "${image}"
+        # The board's first, so a Wi-Fi uplink is there for the services.
+        [ -n "${freed}" ] && "${free_hook}" restore >/dev/null 2>&1
         [ -f "${stopped}" ] && while read -r service; do
             "/etc/init.d/${service}" start >/dev/null 2>&1
         done < "${stopped}"
@@ -307,8 +319,20 @@ handoff)
     sync; echo 3 > /proc/sys/vm/drop_caches 2>/dev/null
     log "handoff: stopped $(wc -l < "${stopped}") services for the upgrade"
 
+    if [ "$(available)" -lt $((size + reserve)) ] && [ -x "${free_hook}" ]; then
+        freed=1
+        "${free_hook}" free >/dev/null 2>&1
+        sync; echo 3 > /proc/sys/vm/drop_caches 2>/dev/null
+        log "handoff: the board freed what it could"
+    fi
+
+    # On the flash before the copy: a gateway that hangs after this is
+    # power-cycled with its RAM log gone, and this says how close it was.
+    set_keys "handoff_at=$(now)" "handoff_image_mb=$((size / 1048576))" \
+        "handoff_available_mb=$(( $(available) / 1048576 ))" "handoff_reserve_mb=$((reserve / 1048576))"
+
     [ "$(available)" -ge $((size + reserve)) ] \
-        || give_up "Not enough memory to upgrade: $((size / 1048576)) MB image, $(( $(available) / 1048576 )) MB of memory with services stopped"
+        || give_up "Not enough memory to upgrade: $((size / 1048576)) MB image and $((reserve / 1048576)) MB for the upgrade, $(( $(available) / 1048576 )) MB of memory with services stopped"
 
     cp "${image}" "${staged}" || give_up "Could not copy the image into memory."
     if [ -n "${want}" ] && [ "$(digest "${staged}")" != "${want}" ]; then
