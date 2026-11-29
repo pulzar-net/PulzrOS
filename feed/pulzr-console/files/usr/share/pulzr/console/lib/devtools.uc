@@ -148,11 +148,11 @@ captureStart = function(args, s) {
     const seconds = clamp(int(args.seconds ?? 60), 5, CAPTURE_MAX_SECONDS);
     // /tmp is RAM, and on a small router (the Opal has about 24 MB free idle)
     // a capture must leave room for everything else, a firmware update's
-    // handoff above all: at most a quarter of what is available now, and none
-    // below 32 MB.
+    // handoff above all: at most a quarter of what is available now (about
+    // 6 MB, 3,000 full packets, on an idle Opal), and none below 16 MB.
     const avail = int(match(readfile('/proc/meminfo') ?? '', /MemAvailable:\s+([0-9]+) kB/)?.[1] ?? 0) * 1024;
-    if (avail < 32 * 1024 * 1024)
-        return { error: sprintf('Only %d MB of memory is free; a capture needs 32.', avail / 1048576) };
+    if (avail < 16 * 1024 * 1024)
+        return { error: sprintf('Only %d MB of memory is free; a capture needs 16.', avail / 1048576) };
     const fits = int(avail / 4 / SNAPLEN);
     const packets = clamp(int(args.packets ?? 5000), 10, fits < CAPTURE_MAX_PACKETS ? fits : CAPTURE_MAX_PACKETS);
     const id = auth.randomHex(4);

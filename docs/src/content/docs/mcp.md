@@ -57,7 +57,7 @@ The device tools:
 | `device_request` | One request to a LAN device exactly as its codec makes one (`ip.http`, `ip.tcp`, `ip.udp`), through pulzr-edge-ip, only to an address on the LAN |
 | `fetch_device_page` | A device's web page or API over HTTP, as text |
 | `scan_device_ports` | Which TCP ports a device accepts, and what each says first |
-| `capture_start`, `capture_stop`, `captures`, `capture_read`, `capture_pcap`, `capture_delete` | tcpdump on the LAN by device, port and protocol, up to 600 s and 10,000 packets, one at a time, and never more than a quarter of the memory free when it starts (none below 32 MB, so a firmware update always has room); read as text or taken as a pcap |
+| `capture_start`, `capture_stop`, `captures`, `capture_read`, `capture_pcap`, `capture_delete` | tcpdump on the LAN by device, port and protocol, up to 600 s and 10,000 packets, one at a time, and never more than a quarter of the memory free when it starts (none below 16 MB, so a firmware update keeps its room); read as text or taken as a pcap |
 | `shell` | A command in the root shell, up to 120 s, where the gateway gives one |
 
 **Network > Captures** in the console starts, reads and downloads the same
