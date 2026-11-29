@@ -1,5 +1,5 @@
 import { lazy, useState, type ReactNode } from 'react';
-import { Navigate, Route, Routes, useLocation } from 'react-router-dom';
+import { Navigate, Route, Routes, useLocation } from 'react-router';
 import { useQuery } from '@tanstack/react-query';
 import { useSession } from '@/contexts/SessionContext';
 import { api } from '@/services/api';

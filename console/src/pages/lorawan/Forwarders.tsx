@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Navigate, useParams } from 'react-router-dom';
+import { Navigate, useParams } from 'react-router';
 import { Cpu, RotateCw } from 'lucide-react';
 import { api } from '@/services/api';
 import type { ConcentratorView, Forwarder, ForwardersView, Slot } from '@/types';

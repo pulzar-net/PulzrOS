@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link } from 'react-router';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   ArrowUpFromLine, ChevronDown, Pencil, Plus, RadioTower, SlidersHorizontal, Trash2, Waypoints, Wifi, WifiOff,
