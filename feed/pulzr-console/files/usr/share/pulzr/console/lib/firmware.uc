@@ -93,7 +93,7 @@ cardRoom = function() {
     return free > 0 ? { dir, free } : null;
 };
 
-// ── on the flash, when neither fits ─────────────────────────────────────────
+// ── on the flash, when there is no card ─────────────────────────────────────
 //
 // A gateway with no card and little RAM still has its own flash. A GL-SFT1200
 // has 115MB of RAM, about 23MB of it available on a running gateway, against
@@ -118,19 +118,25 @@ flashRoom = function() {
     return free > FLASH_MARGIN ? { dir: FLASH_DIR, free: free - FLASH_MARGIN } : null;
 };
 
-// Where an image of `len` bytes waits: the card, else RAM when it fits there,
-// else the flash. Returns { path, room, onCard, onFlash, ram }: room is what
-// may be spent at path, and ram what the RAM path would have had, for the
-// refusal.
+// Where an image of `len` bytes waits: the card, else the flash, else RAM.
+// Returns { path, room, onCard, onFlash, ram }: room is what may be spent at
+// path, and ram what the RAM path would have had, for the refusal.
+//
+// The flash before RAM, not after. RAM first put a 20.8MB rc.18 image in
+// Cigar Curer's /tmp with every service running, because MemAvailable said
+// 37MB: that counts the page cache the running programs execute from, and
+// once the image took it they faulted their own code back in until the
+// kernel ran out of memory (19:48 UTC, 29 Nov 2026). Userspace thrashed for
+// hours; SSH, the console and the agent never answered again until a power
+// cycle. From the flash, the image reaches RAM only in handoff, after the
+// services are stopped, which is the path that installed rc.16 there.
 staging = function(len) {
     const card = cardRoom();
     if (card)
         return { path: card.dir + '/pulzr-firmware.img', room: card.free, onCard: true };
     const ram = meminfoAvailable() - HEADROOM;
-    if (len <= ram)
-        return { path: '/tmp/pulzr-firmware.img', room: ram, onCard: false, ram };
     const flash = flashRoom();
-    if (flash)
+    if (flash && len <= flash.free)
         return { path: flash.dir + '/pulzr-firmware.img', room: flash.free, onCard: false,
                  onFlash: true, ram };
     return { path: '/tmp/pulzr-firmware.img', room: ram, onCard: false, ram };
@@ -296,23 +302,21 @@ apply = function(IMAGE, manifest, issuer, owned, staff) {
     // trusted to reject a bad image (see the header), but when it does say no
     // it means it.
     //
-    // OpenWrt 25.12's sysupgrade copies an image that is not in /tmp to
-    // /tmp/sysupgrade.img before it checks it, -T included, and leaves the
-    // copy there. For an image waiting on the flash that is the whole image
-    // again in RAM, which is the memory pulzr-firmware handoff then finds
-    // missing: "not enough memory (19 MB image, 22 MB of memory with services
-    // stopped)" on Cigar Curer, twice, with 20 MB of that copy in /tmp. So a
-    // copy this check made goes as soon as the check is done.
-    const SCRATCH = '/tmp/sysupgrade.img';
-    const leaves = !match(IMAGE, /^\/tmp\//) && !_m_fs.access(SCRATCH);
-    const proc = _m_fs.popen(sprintf('sysupgrade -T %s 2>&1', shellQuote(IMAGE)), 'r');
-    const verdict = proc ? trim(proc.read('all') ?? '') : '';
-    const rc = proc ? proc.close() : 1;
-    if (leaves) _m_fs.unlink(SCRATCH);
-    if (rc != 0)
-        return refuse(length(verdict)
-            ? sprintf('Not a valid image for this gateway: %s', verdict)
-            : 'Not a valid image for this gateway.');
+    // Only for an image sysupgrade can read where it is. OpenWrt 25.12's
+    // sysupgrade copies any other image to /tmp/sysupgrade.img before it
+    // checks it, -T included: for an image waiting on the flash that is the
+    // whole image in RAM with every service running, the memory this path
+    // exists to avoid. pulzr-firmware handoff runs the check on its copy in
+    // /tmp instead, once the services are stopped.
+    if (inRam(IMAGE)) {
+        const proc = _m_fs.popen(sprintf('sysupgrade -T %s 2>&1', shellQuote(IMAGE)), 'r');
+        const verdict = proc ? trim(proc.read('all') ?? '') : '';
+        const rc = proc ? proc.close() : 1;
+        if (rc != 0)
+            return refuse(length(verdict)
+                ? sprintf('Not a valid image for this gateway: %s', verdict)
+                : 'Not a valid image for this gateway.');
+    }
 
     // ── is it ours ──────────────────────────────────────────────────────────
     //

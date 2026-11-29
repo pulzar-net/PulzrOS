@@ -169,16 +169,23 @@ would have on a first boot.
 ### Where the image waits
 
 An upgrade from the console or from Pulzr Cloud is written somewhere before
-it is checked and flashed: on the SD card when the gateway has one; else in
-RAM, when it fits with 16 MB to spare; else on the gateway's own flash (the
-overlay), when that has room with 8 MB to spare. sysupgrade overwrites the
-overlay, so an image checked there is not flashed from there:
-`pulzr-firmware handoff` stops the services the upgrade would stop anyway,
-moves the image into RAM and only then runs sysupgrade. If even then the
-memory is not there, it starts the services again and flashes nothing, and
-the gateway's firmware status says why (`state` failed, with a `reason`). A
-GL-SFT1200 with no card (about 23 MB of RAM available against an 18.5 MB
-image) upgrades this way.
+it is checked and flashed: on the SD card when the gateway has one; else on
+the gateway's own flash (the overlay), when that has room with 8 MB to spare;
+else in RAM, when it fits with 16 MB to spare. The flash comes before RAM
+because an image in RAM beside running services pushes out the code they run
+from: a GL-SFT1200 that took an image that way ran out of memory and stopped
+answering until it was power-cycled.
+
+sysupgrade overwrites the overlay, so an image checked there is not flashed
+from there: `pulzr-firmware handoff` stops every service the upgrade would
+kill anyway (the forwarder and the add-ons included), moves the image into
+RAM, runs `sysupgrade -T` on that copy and only then runs sysupgrade. If the
+memory is not there, or the check refuses the image, it starts the services
+again and flashes nothing, and the gateway's firmware status says why
+(`state` failed, with a `reason`).
+
+A gateway that runs out of memory anyway reboots instead of carrying on with
+whatever the oom-killer left (`vm.panic_on_oom=1`).
 
 ### By hand
 
