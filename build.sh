@@ -965,7 +965,8 @@ check_interpreters() {
     [ -f "${f}" ] && tar -xf "${f}" -C "${addons}"
   done
   while IFS= read -r -d '' f; do
-    interp="$(readelf -l "${f}" 2>/dev/null | sed -n 's/.*Requesting program interpreter: \(.*\)]$/\1/p')"
+    # Not an ELF is readelf failing, which pipefail would make fatal.
+    interp="$(readelf -l "${f}" 2>/dev/null | sed -n 's/.*Requesting program interpreter: \(.*\)]$/\1/p')" || true
     [ -z "${interp}" ] || [ -e "${root}${interp}" ] || [ -L "${root}${interp}" ] && continue
     case "${f}" in "${addons}"/*) f="add-on ${f#"${addons}"/data}" ;; *) f="${f#"${root}"}" ;; esac
     bad="${bad}         ${f} asks for ${interp}"$'\n'
