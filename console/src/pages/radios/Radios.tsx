@@ -134,19 +134,31 @@ export default function WifiSettings({ change, radio: openRadio, onRadio }: {
     else setWizard({ extra: { radio: radio.id } });
   };
 
-  const uplinkRadio = status.radios.find((r) => r.id === status.uplink);
+  // With the first station gone (its radio given to an access point, as at
+  // Campo), the second radio's is the WiFi uplink, and the card is about it.
+  // "Join a Network" there would put a first station back onto the radio the
+  // access point is on.
+  const second = !wifi?.configured ? status.uplinks[0] ?? null : null;
+  const secondIface = second ? status.radios.find((r) => r.id === second.radio)?.interfaces
+    .find((i) => i.networks.some((n) => n.id === second.iface)) ?? null : null;
+  const uplinkRadio = status.radios.find((r) => r.id === (second?.radio ?? status.uplink));
+  const joined = wifi?.configured || !!second;
   const last = (detail.data?.saved ?? []).filter((n) => !n.active)
     .sort((a, b) => (b.lastJoined ?? 0) - (a.lastJoined ?? 0))[0];
   const blocked = wifi?.configured && wifi.up && (wifi.uplink === 'portal' || wifi.uplink === 'offline');
   const problem = wifi?.configured && !wifi.up ? detail.data?.failure : null;
-  const state = !wifi?.configured ? null
+  const state = second ? (secondIface && joiningIface(status, secondIface) ? { label: 'Joining', tone: 'neutral' as const }
+      : second.up ? { label: 'Connected', tone: 'success' as const } : { label: 'Not connected', tone: 'error' as const })
+    : !wifi?.configured ? null
     : !wifi.up ? { label: 'Not connected', tone: 'error' as const }
     : wifi.uplink === 'portal' ? { label: 'Sign-in needed', tone: 'warning' as const }
     : wifi.uplink === 'offline' ? { label: 'No internet', tone: 'warning' as const }
     : wifi.uplink === 'unchecked' ? { label: 'Checking', tone: 'neutral' as const }
     : { label: 'Connected', tone: 'success' as const };
-  const bars = signalBars(wifi?.configured && wifi.up ? wifi.signal : null);
-  const Bars = wifi?.configured ? bars.icon : WifiOff;
+  const bars = signalBars(second ? (second.up ? secondIface?.signal ?? null : null)
+    : wifi?.configured && wifi.up ? wifi.signal : null);
+  const Bars = joined ? bars.icon : WifiOff;
+  const up = second ? second.up : wifi?.configured && wifi.up;
   const failed = disconnect.error ?? rejoin.error ?? signIn.error;
 
   return (
@@ -155,22 +167,26 @@ export default function WifiSettings({ change, radio: openRadio, onRadio }: {
       {wifi && (
         <Section title="WiFi Uplink" icon={Wifi} wide note={status.country ? `Country ${status.country}` : undefined}>
           <div className={hero.hero}>
-            <span className={`${hero.badge} ${hero[bars.tone]} ${!wifi.configured || !wifi.up ? hero.down : ''}`}>
+            <span className={`${hero.badge} ${hero[bars.tone]} ${!up ? hero.down : ''}`}>
               <Bars size={26} strokeWidth={2} />
             </span>
             <div className={hero.heroText}>
               <div className={hero.heroTitle}>
-                <span className={hero.heroSsid}>{wifi.configured ? wifi.ssid : 'Not connected'}</span>
+                <span className={hero.heroSsid}>{wifi.configured ? wifi.ssid : second?.ssid ?? 'Not connected'}</span>
                 {state && <Badge tone={state.tone}>{state.label}</Badge>}
               </div>
-              {wifi.configured && (
+              {joined && (
                 <div className={hero.heroMeta}>
-                  {[
+                  {(wifi.configured ? [
                     uplinkRadio ? `${BAND_NAMES[uplinkRadio.band]}, channel ${channelText(uplinkRadio)}` : null,
                     wifi.up && wifi.signal != null ? `${wifi.signal} dBm` : null,
                     wifi.up ? addressList(wifi) : null,
                     SECURITY_NAMES[wifi.security],
-                  ].filter(Boolean).join(' · ')}
+                  ] : [
+                    uplinkRadio ? `${BAND_NAMES[uplinkRadio.band]}, channel ${channelText(uplinkRadio)}` : null,
+                    second!.up && secondIface?.signal != null ? `${secondIface.signal} dBm` : null,
+                    second!.up ? second!.address : null,
+                  ]).filter(Boolean).join(' · ')}
                 </div>
               )}
               {problem && <div className={hero.heroMeta}>{explain(problem, current ?? '').title}</div>}
@@ -179,15 +195,20 @@ export default function WifiSettings({ change, radio: openRadio, onRadio }: {
               {blocked && (
                 <Button variant="primary" loading={signIn.isPending} onClick={signIn.start}>Sign In</Button>
               )}
-              {!wifi.configured && last && (
+              {!joined && last && (
                 <Button variant="primary" disabled={busy} loading={rejoin.isPending}
                         onClick={() => rejoin.mutate(last.ssid)}>
                   Join {last.ssid}
                 </Button>
               )}
-              <Button disabled={busy} onClick={() => setWizard({})}>
-                {wifi.configured ? 'Change Network' : 'Join a Network'}
+              <Button disabled={busy} onClick={() => setWizard(second ? { extra: { radio: second.radio } } : {})}>
+                {joined ? 'Change Network' : 'Join a Network'}
               </Button>
+              {second && (
+                <Button variant="quiet" disabled={busy || !secondIface} onClick={() => setRemovingUplink(secondIface)}>
+                  Disconnect
+                </Button>
+              )}
               {wifi.configured && (
                 <Button variant="quiet" disabled={busy} loading={disconnect.isPending}
                         onClick={() => disconnect.mutate(wifi.ssid)}>
