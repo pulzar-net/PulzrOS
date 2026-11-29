@@ -955,6 +955,26 @@ EOF
 #
 # Nothing in the build reported a problem, so the check is here: look in the
 # rootfs ImageBuilder actually assembled and insist a file we ship is present.
+# check_interpreters <rootfs>: fail on any ELF, in the rootfs or in this
+# board's architecture of the staged feed, whose interpreter the rootfs lacks.
+check_interpreters() {
+  local root="$1" addons f interp bad=""
+  command -v readelf >/dev/null || die "readelf is needed to check the image's loaders (binutils)"
+  addons="$(mktemp -d)"
+  for f in "${BUILD_DIR}/feed"/*_"${OPENWRT_ARCH}".tar; do
+    [ -f "${f}" ] && tar -xf "${f}" -C "${addons}"
+  done
+  while IFS= read -r -d '' f; do
+    interp="$(readelf -l "${f}" 2>/dev/null | sed -n 's/.*Requesting program interpreter: \(.*\)]$/\1/p')"
+    [ -z "${interp}" ] || [ -e "${root}${interp}" ] || [ -L "${root}${interp}" ] && continue
+    case "${f}" in "${addons}"/*) f="add-on ${f#"${addons}"/data}" ;; *) f="${f#"${root}"}" ;; esac
+    bad="${bad}         ${f} asks for ${interp}"$'\n'
+  done < <(find "${root}" "${addons}" -type f -size +0 -print0)
+  rm -rf "${addons}"
+  [ -z "${bad}" ] || die "the image has no loader for these, so they exit 127 on the gateway:
+${bad%$'\n'}"
+}
+
 verify_rootfs() {
   local ib="$1"
   local root
@@ -1019,6 +1039,13 @@ $(ls "${ib}/packages"/busybox-* 2>/dev/null | sed 's/^/         /')
 EOF
     exit 1
   fi
+
+  # And every program's loader: an ELF's interpreter must be in this rootfs,
+  # for the image's own programs and for this architecture's add-ons (staged
+  # beside it). The GL-SFT1200's hard-float image ran soft-float pulzr-probe
+  # and pulzr-edge-ip asking for /lib/ld-musl-mipsel-sf.so.1, which it lacks:
+  # exit 127 on the gateway, and every build green.
+  check_interpreters "${root}"
 
   local count
   count="$(find "${root}" -path '*pulzr*' -type f | wc -l | tr -d ' ')"
