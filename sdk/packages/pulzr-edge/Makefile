@@ -46,10 +46,12 @@ NO_BLE:=$(filter mips,$(ARCH))
 # mipsel links statically: the GL-SFT1200's hard-float mipsel_24kc_24kf image
 # runs this soft-float mipsel_24kc build (feed/*/fetch), and a dynamic one asks
 # for /lib/ld-musl-mipsel-sf.so.1, which that image does not have (exit 127).
-# A static binary has no interpreter, so one build runs on both. The SDK's
-# toolchain links it (link-self-contained=no), from the image's own musl.
+# A static binary has no interpreter, so one build runs on both. Linked
+# self-contained, rustc's default for crt-static musl: Rust's std wants
+# -lunwind, which the toolchain does not have and the SDK's Rust does, beside
+# the musl it copied from that toolchain (musl-root).
 ifeq ($(ARCH),mipsel)
-  CARGO_RUSTFLAGS+=-Ctarget-feature=+crt-static -Clink-self-contained=no
+  CARGO_RUSTFLAGS+=-Ctarget-feature=+crt-static
 endif
 
 define Build/Compile
