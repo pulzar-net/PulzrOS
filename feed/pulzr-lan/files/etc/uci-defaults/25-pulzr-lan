@@ -14,7 +14,12 @@
 # Modelled on the setup network (60-pulzr-ap, docs/src/content/docs/access.md): its own zone,
 # REJECT by default, and nothing that is not named below.
 #
-#   the gateway    DHCP, DNS and the console's sign-in. Not SSH.
+#   the gateway    DHCP, DNS, NTP and the console's sign-in. Not SSH.
+#                  NTP because a device given a static address often has a
+#                  default route that is not this gateway (Campo's camera
+#                  points at the site router across the WAN), so the
+#                  gateway, the one address on its segment, is the time
+#                  server it can always reach.
 #   each other     nothing: the bridge isolates its ports (pulzr-lan
 #                  isolate), and the zone forwards nothing back into itself.
 #   the tunnel     nothing. There is no devlan-to-mgmt forwarding, and a
@@ -152,6 +157,15 @@ set firewall.devlan_dns.proto='tcp udp'
 set firewall.devlan_dns.dest_port='53'
 set firewall.devlan_dns.target='ACCEPT'
 
+delete firewall.devlan_ntp
+set firewall.devlan_ntp=rule
+set firewall.devlan_ntp.name='Allow-LAN-NTP'
+set firewall.devlan_ntp.src='devlan'
+set firewall.devlan_ntp.proto='udp'
+set firewall.devlan_ntp.dest_port='123'
+set firewall.devlan_ntp.target='ACCEPT'
+set system.ntp.enable_server='1'
+
 set firewall.cellular.masq='1'
 
 delete firewall.lan_forward
@@ -222,6 +236,7 @@ uci -q add_list dhcp.@dnsmasq[0].interface='br-devlan'
 uci commit network
 uci commit dhcp
 uci commit firewall
+uci commit system
 
 /etc/init.d/pulzr-lan enable
 /etc/init.d/pulzr-lan-scan enable

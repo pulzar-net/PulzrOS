@@ -55,6 +55,7 @@ switch; the gateway never sees that traffic.
 | Pulzr, TCP 443 and 8883 | yes | yes |
 | NTP, UDP 123 | yes | yes |
 | DNS, on the gateway | yes | yes |
+| NTP, on the gateway (UDP 123 to its LAN address) | yes | yes |
 | Anything else out an uplink | yes | no |
 | The console's sign-in, TCP 80, 443 and 8443 | yes | yes |
 | SSH, anything else on the gateway | no | no |
@@ -66,6 +67,11 @@ switch; the gateway never sees that traffic.
 an nftables set, so the rule follows a move without anybody changing it. A
 device that ignores the gateway's DNS and asks its own resolver reaches none
 of Pulzr.
+
+The gateway serves time too. A device given a static address often has a
+default route that is not the gateway, and then reaches no time server out
+an uplink; the gateway's own address on its subnet always answers. Set the
+device's NTP server to that address (`10.0.0.253` for a subnet added for it).
 
 The console is open here so a laptop on a LAN port can configure the gateway,
 at `https://<the gateway's address here>`, or `https://pulzr.local` over mDNS.
