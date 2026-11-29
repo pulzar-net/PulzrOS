@@ -146,3 +146,15 @@
 }
 
 .dim { color: var(--text-secondary); }
+
+/* A program's own text output (a capture as tcpdump reads it): kept as it
+   was written, scrolled rather than wrapped. */
+.pre {
+  margin: 0;
+  max-height: 60vh;
+  overflow: auto;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  line-height: 1.5;
+  white-space: pre;
+}

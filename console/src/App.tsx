@@ -26,6 +26,7 @@ const Forwarders = lazy(() => import('@/pages/lorawan/Forwarders'));
 const LorawanSettings = lazy(() => import('@/pages/lorawan/Settings'));
 const Tunnels = lazy(() => import('@/pages/network/Tunnels'));
 const Forwarding = lazy(() => import('@/pages/network/Forwarding'));
+const Captures = lazy(() => import('@/pages/network/Captures'));
 const Dns = lazy(() => import('@/pages/network/Dns'));
 const SpeedTest = lazy(() => import('@/pages/network/SpeedTest'));
 const Gnss = lazy(() => import('@/pages/Gnss'));
@@ -34,6 +35,7 @@ const Panel = lazy(() => import('@/pages/Panel'));
 const Logs = lazy(() => import('@/pages/Logs'));
 const Resources = lazy(() => import('@/pages/system/Resources'));
 const Maintenance = lazy(() => import('@/pages/system/Maintenance'));
+const AgentAccess = lazy(() => import('@/pages/system/AgentAccess'));
 const Overview = lazy(() => import('@/pages/Overview'));
 // Not lazy: on an unadopted gateway this is the *only* thing anyone sees, and
 // a spinner before the first screen of a brand-new device reads as a fault.
@@ -113,6 +115,7 @@ export default function App() {
         <Route path="network/cellular" element={<Gated feature="cellular"><Cellular /></Gated>} />
         <Route path="network/tunnels" element={<Gated feature="lan"><Tunnels /></Gated>} />
         <Route path="network/forwarding" element={<Gated feature="lan"><Forwarding /></Gated>} />
+        <Route path="network/captures" element={<Gated feature="lan"><Captures /></Gated>} />
         <Route path="network/dns" element={<Gated feature="dns"><Dns /></Gated>} />
         <Route path="network/speed" element={<Gated feature="speedtest"><SpeedTest /></Gated>} />
         <Route path="gnss" element={<Gated feature="gnss"><Gnss /></Gated>} />
@@ -129,6 +132,7 @@ export default function App() {
         <Route path="system" element={<Navigate to="/system/resources" replace />} />
         <Route path="system/resources" element={<Resources />} />
         <Route path="system/maintenance" element={<Maintenance />} />
+        <Route path="system/agents" element={<AgentAccess />} />
         {/* A deep link to a page this build does not have goes home rather
             than rendering nothing. */}
         <Route path="*" element={<Navigate to="/" replace />} />

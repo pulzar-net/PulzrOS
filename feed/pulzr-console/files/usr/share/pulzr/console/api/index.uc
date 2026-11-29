@@ -59,6 +59,10 @@ let thread = loadfile('/usr/share/pulzr/console/lib/thread.uc', { raw_mode: true
 let radio = loadfile('/usr/share/pulzr/console/lib/radio.uc', { raw_mode: true })();
 // What changes the gateway, shared with the terminal UI; see actions.uc.
 let actions = loadfile('/usr/share/pulzr/console/lib/actions.uc', { raw_mode: true })();
+// The gateway's MCP server and its agent tokens; see mcp.uc.
+let mcp = loadfile('/usr/share/pulzr/console/lib/mcp.uc', { raw_mode: true })();
+// A device on the LAN: requests, its page, its ports, captures; see devtools.uc.
+let devtools = loadfile('/usr/share/pulzr/console/lib/devtools.uc', { raw_mode: true })();
 
 const SESSION_COOKIE = 'pulzr_session';
 
@@ -566,6 +570,54 @@ const ROUTES = {
 
     // ── lan: the devlan zone; no tunnel forwards, see lib/lan.uc ───────────
     'GET  /api/lan/status':  () => respond(200, lan.status()),
+
+    // ── a device on the LAN: what its codec would ask of it, its page, its
+    // ports, and its traffic (lib/devtools.uc). The MCP's device tools are
+    // these routes; an agent reaches them with an operate token.
+    'POST /api/lan/request': (env, req, s) => {
+        auth.audit('lan.request', { by: s.subject, op: req.op, address: req.params?.address });
+        const r = devtools.deviceRequest(req.op, req.params);
+        return r.error ? error(400, r.error) : respond(200, r);
+    },
+    'POST /api/lan/page': (env, req, s) => {
+        const r = devtools.fetchPage(req);
+        return r.error ? error(400, r.error) : respond(200, r);
+    },
+    'POST /api/lan/ports': (env, req, s) => {
+        const r = devtools.scanPorts(req);
+        return r.error ? error(400, r.error) : respond(200, r);
+    },
+    'GET  /api/lan/captures':        () => respond(200, devtools.captures()),
+    'POST /api/lan/captures':        (env, req, s) => {
+        const r = devtools.captureStart(req, s);
+        return r.error ? error(409, r.error) : respond(201, r);
+    },
+    'POST /api/lan/captures/stop':   (env, req) => {
+        const r = devtools.captureStop(req);
+        return r.error ? error(404, r.error) : respond(200, r);
+    },
+    'POST /api/lan/captures/read':   (env, req) => {
+        const r = devtools.captureRead(req);
+        return r.error ? error(404, r.error) : respond(200, r);
+    },
+    'POST /api/lan/captures/pcap':   (env, req) => {
+        const r = devtools.capturePcap(req);
+        return r.error ? error(404, r.error) : respond(200, r);
+    },
+    'POST /api/lan/captures/delete': (env, req) => {
+        const r = devtools.captureDelete(req);
+        return r.error ? error(404, r.error) : respond(200, r);
+    },
+    // The pcap itself, for the browser to save and Wireshark to open.
+    'GET  /api/lan/captures/download': (env) => {
+        const m = match(env.QUERY_STRING ?? '', /(^|&)id=([0-9a-f]{8})(&|$)/);
+        const file = m ? devtools.captureFile(m[2]) : null;
+        if (!file) return error(404, 'No such capture.');
+        return { status: 200, body: readfile(file) ?? '',
+                 headers: { 'Content-Type': 'application/vnd.tcpdump.pcap', 'Cache-Control': 'no-store',
+                            'X-Content-Type-Options': 'nosniff',
+                            'Content-Disposition': sprintf('attachment; filename="capture-%s.pcap"', m[2]) } };
+    },
     'POST /api/lan/cellular': (env, req, s) => {
         const result = actions.setLanCellular(req, s);
         return result.error ? error(400, result.error) : respond(200, result);
@@ -646,6 +698,24 @@ const ROUTES = {
 
     // ── gnss ────────────────────────────────────────────────────────────────
     'GET  /api/gnss':        () => respond(200, lorawan.gps()),
+
+    // ── agent access: tokens for MCP clients, see lib/mcp.uc ───────────────
+    // A person's to grant: an agent cannot mint or see tokens (gen-mcp-tools
+    // EXCLUDED), and the token itself is answered once, when it is made.
+    'GET  /api/agent-tokens':        () => respond(200, mcp.listTokens()),
+    'POST /api/agent-tokens':        (env, req, s) => {
+        if (s.kind == 'agent') return error(403, 'An agent cannot make agent tokens.');
+        const result = mcp.createToken(req, s);
+        return result.error ? error(400, result.error) : respond(201, result);
+    },
+    'POST /api/agent-tokens/revoke': (env, req, s) => {
+        if (s.kind == 'agent') return error(403, 'An agent cannot revoke agent tokens.');
+        const result = mcp.revokeToken(req, s);
+        return result.error ? error(404, result.error) : respond(200, result);
+    },
+    'GET  /api/agent-access':        (env, req, s) => respond(200, {
+        endpoint: '/api/mcp', shell: mcp.mayShell(s),
+        tools: length(mcp.toolList(s, (route) => true)) }),
     'POST /api/gnss/source': (env, req, s) => {
         const result = actions.setGpsSource(req, s);
         if (result.error) return error(400, result.error);
@@ -697,6 +767,39 @@ function featureOf(path) {
 // regardless of how many spaces the table used to line its columns up.
 function routeKey(method, path) {
     return sprintf('%-4s %s', method, path);
+}
+
+// POST /api/mcp: one JSON-RPC message (lib/mcp.uc). The caller is an agent
+// token (Authorization: Bearer pzg_...) or a console session with its CSRF
+// header, as for any change; Pulzr Cloud reaches it the second way, signed in
+// as the person it acts for.
+function mcpRequest(env) {
+    const h = env.headers ?? {};
+    const bearer = match(h.authorization ?? '', /^Bearer ([A-Za-z0-9_]+)$/);
+    let session = null, token = null;
+    if (bearer)
+        session = mcp.tokenSession(bearer[1]);
+    else {
+        const jar = cookies(env);
+        token = jar[SESSION_COOKIE] ?? jar['parkeze_session'];
+        session = auth.readSession(token);
+        const sent = h['x-pulzr-csrf'] ?? h['x-parkeze-csrf'];
+        if (session && !auth.constantTimeEqual(sent ? sent : '', session.csrf))
+            return error(403, 'Missing or invalid CSRF token.');
+    }
+    if (!session)
+        return respond(401, { error: 'Send an agent token (Authorization: Bearer pzg_...), made on Agent Access.' },
+                       { 'WWW-Authenticate': 'Bearer realm="pulzros"' });
+    const features = system.features();
+    const out = mcp.handle(body(env), {
+        env: env, session: session, token: token, routes: ROUTES,
+        onBoard: (route) => {
+            const f = featureOf(split(route, ' ')[length(split(route, ' ')) - 1]);
+            return !f || (f in features);
+        },
+    });
+    if (out == null) return { status: 202, headers: { 'Cache-Control': 'no-store' }, body: '' };
+    return respond(200, out);
 }
 
 // The tunnel's plain-HTTP console (8080, see 30-pulzr-console) answers the
@@ -770,6 +873,8 @@ function route(env) {
     // put back here rather than stripped from forty table entries.
     const path = (env.SCRIPT_NAME ?? '') + (env.PATH_INFO ?? '/');
     const key = routeKey(method, path);
+
+    if (key == routeKey('POST', '/api/mcp')) return mcpRequest(env);
 
     let handler = ROUTES[key];
 

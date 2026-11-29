@@ -49,6 +49,7 @@ export default defineConfig({
 					items: [
 						{ label: 'Console guide', slug: 'console' },
 						{ label: 'Terminal UI', slug: 'tui' },
+						{ label: 'Agents and MCP', slug: 'mcp' },
 						{ label: 'Setup access', slug: 'access' },
 					],
 				},

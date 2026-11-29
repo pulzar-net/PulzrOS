@@ -233,6 +233,14 @@ jobs:
       - name: Speed test of one uplink
         run: UCODE=/tmp/ucode/build/ucode scripts/test-speedtest.sh
 
+      # The gateway's MCP server: every console route a tool or excluded with
+      # a reason, a token kept to its role, the shell only where the gateway
+      # gives one, and a device reached through pulzr-edge-ip alone.
+      - name: MCP tool manifest
+        run: python3 scripts/gen-mcp-tools.py --check
+      - name: MCP server
+        run: UCODE=/tmp/ucode/build/ucode scripts/test-mcp.sh
+
       # The radios page: what each radio runs and what the hardware lets it
       # run. A repeater the radio cannot hold, a channel the regulatory domain
       # closes or an open AP onto the LAN are refused before anything is

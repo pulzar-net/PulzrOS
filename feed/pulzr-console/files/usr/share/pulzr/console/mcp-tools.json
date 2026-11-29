@@ -1,0 +1,1403 @@
+{
+ "version": 1,
+ "tools": [
+  {
+   "name": "addons",
+   "route": "GET /api/system/addons",
+   "description": "Add-on packages: installed, offered for detected hardware, and denied",
+   "kind": "read",
+   "inputSchema": {
+    "type": "object",
+    "properties": {},
+    "additionalProperties": false
+   }
+  },
+  {
+   "name": "backhaul",
+   "route": "GET /api/network/backhaul",
+   "description": "What carries the gateway to the internet now, and the ones waiting",
+   "kind": "read",
+   "inputSchema": {
+    "type": "object",
+    "properties": {},
+    "additionalProperties": false
+   }
+  },
+  {
+   "name": "bluetooth_status",
+   "route": "GET /api/bluetooth/status",
+   "description": "The Bluetooth radio and what it hears",
+   "kind": "read",
+   "inputSchema": {
+    "type": "object",
+    "properties": {},
+    "additionalProperties": false
+   }
+  },
+  {
+   "name": "capture_delete",
+   "route": "POST /api/lan/captures/delete",
+   "description": "Delete a capture (id)",
+   "kind": "device",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "id": {}
+    },
+    "additionalProperties": false
+   }
+  },
+  {
+   "name": "capture_pcap",
+   "route": "POST /api/lan/captures/pcap",
+   "description": "A capture as a pcap file, base64, up to 3 MB (id), for Wireshark or tshark",
+   "kind": "device",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "id": {}
+    },
+    "additionalProperties": false
+   }
+  },
+  {
+   "name": "capture_read",
+   "route": "POST /api/lan/captures/read",
+   "description": "A capture as tcpdump reads it, a line a packet (id, limit); hex: true adds each packet's bytes",
+   "kind": "device",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "hex": {},
+     "id": {},
+     "limit": {}
+    },
+    "additionalProperties": false
+   }
+  },
+  {
+   "name": "capture_start",
+   "route": "POST /api/lan/captures",
+   "description": "Capture packets on the LAN with tcpdump while the device does something (its app, its button, a command): by address or MAC, port and protocol, up to 600 s and 10,000 packets. One at a time",
+   "kind": "device",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "address": {},
+     "interface": {},
+     "packets": {},
+     "port": {},
+     "protocol": {},
+     "seconds": {}
+    },
+    "additionalProperties": false
+   }
+  },
+  {
+   "name": "capture_stop",
+   "route": "POST /api/lan/captures/stop",
+   "description": "Stop a running capture (id)",
+   "kind": "device",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "id": {}
+    },
+    "additionalProperties": false
+   }
+  },
+  {
+   "name": "captures",
+   "route": "GET /api/lan/captures",
+   "description": "Packet captures on the gateway: running or done, and their size",
+   "kind": "device",
+   "inputSchema": {
+    "type": "object",
+    "properties": {},
+    "additionalProperties": false
+   }
+  },
+  {
+   "name": "check_wifi",
+   "route": "POST /api/access/wifi/check",
+   "description": "Check the Wi-Fi uplink reaches the internet",
+   "kind": "write",
+   "inputSchema": {
+    "type": "object",
+    "properties": {},
+    "additionalProperties": true
+   }
+  },
+  {
+   "name": "confirm_change",
+   "route": "POST /api/apply/confirm",
+   "description": "Keep the pending network change. Without this it is undone when its window runs out",
+   "kind": "write",
+   "inputSchema": {
+    "type": "object",
+    "properties": {},
+    "additionalProperties": true
+   }
+  },
+  {
+   "name": "confirm_ports",
+   "route": "POST /api/ports/confirm",
+   "description": "Keep the port change",
+   "kind": "write",
+   "inputSchema": {
+    "type": "object",
+    "properties": {},
+    "additionalProperties": true
+   }
+  },
+  {
+   "name": "deny_addon",
+   "route": "POST /api/system/addons/deny",
+   "description": "Stop offering an add-on (deny, reason)",
+   "kind": "write",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "deny": {},
+     "reason": {}
+    },
+    "additionalProperties": false
+   }
+  },
+  {
+   "name": "detect_gnss",
+   "route": "POST /api/gnss/detect",
+   "description": "Detect a GNSS receiver",
+   "kind": "write",
+   "inputSchema": {
+    "type": "object",
+    "properties": {},
+    "additionalProperties": true
+   }
+  },
+  {
+   "name": "detect_lorawan",
+   "route": "POST /api/lorawan/detect",
+   "description": "Detect the LoRa concentrator",
+   "kind": "write",
+   "inputSchema": {
+    "type": "object",
+    "properties": {},
+    "additionalProperties": true
+   }
+  },
+  {
+   "name": "device_request",
+   "route": "POST /api/lan/request",
+   "description": "One request to a device on the LAN, exactly as its codec makes it (pulzr-protocol \"IP requests\"): op ip.http {address, port, method, path, headers, body}, ip.tcp {address, port, send_b64, until_b64, max_bytes, timeout_ms} or ip.udp {address, port, send_b64, response}. Only to an address on the LAN. Answers {ok, answer}",
+   "kind": "device",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "op": {},
+     "params": {}
+    },
+    "additionalProperties": false
+   }
+  },
+  {
+   "name": "dns",
+   "route": "GET /api/dns/status",
+   "description": "DNS: upstream servers, local names, rebind protection, dynamic DNS",
+   "kind": "read",
+   "inputSchema": {
+    "type": "object",
+    "properties": {},
+    "additionalProperties": false
+   }
+  },
+  {
+   "name": "expose_lan_port",
+   "route": "POST /api/lan/expose",
+   "description": "Forward a port on the WAN to a LAN device (ip, port, dport, proto)",
+   "kind": "write",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "dport": {},
+     "ip": {},
+     "port": {},
+     "proto": {}
+    },
+    "additionalProperties": false
+   }
+  },
+  {
+   "name": "fetch_device_page",
+   "route": "POST /api/lan/page",
+   "description": "A device's own web page or API over HTTP, as text: its web UI, a JSON endpoint, a login form. Learn how the device is driven before writing its codec",
+   "kind": "device",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "address": {},
+     "body": {},
+     "headers": {},
+     "method": {},
+     "path": {},
+     "port": {}
+    },
+    "additionalProperties": false
+   }
+  },
+  {
+   "name": "forget_wifi",
+   "route": "POST /api/access/wifi/forget",
+   "description": "Forget a Wi-Fi uplink network (ssid)",
+   "kind": "destructive",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "keep": {},
+     "ssid": {}
+    },
+    "additionalProperties": false
+   }
+  },
+  {
+   "name": "gnss",
+   "route": "GET /api/gnss",
+   "description": "The GNSS receiver: fix, position and time",
+   "kind": "read",
+   "inputSchema": {
+    "type": "object",
+    "properties": {},
+    "additionalProperties": false
+   }
+  },
+  {
+   "name": "install_addon",
+   "route": "POST /api/system/addons",
+   "description": "Install an offered add-on package",
+   "kind": "write",
+   "inputSchema": {
+    "type": "object",
+    "properties": {},
+    "additionalProperties": true
+   }
+  },
+  {
+   "name": "io",
+   "route": "GET /api/io/status",
+   "description": "The board's digital inputs and outputs",
+   "kind": "read",
+   "inputSchema": {
+    "type": "object",
+    "properties": {},
+    "additionalProperties": false
+   }
+  },
+  {
+   "name": "join_wifi",
+   "route": "POST /api/access/wifi",
+   "description": "Join a Wi-Fi network as the uplink (ssid, key, eap). Confirm with confirm_change",
+   "kind": "destructive",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "eap": {},
+     "key": {},
+     "ssid": {}
+    },
+    "additionalProperties": false
+   }
+  },
+  {
+   "name": "lan",
+   "route": "GET /api/lan/status",
+   "description": "Every device on the LAN: MAC, address, hostname, vendor, traffic, and its policy",
+   "kind": "read",
+   "inputSchema": {
+    "type": "object",
+    "properties": {},
+    "additionalProperties": false
+   }
+  },
+  {
+   "name": "lorawan",
+   "route": "GET /api/lorawan/status",
+   "description": "The LoRaWAN concentrator, its packet forwarder and its traffic",
+   "kind": "read",
+   "inputSchema": {
+    "type": "object",
+    "properties": {},
+    "additionalProperties": false
+   }
+  },
+  {
+   "name": "lorawan_concentrator",
+   "route": "GET /api/lorawan/concentrator",
+   "description": "The concentrator's settings: region, channel plan, slots",
+   "kind": "read",
+   "inputSchema": {
+    "type": "object",
+    "properties": {},
+    "additionalProperties": false
+   }
+  },
+  {
+   "name": "lorawan_forwarders",
+   "route": "GET /api/lorawan/forwarders",
+   "description": "The packet forwarders and where each sends",
+   "kind": "read",
+   "inputSchema": {
+    "type": "object",
+    "properties": {},
+    "additionalProperties": false
+   }
+  },
+  {
+   "name": "lower_setup_access_point",
+   "route": "POST /api/access/ap/down",
+   "description": "Lower the setup access point",
+   "kind": "write",
+   "inputSchema": {
+    "type": "object",
+    "properties": {},
+    "additionalProperties": true
+   }
+  },
+  {
+   "name": "network_status",
+   "route": "GET /api/network/status",
+   "description": "Every interface: link, addresses, traffic, and the default route",
+   "kind": "read",
+   "inputSchema": {
+    "type": "object",
+    "properties": {},
+    "additionalProperties": false
+   }
+  },
+  {
+   "name": "pending_change",
+   "route": "GET /api/apply/status",
+   "description": "A network change waiting to be confirmed, and how long until it is undone",
+   "kind": "read",
+   "inputSchema": {
+    "type": "object",
+    "properties": {},
+    "additionalProperties": false
+   }
+  },
+  {
+   "name": "ports",
+   "route": "GET /api/ports/status",
+   "description": "The Ethernet ports: link, speed, and whether each is WAN or LAN",
+   "kind": "read",
+   "inputSchema": {
+    "type": "object",
+    "properties": {},
+    "additionalProperties": false
+   }
+  },
+  {
+   "name": "probe_wifi",
+   "route": "POST /api/access/wifi/probe",
+   "description": "Try a Wi-Fi network without keeping it (ssid)",
+   "kind": "write",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "ssid": {}
+    },
+    "additionalProperties": false
+   }
+  },
+  {
+   "name": "radio_abort",
+   "route": "POST /api/system/radio/abort",
+   "description": "Abort an inclusion or exclusion in progress",
+   "kind": "write",
+   "inputSchema": {
+    "type": "object",
+    "properties": {},
+    "additionalProperties": true
+   }
+  },
+  {
+   "name": "radio_backup",
+   "route": "POST /api/system/radio/backup",
+   "description": "Back up the radio's network",
+   "kind": "write",
+   "inputSchema": {
+    "type": "object",
+    "properties": {},
+    "additionalProperties": true
+   }
+  },
+  {
+   "name": "radio_channel",
+   "route": "POST /api/system/radio/channel",
+   "description": "Move the Zigbee network to another channel",
+   "kind": "write",
+   "inputSchema": {
+    "type": "object",
+    "properties": {},
+    "additionalProperties": true
+   }
+  },
+  {
+   "name": "radio_dsk",
+   "route": "POST /api/system/radio/dsk",
+   "description": "Confirm a joining Z-Wave device's DSK PIN",
+   "kind": "write",
+   "inputSchema": {
+    "type": "object",
+    "properties": {},
+    "additionalProperties": true
+   }
+  },
+  {
+   "name": "radio_form",
+   "route": "POST /api/system/radio/form",
+   "description": "Form a Zigbee network or start a Z-Wave one",
+   "kind": "write",
+   "inputSchema": {
+    "type": "object",
+    "properties": {},
+    "additionalProperties": true
+   }
+  },
+  {
+   "name": "radio_grant",
+   "route": "POST /api/system/radio/grant",
+   "description": "Grant the security classes a joining Z-Wave device asked for",
+   "kind": "write",
+   "inputSchema": {
+    "type": "object",
+    "properties": {},
+    "additionalProperties": true
+   }
+  },
+  {
+   "name": "radio_leave",
+   "route": "POST /api/system/radio/leave",
+   "description": "Leave the radio network",
+   "kind": "destructive",
+   "inputSchema": {
+    "type": "object",
+    "properties": {},
+    "additionalProperties": true
+   }
+  },
+  {
+   "name": "radio_map",
+   "route": "POST /api/system/radio/map",
+   "description": "Map the mesh: who hears whom",
+   "kind": "write",
+   "inputSchema": {
+    "type": "object",
+    "properties": {},
+    "additionalProperties": true
+   }
+  },
+  {
+   "name": "radio_permit",
+   "route": "POST /api/system/radio/permit",
+   "description": "Let devices join for a while (pairing)",
+   "kind": "write",
+   "inputSchema": {
+    "type": "object",
+    "properties": {},
+    "additionalProperties": true
+   }
+  },
+  {
+   "name": "radio_permit_stop",
+   "route": "POST /api/system/radio/permit-stop",
+   "description": "Stop pairing",
+   "kind": "write",
+   "inputSchema": {
+    "type": "object",
+    "properties": {},
+    "additionalProperties": true
+   }
+  },
+  {
+   "name": "radio_provision",
+   "route": "POST /api/system/radio/provision",
+   "description": "Add a Z-Wave SmartStart entry",
+   "kind": "write",
+   "inputSchema": {
+    "type": "object",
+    "properties": {},
+    "additionalProperties": true
+   }
+  },
+  {
+   "name": "radio_region",
+   "route": "POST /api/system/radio/region",
+   "description": "Set the Z-Wave radio's region",
+   "kind": "write",
+   "inputSchema": {
+    "type": "object",
+    "properties": {},
+    "additionalProperties": true
+   }
+  },
+  {
+   "name": "radio_release",
+   "route": "POST /api/system/radio/release",
+   "description": "Release the Zigbee or Z-Wave radio",
+   "kind": "destructive",
+   "inputSchema": {
+    "type": "object",
+    "properties": {},
+    "additionalProperties": true
+   }
+  },
+  {
+   "name": "radio_remove_device",
+   "route": "POST /api/system/radio/remove",
+   "description": "Remove a device from the radio network",
+   "kind": "destructive",
+   "inputSchema": {
+    "type": "object",
+    "properties": {},
+    "additionalProperties": true
+   }
+  },
+  {
+   "name": "radio_replace_device",
+   "route": "POST /api/system/radio/replace",
+   "description": "Replace a failed Z-Wave node",
+   "kind": "destructive",
+   "inputSchema": {
+    "type": "object",
+    "properties": {},
+    "additionalProperties": true
+   }
+  },
+  {
+   "name": "radio_restore",
+   "route": "POST /api/system/radio/restore",
+   "description": "Restore the radio's network from a backup",
+   "kind": "destructive",
+   "inputSchema": {
+    "type": "object",
+    "properties": {},
+    "additionalProperties": true
+   }
+  },
+  {
+   "name": "radio_scan",
+   "route": "POST /api/system/radio/scan",
+   "description": "Scan the radio channels",
+   "kind": "write",
+   "inputSchema": {
+    "type": "object",
+    "properties": {},
+    "additionalProperties": true
+   }
+  },
+  {
+   "name": "radio_status",
+   "route": "GET /api/system/radio",
+   "description": "The Zigbee or Z-Wave radio, its network and its devices",
+   "kind": "read",
+   "inputSchema": {
+    "type": "object",
+    "properties": {},
+    "additionalProperties": false
+   }
+  },
+  {
+   "name": "radio_use",
+   "route": "POST /api/system/radio/use",
+   "description": "Take the Zigbee or Z-Wave radio into use",
+   "kind": "write",
+   "inputSchema": {
+    "type": "object",
+    "properties": {},
+    "additionalProperties": true
+   }
+  },
+  {
+   "name": "radio_wifi_scan",
+   "route": "GET /api/radios/scan",
+   "description": "Wi-Fi networks one radio hears; query: radio",
+   "kind": "read",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "query": {
+      "type": "string",
+      "description": "The query string, e.g. lines=200&topic=wifi"
+     }
+    },
+    "additionalProperties": false
+   }
+  },
+  {
+   "name": "raise_setup_access_point",
+   "route": "POST /api/access/ap/up",
+   "description": "Raise the setup access point",
+   "kind": "write",
+   "inputSchema": {
+    "type": "object",
+    "properties": {},
+    "additionalProperties": true
+   }
+  },
+  {
+   "name": "reboot",
+   "route": "POST /api/system/reboot",
+   "description": "Reboot the gateway. It is offline for about a minute",
+   "kind": "destructive",
+   "inputSchema": {
+    "type": "object",
+    "properties": {},
+    "additionalProperties": true
+   }
+  },
+  {
+   "name": "remove_access_point",
+   "route": "POST /api/radios/ap/remove",
+   "description": "Remove an access point (id)",
+   "kind": "destructive",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "id": {}
+    },
+    "additionalProperties": false
+   }
+  },
+  {
+   "name": "remove_radio_uplink",
+   "route": "POST /api/radios/uplink/remove",
+   "description": "Stop a radio's Wi-Fi uplink (radio)",
+   "kind": "destructive",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "radio": {}
+    },
+    "additionalProperties": false
+   }
+  },
+  {
+   "name": "reserve_lan_address",
+   "route": "POST /api/lan/reserve",
+   "description": "Keep a LAN device on one address (mac, ip, name)",
+   "kind": "write",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "ip": {},
+     "mac": {},
+     "name": {}
+    },
+    "additionalProperties": false
+   }
+  },
+  {
+   "name": "restart_lorawan",
+   "route": "POST /api/lorawan/restart",
+   "description": "Restart the packet forwarder",
+   "kind": "destructive",
+   "inputSchema": {
+    "type": "object",
+    "properties": {},
+    "additionalProperties": true
+   }
+  },
+  {
+   "name": "revert_change",
+   "route": "POST /api/apply/revert",
+   "description": "Undo the pending network change now",
+   "kind": "write",
+   "inputSchema": {
+    "type": "object",
+    "properties": {},
+    "additionalProperties": true
+   }
+  },
+  {
+   "name": "revert_ports",
+   "route": "POST /api/ports/revert",
+   "description": "Undo the port change",
+   "kind": "write",
+   "inputSchema": {
+    "type": "object",
+    "properties": {},
+    "additionalProperties": true
+   }
+  },
+  {
+   "name": "run_speedtest",
+   "route": "POST /api/speedtest/run",
+   "description": "Run a speed test on an uplink (iface; metered to allow cellular)",
+   "kind": "write",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "iface": {},
+     "metered": {}
+    },
+    "additionalProperties": false
+   }
+  },
+  {
+   "name": "scan_device_ports",
+   "route": "POST /api/lan/ports",
+   "description": "Which TCP ports a device on the LAN accepts, with the first thing each says. Without ports, the ones devices are usually on (web, RTSP, MQTT, Tuya 6668, ONVIF)",
+   "kind": "device",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "address": {},
+     "ports": {}
+    },
+    "additionalProperties": false
+   }
+  },
+  {
+   "name": "serial_port",
+   "route": "GET /api/system/uart",
+   "description": "The board's serial port and what it is used for",
+   "kind": "read",
+   "inputSchema": {
+    "type": "object",
+    "properties": {},
+    "additionalProperties": false
+   }
+  },
+  {
+   "name": "set_access_point",
+   "route": "POST /api/radios/ap",
+   "description": "Add or change an access point (id to change; radio, ssid, security, network)",
+   "kind": "write",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "enabled": {},
+     "id": {},
+     "network": {},
+     "radio": {},
+     "replace": {},
+     "security": {},
+     "ssid": {}
+    },
+    "additionalProperties": false
+   }
+  },
+  {
+   "name": "set_bluetooth",
+   "route": "POST /api/bluetooth",
+   "description": "Turn the Bluetooth radio on or off (enabled)",
+   "kind": "write",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "enabled": {}
+    },
+    "additionalProperties": false
+   }
+  },
+  {
+   "name": "set_cellular",
+   "route": "POST /api/network/cellular",
+   "description": "The cellular uplink: APN, PIN, roaming, on or off",
+   "kind": "destructive",
+   "inputSchema": {
+    "type": "object",
+    "properties": {},
+    "additionalProperties": true
+   }
+  },
+  {
+   "name": "set_dns_host",
+   "route": "POST /api/dns/host",
+   "description": "A local name for an address (name, ip)",
+   "kind": "write",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "ip": {},
+     "name": {}
+    },
+    "additionalProperties": false
+   }
+  },
+  {
+   "name": "set_dns_rebind",
+   "route": "POST /api/dns/rebind",
+   "description": "DNS rebind protection and the names allowed through it",
+   "kind": "write",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "allowed": {},
+     "protection": {}
+    },
+    "additionalProperties": false
+   }
+  },
+  {
+   "name": "set_dns_upstream",
+   "route": "POST /api/dns/upstream",
+   "description": "Upstream DNS servers (servers)",
+   "kind": "write",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "servers": {}
+    },
+    "additionalProperties": false
+   }
+  },
+  {
+   "name": "set_dynamic_dns",
+   "route": "POST /api/dns/ddns",
+   "description": "Dynamic DNS for the uplink",
+   "kind": "write",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "enabled": {},
+     "name": {},
+     "token": {},
+     "uplink": {},
+     "zone": {}
+    },
+    "additionalProperties": false
+   }
+  },
+  {
+   "name": "set_gnss_source",
+   "route": "POST /api/gnss/source",
+   "description": "Where position and time come from (source, device, slot)",
+   "kind": "write",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "device": {},
+     "slot": {},
+     "source": {}
+    },
+    "additionalProperties": false
+   }
+  },
+  {
+   "name": "set_lan_cellular",
+   "route": "POST /api/lan/cellular",
+   "description": "Whether a LAN device may use the cellular uplink (mac, mode)",
+   "kind": "write",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "blocks": {},
+     "mac": {},
+     "mode": {}
+    },
+    "additionalProperties": false
+   }
+  },
+  {
+   "name": "set_lan_policy",
+   "route": "POST /api/lan/policy",
+   "description": "A LAN device's internet access: internet, pulzr-only or blocked (mac, policy)",
+   "kind": "write",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "mac": {},
+     "policy": {}
+    },
+    "additionalProperties": false
+   }
+  },
+  {
+   "name": "set_lan_tunnel",
+   "route": "POST /api/lan/tunnel",
+   "description": "A site-to-site tunnel for LAN devices",
+   "kind": "write",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "address": {},
+     "devices": {},
+     "endpoint": {},
+     "internet": {},
+     "name": {},
+     "reach": {},
+     "remove": {}
+    },
+    "additionalProperties": false
+   }
+  },
+  {
+   "name": "set_lorawan_backhaul",
+   "route": "POST /api/lorawan/backhaul",
+   "description": "LoRaWAN over cellular, and how much to buffer offline (allowCellular, buffer)",
+   "kind": "write",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "allowCellular": {},
+     "buffer": {}
+    },
+    "additionalProperties": false
+   }
+  },
+  {
+   "name": "set_lorawan_concentrator",
+   "route": "POST /api/lorawan/concentrator",
+   "description": "The concentrator's settings",
+   "kind": "destructive",
+   "inputSchema": {
+    "type": "object",
+    "properties": {},
+    "additionalProperties": true
+   }
+  },
+  {
+   "name": "set_ports",
+   "route": "POST /api/ports",
+   "description": "Make each Ethernet port WAN or LAN (ports). Confirm it with confirm_ports",
+   "kind": "destructive",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "ports": {}
+    },
+    "additionalProperties": false
+   }
+  },
+  {
+   "name": "set_radio_uplink",
+   "route": "POST /api/radios/uplink",
+   "description": "Make a radio a Wi-Fi uplink or repeater (radio, ssid, key)",
+   "kind": "destructive",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "ap": {},
+     "eap": {},
+     "key": {},
+     "radio": {},
+     "saved": {},
+     "ssid": {}
+    },
+    "additionalProperties": false
+   }
+  },
+  {
+   "name": "set_serial_port",
+   "route": "POST /api/system/uart",
+   "description": "Use the board's serial port as a console or for a device (role)",
+   "kind": "write",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "role": {}
+    },
+    "additionalProperties": false
+   }
+  },
+  {
+   "name": "set_setup_access_point",
+   "route": "POST /api/access/ap",
+   "description": "The setup access point: name and password",
+   "kind": "write",
+   "inputSchema": {
+    "type": "object",
+    "properties": {},
+    "additionalProperties": true
+   }
+  },
+  {
+   "name": "set_sim_slot",
+   "route": "POST /api/network/cellular/slot",
+   "description": "Use the other SIM slot (slot)",
+   "kind": "destructive",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "slot": {}
+    },
+    "additionalProperties": false
+   }
+  },
+  {
+   "name": "set_speedtest_schedule",
+   "route": "POST /api/speedtest/schedule",
+   "description": "How often to test (every)",
+   "kind": "write",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "every": {}
+    },
+    "additionalProperties": false
+   }
+  },
+  {
+   "name": "set_uplink_check",
+   "route": "POST /api/uplinks/track",
+   "description": "Turn an uplink's health check on or off (iface, on)",
+   "kind": "write",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "iface": {},
+     "on": {}
+    },
+    "additionalProperties": false
+   }
+  },
+  {
+   "name": "set_uplink_checks",
+   "route": "POST /api/uplinks/tracking",
+   "description": "How uplinks are checked: addresses, interval, up and down counts",
+   "kind": "write",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "down": {},
+     "interval": {},
+     "ips": {},
+     "up": {}
+    },
+    "additionalProperties": false
+   }
+  },
+  {
+   "name": "set_uplink_order",
+   "route": "POST /api/uplinks/order",
+   "description": "The uplinks in priority order (order). Confirm with confirm_change",
+   "kind": "destructive",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "order": {}
+    },
+    "additionalProperties": false
+   }
+  },
+  {
+   "name": "set_wan_addressing",
+   "route": "POST /api/ports/addressing",
+   "description": "A WAN port's addressing: DHCP, static, PPPoE, VLAN (port, addressing, vid)",
+   "kind": "destructive",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "addressing": {},
+     "port": {},
+     "vid": {}
+    },
+    "additionalProperties": false
+   }
+  },
+  {
+   "name": "set_wifi_radio",
+   "route": "POST /api/radios/radio",
+   "description": "A Wi-Fi radio: enabled, channel, width, txpower, country",
+   "kind": "destructive",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "channel": {},
+     "country": {},
+     "enabled": {},
+     "radio": {},
+     "txpower": {},
+     "width": {}
+    },
+    "additionalProperties": false
+   }
+  },
+  {
+   "name": "setup_access_point",
+   "route": "GET /api/access/status",
+   "description": "The setup access point and whether it is up",
+   "kind": "read",
+   "inputSchema": {
+    "type": "object",
+    "properties": {},
+    "additionalProperties": false
+   }
+  },
+  {
+   "name": "speedtest",
+   "route": "GET /api/speedtest/status",
+   "description": "The last speed tests and the schedule",
+   "kind": "read",
+   "inputSchema": {
+    "type": "object",
+    "properties": {},
+    "additionalProperties": false
+   }
+  },
+  {
+   "name": "sync_gnss_time",
+   "route": "POST /api/gnss/sync",
+   "description": "Set the clock from GNSS",
+   "kind": "write",
+   "inputSchema": {
+    "type": "object",
+    "properties": {},
+    "additionalProperties": true
+   }
+  },
+  {
+   "name": "system_features",
+   "route": "GET /api/system/features",
+   "description": "What this board and image can do (lorawan, wifi, cellular, lan, thread, ...)",
+   "kind": "read",
+   "inputSchema": {
+    "type": "object",
+    "properties": {},
+    "additionalProperties": false
+   }
+  },
+  {
+   "name": "system_history",
+   "route": "GET /api/system/history",
+   "description": "CPU, memory and traffic over time; query: range like 1h, 24h, 7d",
+   "kind": "read",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "query": {
+      "type": "string",
+      "description": "The query string, e.g. lines=200&topic=wifi"
+     }
+    },
+    "additionalProperties": false
+   }
+  },
+  {
+   "name": "system_logs",
+   "route": "GET /api/system/logs",
+   "description": "The system log, newest last; query: lines, topic (wifi, cellular, tunnel, lan, ...), level",
+   "kind": "read",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "query": {
+      "type": "string",
+      "description": "The query string, e.g. lines=200&topic=wifi"
+     }
+    },
+    "additionalProperties": false
+   }
+  },
+  {
+   "name": "system_processes",
+   "route": "GET /api/system/processes",
+   "description": "Running processes with their CPU and memory",
+   "kind": "read",
+   "inputSchema": {
+    "type": "object",
+    "properties": {},
+    "additionalProperties": false
+   }
+  },
+  {
+   "name": "system_stats",
+   "route": "GET /api/system/stats",
+   "description": "CPU, memory, storage, load and temperature now",
+   "kind": "read",
+   "inputSchema": {
+    "type": "object",
+    "properties": {},
+    "additionalProperties": false
+   }
+  },
+  {
+   "name": "system_summary",
+   "route": "GET /api/system/summary",
+   "description": "Model, board, firmware, uptime, adoption and the radios this gateway has",
+   "kind": "read",
+   "inputSchema": {
+    "type": "object",
+    "properties": {},
+    "additionalProperties": false
+   }
+  },
+  {
+   "name": "test_io",
+   "route": "POST /api/io/test",
+   "description": "Cycle the outputs to check the wiring",
+   "kind": "write",
+   "inputSchema": {
+    "type": "object",
+    "properties": {},
+    "additionalProperties": true
+   }
+  },
+  {
+   "name": "thread_dataset",
+   "route": "POST /api/system/thread/dataset",
+   "description": "The Thread network's active dataset",
+   "kind": "write",
+   "inputSchema": {
+    "type": "object",
+    "properties": {},
+    "additionalProperties": true
+   }
+  },
+  {
+   "name": "thread_form",
+   "route": "POST /api/system/thread/form",
+   "description": "Form a Thread network",
+   "kind": "write",
+   "inputSchema": {
+    "type": "object",
+    "properties": {},
+    "additionalProperties": true
+   }
+  },
+  {
+   "name": "thread_join",
+   "route": "POST /api/system/thread/join",
+   "description": "Join a Thread network with its dataset",
+   "kind": "write",
+   "inputSchema": {
+    "type": "object",
+    "properties": {},
+    "additionalProperties": true
+   }
+  },
+  {
+   "name": "thread_leave",
+   "route": "POST /api/system/thread/leave",
+   "description": "Leave the Thread network",
+   "kind": "destructive",
+   "inputSchema": {
+    "type": "object",
+    "properties": {},
+    "additionalProperties": true
+   }
+  },
+  {
+   "name": "thread_permit",
+   "route": "POST /api/system/thread/permit",
+   "description": "Let devices join the Thread network for a while",
+   "kind": "write",
+   "inputSchema": {
+    "type": "object",
+    "properties": {},
+    "additionalProperties": true
+   }
+  },
+  {
+   "name": "thread_permit_stop",
+   "route": "POST /api/system/thread/permit-stop",
+   "description": "Stop letting devices join the Thread network",
+   "kind": "write",
+   "inputSchema": {
+    "type": "object",
+    "properties": {},
+    "additionalProperties": true
+   }
+  },
+  {
+   "name": "thread_release",
+   "route": "POST /api/system/thread/release",
+   "description": "Release the Thread radio",
+   "kind": "destructive",
+   "inputSchema": {
+    "type": "object",
+    "properties": {},
+    "additionalProperties": true
+   }
+  },
+  {
+   "name": "thread_scan",
+   "route": "POST /api/system/thread/scan",
+   "description": "Scan for Thread networks",
+   "kind": "write",
+   "inputSchema": {
+    "type": "object",
+    "properties": {},
+    "additionalProperties": true
+   }
+  },
+  {
+   "name": "thread_status",
+   "route": "GET /api/system/thread",
+   "description": "The Thread radio and network, if this gateway has one",
+   "kind": "read",
+   "inputSchema": {
+    "type": "object",
+    "properties": {},
+    "additionalProperties": false
+   }
+  },
+  {
+   "name": "thread_use",
+   "route": "POST /api/system/thread/use",
+   "description": "Take the Thread radio into use",
+   "kind": "write",
+   "inputSchema": {
+    "type": "object",
+    "properties": {},
+    "additionalProperties": true
+   }
+  },
+  {
+   "name": "uplinks",
+   "route": "GET /api/uplinks/status",
+   "description": "The uplinks in priority order, each with its health check",
+   "kind": "read",
+   "inputSchema": {
+    "type": "object",
+    "properties": {},
+    "additionalProperties": false
+   }
+  },
+  {
+   "name": "wifi_probe_result",
+   "route": "GET /api/access/wifi/probe",
+   "description": "How the last probe went",
+   "kind": "read",
+   "inputSchema": {
+    "type": "object",
+    "properties": {},
+    "additionalProperties": false
+   }
+  },
+  {
+   "name": "wifi_radios",
+   "route": "GET /api/radios",
+   "description": "Each Wi-Fi radio: band, channel, power, its access points and uplinks",
+   "kind": "read",
+   "inputSchema": {
+    "type": "object",
+    "properties": {},
+    "additionalProperties": false
+   }
+  },
+  {
+   "name": "wifi_scan",
+   "route": "GET /api/access/scan",
+   "description": "Wi-Fi networks in range",
+   "kind": "read",
+   "inputSchema": {
+    "type": "object",
+    "properties": {},
+    "additionalProperties": false
+   }
+  },
+  {
+   "name": "wifi_uplink",
+   "route": "GET /api/access/wifi",
+   "description": "The Wi-Fi uplink: network, signal, rate, and why it last failed",
+   "kind": "read",
+   "inputSchema": {
+    "type": "object",
+    "properties": {},
+    "additionalProperties": false
+   }
+  }
+ ]
+}

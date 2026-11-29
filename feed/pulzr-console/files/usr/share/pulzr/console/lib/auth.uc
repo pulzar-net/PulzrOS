@@ -795,4 +795,4 @@ audit = function(action, detail) {
 // its handler in TEMPLATE mode and loads anything else through loadfile(),
 // neither of which is module mode — `export` is a syntax error there. See the
 // header of api/index.uc for the full contract.
-return { audit, constantTimeEqual, createSession, destroySession, hashPassword, loginLocal, loginMethods, loginSso, loginTicket, readSession, recoveryChallenge, recoveryVerify, setPassword, terminalCollect, terminalStart, verifyPassword };
+return { audit, constantTimeEqual, createSession, destroySession, hashPassword, loginLocal, loginMethods, loginSso, loginTicket, now, randomHex, readJson, readSession, recoveryChallenge, recoveryVerify, setPassword, shellQuote, terminalCollect, terminalStart, verifyPassword, writeJson };
