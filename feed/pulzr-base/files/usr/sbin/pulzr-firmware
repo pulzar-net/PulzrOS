@@ -316,6 +316,12 @@ handoff)
         [ -x "/etc/init.d/${service}" ] || continue
         "/etc/init.d/${service}" stop >/dev/null 2>&1 && echo "${service}" >> "${stopped}"
     done
+    # Packet captures (the console's devtools) are files in /tmp, which is
+    # RAM the upgrade needs more; dropping one is safe at any time.
+    for pidfile in /tmp/pulzr-captures/*/pid; do
+        [ -f "${pidfile}" ] && kill "$(cat "${pidfile}")" 2>/dev/null
+    done
+    rm -rf /tmp/pulzr-captures
     sync; echo 3 > /proc/sys/vm/drop_caches 2>/dev/null
     log "handoff: stopped $(wc -l < "${stopped}") services for the upgrade"
 

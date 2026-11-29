@@ -47,6 +47,7 @@ run_case() {   # <name> <MemAvailable kB before> <after stopping kB> [bad] [afte
 
     sed -e 's|^\. /etc/pulzr/board.conf|:|' \
         -e "s|/usr/libexec/pulzr/handoff-free|${box}/handoff-free|" \
+        -e "s|/tmp/pulzr-captures|${box}/tmp/pulzr-captures|g" \
         -e "s|^JOURNAL_DIR=.*|JOURNAL_DIR=${box}/journal|" \
         -e "s|/usr/sbin/pulzr-legacy back|:|" \
         -e "s|/proc/meminfo|${box}/meminfo|g" \
@@ -54,6 +55,9 @@ run_case() {   # <name> <MemAvailable kB before> <after stopping kB> [bad] [afte
         -e "s|/etc/init.d/|${initd}/|g" \
         -e "s|staged=/tmp/pulzr-firmware.img|staged=${box}/tmp/pulzr-firmware.img|" \
         "${FIRMWARE}" > "${box}/pulzr-firmware"
+
+    # A packet capture left in RAM, as the console's devtools keep them.
+    mkdir -p "${box}/tmp/pulzr-captures/c1" && : > "${box}/tmp/pulzr-captures/c1/capture.pcap"
 
     local image="${box}/overlay/pulzr-firmware.img"
     head -c $((2 * 1024 * 1024)) /dev/urandom > "${image}"
@@ -70,6 +74,7 @@ box="$(run_case roomy 20000 20000 | tail -n1)"
 check roomy "[ \"\$(cat '${box}/flashed' 2>/dev/null)\" = '${box}/tmp/pulzr-firmware.img' ]" "not flashed from RAM"
 check roomy "[ ! -f '${box}/overlay/pulzr-firmware.img' ]" "the flash copy was kept"
 check roomy "grep -q 'dnsmasq stop' '${box}/actions'" "services not stopped before the image went into RAM"
+check roomy "[ ! -d '${box}/tmp/pulzr-captures' ]" "a packet capture was left in RAM"
 rm -rf "${box}"
 
 # sysupgrade -T refuses the copy: nothing flashed, the copy gone, services back.
