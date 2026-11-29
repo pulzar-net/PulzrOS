@@ -24,7 +24,7 @@ plugged in.
 | Word | Packages | Console | API | Needs |
 |---|---|---|---|---|
 | `gnss` | none (pulzr-gps is in pulzr-lorawan, on while it is installed) | GNSS | `/api/gnss` | `PULZR_GPS` not `none`; pulzr-lorawan built in or offered |
-| `wifi` | `PACKAGES_WIFI`: pulzr-ap, wpad-openssl | Backhaul > WiFi, Access's setup AP | `/api/access/wifi`, `scan`, `ap`, `key` | |
+| `wifi` | `PACKAGES_WIFI`: pulzr-ap, wpad-openssl | Network > WiFi and its setup access point | `/api/access/wifi`, `scan`, `ap`, `key` | |
 | `lan` | `PACKAGES_LAN`: pulzr-lan | Network's clients, Tunnels, Port Forwarding | `/api/lan/` | `PULZR_LAN_PORTS` |
 | `dns` | `PACKAGES_DNS`: pulzr-dns | Network > DNS | `/api/dns/` | |
 | `failover` | `PACKAGES_FAILOVER`: pulzr-uplinks | Backhaul's order and Tracking; Overview's Uplink row follows its order | `/api/uplinks/` | cellular (built in or the add-on) or `wifi` |
@@ -35,7 +35,7 @@ pulzr-lorawan and pulzr-cellular add-ons (below). `gnss` is the board's
 receiver, which ChirpStack Concentratord holds for GPS time and PPS, so
 `system.features()` reports it only while `lorawan` is on.
 
-Always present, on every board: Overview, Backhaul > Ethernet, Access, Panel,
+Always present, on every board: Overview, Backhaul, Network and Network > WAN, Panel,
 Logs, System, the management tunnel, adoption, MQTT and the TUI.
 
 `boards/common/board.conf` holds the list of words, each word's package group,
@@ -272,10 +272,10 @@ paragraph explaining itself, which this console does not do.
 
 | GL.iNet | PulzrOS |
 |---|---|
-| Internet: the Ethernet card (DHCP / static / PPPoE, VLAN, MTU) | Backhaul > Ethernet, one card per wired uplink, on every board |
+| Internet: the Ethernet card (DHCP / static / PPPoE, VLAN, MTU) | Network > WAN, one card per wired uplink, on every board |
 | Port roles, VLANs, a second WAN | Network, a port in the diagram, on every board ([ports.md](/PulzrOS/ports.html)): each port an uplink, a LAN port or unused, tagged VLANs with roles of their own, applied and undone unless confirmed |
-| Internet: Repeater | Backhaul > WiFi (`wifi`) |
-| Internet: Cellular | Backhaul > Cellular (`cellular`) |
+| Internet: Repeater | Network > WiFi (`wifi`) |
+| Internet: Cellular | Network > Cellular (`cellular`) |
 | Clients, LAN, DHCP, address reservation | Network's client list (`lan`), built: `pulzr-lan status`, reserve, per-MAC policy and cellular rule, the open tunnel forwards read-only |
 | Port forwarding | Network > Port Forwarding (`lan`), Exposed ports: wired and WiFi uplinks only, to reserved clients |
 | Site VPN | Network > Tunnels (`lan`): WireGuard out to a customer's server, what it reaches on the LAN, internet through it off by default |

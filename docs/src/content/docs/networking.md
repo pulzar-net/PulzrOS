@@ -10,8 +10,8 @@ A gateway has up to three kinds of uplink and two ways to be managed. What separ
 | Uplink | Interface | Route metric | Notes |
 |---|---|---|---|
 | Ethernet | `wan` | 10 | Always on. The same port is the console port. |
-| WiFi | `wwifi` | 15 once it reaches the internet, 30 before | Joined from **Backhaul > WiFi**. |
-| Cellular | `wwan`, or `usbwan` for a HiLink dongle or tethered phone | 20, 21 | APN and on/off in **Backhaul > Cellular**. |
+| WiFi | `wwifi` | 15 once it reaches the internet, 30 before | Joined from **Network > WiFi**. |
+| Cellular | `wwan`, or `usbwan` for a HiLink dongle or tethered phone | 20, 21 | APN and on/off in **Network > Cellular**. |
 
 On a board with the `failover` feature, **Network > Uplinks** sets the order instead, and tracking moves a dead uplink behind the others. Nothing is accepted from the WAN zone on any uplink.
 
@@ -19,7 +19,7 @@ Full detail: [Backhaul and management](/PulzrOS/backhaul.html).
 
 ## WiFi uplink
 
-Join a network from **Backhaul > WiFi**. The gateway does not trust a lease: it asks for a URL that answers 204 when the internet is really there, out of the WiFi device only, when the link comes up and once a minute after.
+Join a network from **Network > WiFi**. The gateway does not trust a lease: it asks for a URL that answers 204 when the internet is really there, out of the WiFi device only, when the link comes up and once a minute after.
 
 | State | Meaning | Used for the tunnel and LoRa |
 |---|---|---|

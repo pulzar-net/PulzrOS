@@ -86,9 +86,9 @@ export function linkSpeed(mbps: number | null | undefined) {
 function pageFor(kind: Uplink['kind'], iface: string) {
   // The first WiFi uplink is the WiFi page's; a second radio's is joined and
   // removed on the Network page.
-  if (kind === 'wifi') return iface === 'wwifi' ? '/backhaul/wifi' : '/network';
-  if (kind === 'ethernet') return '/backhaul/ethernet';
-  return '/backhaul/cellular';
+  if (kind === 'wifi') return iface === 'wwifi' ? '/network/wifi' : '/network';
+  if (kind === 'ethernet') return '/network/wan';
+  return '/network/cellular';
 }
 
 const bare = (address: string | null | undefined) => address?.split('/')[0] ?? null;
@@ -226,7 +226,7 @@ export function uplinkRows(
           address: bare(wired.address),
           addressing: wired.proto === 'static' ? 'Static' : wired.proto === 'dhcp' ? 'DHCP' : null,
         }, false),
-    to: '/backhaul/ethernet',
+    to: '/network/wan',
     iface: wired.iface ?? (wired.device ? 'wan' : null),
     metered: false,
   });
@@ -240,7 +240,7 @@ export function uplinkRows(
       tone: wifi.up ? 'success' : 'neutral',
       state: wifi.up ? 'Up' : 'Down',
       ...withFacts(wifiFacts(sources), false),
-      to: '/backhaul/wifi',
+      to: '/network/wifi',
       iface: 'wwifi',
       metered: false,
     });
@@ -258,7 +258,7 @@ export function uplinkRows(
       state: !modem ? 'No modem' : cellular.up ? 'Up' : 'Standby',
       ...withFacts(modemFacts(paths, usb ? 'usb-cellular' : 'cellular',
                               cellular.up ? bare(network?.cellular.address) : null), true),
-      to: '/backhaul/cellular',
+      to: '/network/cellular',
       iface: modem ? (usb ? 'usbwan' : 'wwan') : null,
       metered: true,
     });

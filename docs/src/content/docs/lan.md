@@ -428,7 +428,7 @@ Dynamic DNS; [features.md](/PulzrOS/features.html)). TCP or UDP, at most 32.
   upgrades; each one made and removed is in the journal.
 - **Behind a site router**, the uplink's address is private and the page
   says so: the site router forwards the same port to the gateway's address,
-  which Backhaul > Ethernet can make static from its lease.
+  which Network > WAN can make static from its lease.
 
 The device sees the caller's real address: nothing is masqueraded. Replies
 follow the main routing table, so an exposed port answers on whichever

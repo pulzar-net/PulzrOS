@@ -15,9 +15,10 @@ import styles from '../Pages.module.css';
 /**
  * The setup access point: a radio anyone in range can see, off by default,
  * for reaching the console when the normal ways have stopped working (see
- * docs/src/content/docs/access.md). On the Network page under WiFi since the
- * Access page went (owner, 23 Nov 2026); the management tunnel went to
- * Backhaul, and the Ethernet and USB console addresses are the Ports page's.
+ * docs/src/content/docs/access.md). On Network > WiFi since 29 Nov 2026 (it
+ * was on the Network page from 23 Nov, when the Access page went); the
+ * management tunnel is Backhaul's, and the Ethernet and USB console
+ * addresses are the ports'.
  */
 export default function SetupAccessPoint() {
   const queryClient = useQueryClient();

@@ -10,18 +10,18 @@ import Segmented from '@/components/ui/Segmented';
 import { TextField } from '@/components/ui/Field';
 import Spinner from '@/components/ui/Spinner';
 import ErrorState from '@/components/ErrorState';
-import ApplyChangeNotice from '@/components/ApplyChangeNotice';
-import { useApplyChange, type Pending } from '@/hooks/useApplyChange';
+import type { Pending, useApplyChange } from '@/hooks/useApplyChange';
 import { useCellular } from '@/hooks/useCellular';
 import { uplinkName } from '@/lib/format';
 import pages from '../Pages.module.css';
 import styles from './Backhaul.module.css';
 
 /**
- * Which uplinks are pinged and how, a page of its own under Backhaul (it was
- * a card under the connections). Each WiFi uplink's health is its own
- * pulzr-wifi-uplink portal check, so neither has a switch. Cellular is untracked until somebody
- * turns it on, because every ping is billed.
+ * Which uplinks are pinged and how: a card on Backhaul under the order it
+ * ranks (its own page until 29 Nov 2026, when Backhaul became one page), on
+ * Backhaul's apply-with-undo. Each WiFi uplink's health is its own
+ * pulzr-wifi-uplink portal check, so neither has a switch. Cellular is
+ * untracked until somebody turns it on, because every ping is billed.
  */
 
 const SWITCH = [
@@ -29,9 +29,8 @@ const SWITCH = [
   { value: 'off', label: 'Off' },
 ] as const;
 
-export default function Tracking() {
+export default function Tracking({ change }: { change: ReturnType<typeof useApplyChange> }) {
   const queryClient = useQueryClient();
-  const change = useApplyChange();
   const cellular = useCellular();
   const status = useQuery({
     queryKey: ['uplinks'],
@@ -55,8 +54,6 @@ export default function Tracking() {
   const busy = track.isPending || change.phase === 'confirming';
 
   return (
-    <div className="fade-in">
-      <ApplyChangeNotice change={change} />
       <Section title="Tracking" icon={Radar}>
         {track.isError && <Notice tone="error">{(track.error as Error).message}</Notice>}
         <div className={styles.switches}>
@@ -79,7 +76,6 @@ export default function Tracking() {
         </div>
         <Settings tracking={s.tracking} onApplied={(pending) => { change.watch(pending); refresh(); }} />
       </Section>
-    </div>
   );
 }
 

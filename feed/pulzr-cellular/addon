@@ -1,5 +1,5 @@
 # What makes this package an add-on (docs/src/content/docs/addons.md). One
-# capability. ADDON_FEATURE: the console's Backhaul > Cellular, the cellular
+# capability. ADDON_FEATURE: the console's Network > Cellular, the cellular
 # endpoints and the Overview card, there while this is installed.
 ADDON_TITLE="Cellular"
 ADDON_CAPS="cellular"

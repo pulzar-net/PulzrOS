@@ -62,11 +62,14 @@ const NAV_GROUPS = [
         { path: '/', label: 'Overview' },
         { path: '/logs', label: 'Logs' },
     ] },
+    // The web console's Network, as far as a terminal goes: each uplink's
+    // settings (Backhaul there is a page of its own, the failover order,
+    // that this has no page for).
     { label: 'Connectivity', entries: [
-        { path: '/backhaul', label: 'Backhaul', children: [
-            { path: '/backhaul/ethernet', label: 'Ethernet' },
-            { path: '/backhaul/cellular', label: 'Cellular', feature: 'cellular' },
-            { path: '/backhaul/wifi', label: 'WiFi', feature: 'wifi' },
+        { path: '/network', label: 'Network', children: [
+            { path: '/network/wan', label: 'WAN' },
+            { path: '/network/wifi', label: 'WiFi', feature: 'wifi' },
+            { path: '/network/cellular', label: 'Cellular', feature: 'cellular' },
         ] },
     ] },
     { label: 'Radios', entries: [
@@ -93,7 +96,7 @@ for (let g in NAV_GROUPS) push(NAV, ...g.entries);
 
 const PAGES = {
     '/': 'overview',
-    '/backhaul/ethernet': 'ethernet', '/backhaul/cellular': 'cellular', '/backhaul/wifi': 'wifi',
+    '/network/wan': 'ethernet', '/network/wifi': 'wifi', '/network/cellular': 'cellular',
     '/lorawan/forwarders': 'forwarders', '/lorawan/settings': 'lorawan-settings',
     '/gnss': 'gnss', '/bluetooth': 'bluetooth', '/io': 'panel',
     '/logs': 'logs', '/system/resources': 'resources', '/system/maintenance': 'maintenance',

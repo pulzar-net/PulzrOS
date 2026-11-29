@@ -15,10 +15,10 @@ import ErrorState from '@/components/ErrorState';
 import type { useApplyChange, Pending } from '@/hooks/useApplyChange';
 import { addressList } from '@/lib/format';
 import { useVendor } from '@/lib/oui';
-import JoinWizard from '@/pages/backhaul/JoinWizard';
-import { useWifiSignIn } from '@/pages/backhaul/signin';
-import { SECURITY_NAMES, signalBars } from '@/pages/backhaul/wifiFormat';
-import { explain, type WifiFailureInfo } from '@/pages/backhaul/WifiFailure';
+import JoinWizard from '@/pages/network/JoinWizard';
+import { useWifiSignIn } from '@/pages/network/signin';
+import { SECURITY_NAMES, signalBars } from '@/pages/network/wifiFormat';
+import { explain, type WifiFailureInfo } from '@/pages/network/WifiFailure';
 import {
   ApDialog, RadioDialog, RemoveApDialog, RemoveUplinkDialog, UplinkDialog,
 } from './dialogs';
@@ -27,7 +27,7 @@ import {
   type Radio, type RadioClient, type RadioInterface, type RadiosStatus,
 } from './model';
 import styles from './Radios.module.css';
-import hero from '@/pages/backhaul/Wifi.module.css';
+import hero from '@/pages/network/Wifi.module.css';
 
 /**
  * The WiFi part of the Network page: the network the uplink is on, with
@@ -35,7 +35,7 @@ import hero from '@/pages/backhaul/Wifi.module.css';
  * another, give its radio to an access point instead), then each radio and
  * what runs on it.
  *
- * Backhaul > WiFi stays where the network it joins is looked after: saved
+ * Network > WiFi stays where the network it joins is looked after: saved
  * networks, 802.1X, roaming. This decides which radio it is on, and what the
  * others do beside it. A second radio joins as a second uplink, onto the
  * same network or another, and takes the traffic only once it is online (the
@@ -102,7 +102,7 @@ export default function WifiSettings({ change, radio: openRadio, onRadio }: {
   };
 
   // Leave the network, keeping it saved: Join puts it back without the
-  // password. Forgetting it is Backhaul > WiFi's.
+  // password. Forgetting it is Network > WiFi's.
   const disconnect = useMutation({
     mutationFn: (ssid: string) => api.post<{ pending?: Pending }>('/access/wifi/forget', { ssid, keep: true }),
     onSuccess: (answer) => applied(answer.pending),
@@ -465,7 +465,7 @@ function InterfaceRow({
               <Trash2 size={14} strokeWidth={2} />
             </button>
           )}
-          {iface.owner === 'uplink' && <Link className={styles.rowLink} to="/backhaul/wifi">Network</Link>}
+          {iface.owner === 'uplink' && <Link className={styles.rowLink} to="/network/wifi">Network</Link>}
         </div>
       </div>
       {open && clients.length > 0 && (

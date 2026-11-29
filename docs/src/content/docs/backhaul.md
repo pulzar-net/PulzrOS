@@ -118,7 +118,7 @@ lists none, and then nothing about slots is shown or reported.
 | | |
 |---|---|
 | Reported | `pulzr-modem-detect --status`'s `slots`: each slot, whether it holds a SIM, its ICCID, which is in use; on every report as `simSlots`, null without several |
-| Chosen | Backhaul > Cellular's SIM card, or `pulzr-modem-detect --set-slot N`; `--set-primary-sim-slot` in ModemManager, which re-probes the modem |
+| Chosen | Network > Cellular's SIM card, or `pulzr-modem-detect --set-slot N`; `--set-primary-sim-slot` in ModemManager, which re-probes the modem |
 | Kept | `pulzr.cellular.sim_slot`, recorded the first time a modem with several is seen, and put back on the modem when it differs (at most once a minute) |
 | Undone | like any uplink change: the switch runs inside the apply window, the slot is in the snapshot, and the revert's reload puts the modem back on the old one (`--sync-slot`) |
 
@@ -173,7 +173,7 @@ any other. Each takes the place in pulzr-uplinks' order its wired kind
 does, is tracked as `wan` always was, and the tunnel and LoRa routing take
 the first usable one (`/usr/share/pulzr/wired.sh`).
 
-Backhaul > Ethernet sets each one to DHCP or to a static address, gateway and
+Network > WAN sets each one to DHCP or to a static address, gateway and
 DNS. This used to be read-only, on the reasoning that the uplink was
 Pulzr Cloud's to decide. That broke the one case it mattered for: a site whose
 network needs a static address is a site where the gateway cannot reach
@@ -367,7 +367,7 @@ The console's **Backhaul** page lists every connection the gateway has, each
 wired port or VLAN that is an uplink, the WiFi and cellular, in the order
 failover tries them. Each row has the connection's state from tracking, its
 address, link speed or signal, and whether it carries traffic now. A row opens
-that connection's own page (Backhaul > Ethernet, WiFi or Cellular).
+that connection's own page (Network > WAN, WiFi or Cellular).
 
 Drag a row by its grip to change the order; with a keyboard, focus the grip,
 press space, move it with the arrow keys and press space again. The new order
@@ -377,8 +377,8 @@ browser reaches the gateway again inside the window, so an order that puts
 the console's own path behind a dead one does not strand anybody. Each row's
 columns are its link (a wired port's speed, the WiFi network, the carrier),
 signal, address, last speed test and when tracking last checked it.
-Backhaul > Tracking turns tracking on or off per uplink and sets the targets
-and thresholds.
+The Tracking card under them turns tracking on or off per uplink and sets the
+targets and thresholds.
 
 `scripts/test-router.sh` posts the page's body through the console API's own
 module and checks that the metrics and the tracker follow it.
@@ -390,7 +390,7 @@ Cellular is listed where the pulzr-cellular add-on is: always on a board it
 is built into (a soldered modem missing is a fault to see), and on a board
 where it was installed only while a modem is plugged in. With cellular left
 off the list, a drag reorders the rest and cellular keeps its place in the
-saved order. Backhaul > Cellular and Overview's row follow the same rule.
+saved order. Network > Cellular and Overview's row follow the same rule.
 
 With the `speedtest` feature each row also has its last speed test and a
 button that tests that connection alone, out of its own device, whatever its

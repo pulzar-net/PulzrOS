@@ -1,11 +1,11 @@
 ---
 title: "WiFi radios and repeaters"
-description: "The uplink's saved networks, 802.1X, roaming and the portal check stay on Backhaul > WiFi."
+description: "The uplink's saved networks, 802.1X, roaming and the portal check stay on Network > WiFi."
 ---
 
 The console's **Network** page shows every WiFi radio on the gateway beside its Ethernet ports, what runs on each one, and lets you change it. Its WiFi part is there on any board built with the `wifi` feature. It lists the radios the board actually has (each UCI `wifi-device` whose phy is present), so a board with no WiFi has none.
 
-The uplink's saved networks, 802.1X, roaming and the portal check stay on **Backhaul > WiFi**. The Network page decides which radio the uplink runs on and what the other radios do, and leaves or changes the uplink's network.
+The uplink's saved networks, 802.1X, roaming and the portal check stay on **Network > WiFi**. The Network page decides which radio the uplink runs on and what the other radios do, and leaves or changes the uplink's network.
 
 ## The diagram
 
@@ -28,7 +28,7 @@ A WiFi card and its line are in its band's colour (2.4 GHz amber, 5 GHz indigo, 
 Below the client list, the network the uplink is on, with its band, channel, signal and address:
 
 - **Disconnect** leaves it and keeps it saved (`POST /api/access/wifi/forget` with `keep`). Nothing rejoins it on its own: roaming needs a station. **Join** with its name then puts it back without the password.
-- **Change Network** scans, lists what is in range, and joins the one picked with the password typed (the join wizard, as on Backhaul > WiFi).
+- **Change Network** scans, lists what is in range, and joins the one picked with the password typed (the join wizard, as on Network > WiFi).
 - **Sign In** while the network wants a sign-in page or answers nothing.
 
 ## Each radio
@@ -41,10 +41,10 @@ Below the uplink there is one card per radio. Each card shows:
 
 | Role | What it is | Changed from |
 |---|---|---|
-| Uplink | the WiFi uplink's station (`pulzr_sta`) | Backhaul > WiFi |
+| Uplink | the WiFi uplink's station (`pulzr_sta`) | Network > WiFi |
 | Uplink | a second radio's WiFi uplink (`pulzr_sta2`, interface `wwifi2`) | this page: **Use for Uplink**, remove |
 | Access point | an SSID onto a LAN-side network (`pulzr_ap_<n>`) | this page: edit, remove |
-| Setup network | the setup AP (`pulzr_setup_ap`, `pulzr-ap`) | Setup Access Point, on the same page |
+| Setup network | the setup AP (`pulzr_setup_ap`, `pulzr-ap`) | Setup Access Point, on Network > WiFi |
 | Mesh, monitor, client | anything made by hand | shown only |
 
 An access point's row opens to its clients: MAC address, maker (looked up only while the uplink in use is not metered, as in the client list), signal and rate.
@@ -76,7 +76,7 @@ When you edit an access point, a blank passphrase keeps the current one. The gat
 
 ## Repeater
 
-A repeater is a network joined on one radio and another broadcast on a different radio. Join the site's network (Backhaul > WiFi, or **Use for Uplink** on a radio), then **Add Access Point** on a radio that is not joined to anything. There is no separate repeater button.
+A repeater is a network joined on one radio and another broadcast on a different radio. Join the site's network (Network > WiFi, or **Use for Uplink** on a radio), then **Add Access Point** on a radio that is not joined to anything. There is no separate repeater button.
 
 ### Switch to Access Point
 
@@ -84,7 +84,7 @@ A radio carrying a WiFi uplink offers **Switch to Access Point** instead of **Ad
 
 ### Another radio as the uplink
 
-**Use for Uplink** on a radio with no station joins that radio as a second WiFi uplink, onto the network the uplink is on now or another one (**Another network** opens the join wizard for that radio). The network the uplink is on now is offered only when that radio hears it (`GET /api/radios/scan?radio=`). A site whose 5 GHz network has a name of its own gets "Charter is not heard on 5 GHz." and the join wizard, listing what the 5 GHz radio hears. Without a WiFi uplink yet, it opens the join wizard. The wizard for a chosen radio always lists that radio's scan. A rejoin from Backhaul > WiFi, and a roam, keep the uplink on the radio it is on.
+**Use for Uplink** on a radio with no station joins that radio as a second WiFi uplink, onto the network the uplink is on now or another one (**Another network** opens the join wizard for that radio). The network the uplink is on now is offered only when that radio hears it (`GET /api/radios/scan?radio=`). A site whose 5 GHz network has a name of its own gets "Charter is not heard on 5 GHz." and the join wizard, listing what the 5 GHz radio hears. Without a WiFi uplink yet, it opens the join wizard. The wizard for a chosen radio always lists that radio's scan. A rejoin from Network > WiFi, and a roam, keep the uplink on the radio it is on.
 
 The old uplink keeps carrying the traffic until the new one is proven. This is make-before-break:
 
@@ -99,7 +99,7 @@ If the new station is not open within two minutes, it is removed again and the p
 
 Each WiFi uplink has its own portal check answer (`/var/run/pulzr/wifi-uplink.json` for `wwifi`, `wifi-uplink-wwifi2.json` for `wwifi2`), and `pulzr-uplinks` judges each by its own answer. A WiFi `ifup` no longer restarts the tunnel when `wg0` is up. A restart deletes `wg0`, so a second radio coming up would drop the tunnel the first radio was carrying.
 
-A gateway has at most two WiFi uplinks. Each is its own entry in the uplink order on Backhaul (**WiFi** and **WiFi 2**), dragged on its own, and each is judged by its own portal check on Tracking. Roaming and portal sign-in belong to the first (Backhaul > WiFi). A second uplink is removed from its row's remove button: it moves to the back of the uplink order first, so the traffic is on the other uplink before it lets go.
+A gateway has at most two WiFi uplinks. Each is its own entry in the uplink order on Backhaul (**WiFi** and **WiFi 2**), dragged on its own, and each is judged by its own portal check on Backhaul's Tracking card. Roaming and portal sign-in belong to the first (Network > WiFi). A second uplink is removed from its row's remove button: it moves to the back of the uplink order first, so the traffic is on the other uplink before it lets go.
 
 ## What the hardware allows
 

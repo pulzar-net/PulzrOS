@@ -18,7 +18,6 @@ import { countdown } from '@/lib/format';
 import Clients, { useLanStatus } from './Lan';
 import { PortEditor, same, toDraft, type Draft } from './Ports';
 import PortStrip from './PortStrip';
-import SetupAccessPoint from './SetupAccessPoint';
 import Topology from './Topology';
 import styles from './Ports.module.css';
 
@@ -128,7 +127,6 @@ export default function Network() {
       {(features.has('lan') || features.has('wifi')) && <Clients lan={features.has('lan')} radios={radios.data} />}
 
       {features.has('wifi') && <WifiSettings change={change} radio={radio} onRadio={setRadio} />}
-      {features.has('wifi') && <SetupAccessPoint />}
 
       {editPort && (
         <PortEditor

@@ -19,10 +19,9 @@ import PasswordPrompt from '@/components/PasswordPrompt';
  */
 const Backhaul = lazy(() => import('@/pages/backhaul/Backhaul'));
 const Network = lazy(() => import('@/pages/network/Network'));
-const Ethernet = lazy(() => import('@/pages/backhaul/Ethernet'));
-const Cellular = lazy(() => import('@/pages/backhaul/Cellular'));
-const Wifi = lazy(() => import('@/pages/backhaul/Wifi'));
-const Tracking = lazy(() => import('@/pages/backhaul/Tracking'));
+const Wan = lazy(() => import('@/pages/network/Wan'));
+const Cellular = lazy(() => import('@/pages/network/Cellular'));
+const Wifi = lazy(() => import('@/pages/network/Wifi'));
 const Forwarders = lazy(() => import('@/pages/lorawan/Forwarders'));
 const LorawanSettings = lazy(() => import('@/pages/lorawan/Settings'));
 const Tunnels = lazy(() => import('@/pages/network/Tunnels'));
@@ -94,10 +93,12 @@ export default function App() {
         <Route path="adopt" element={<Onboarding />} />
         <Route index element={<Overview />} />
         <Route path="backhaul" element={<Backhaul />} />
-        <Route path="backhaul/ethernet" element={<Ethernet />} />
-        <Route path="backhaul/cellular" element={<Gated feature="cellular"><Cellular /></Gated>} />
-        <Route path="backhaul/wifi" element={<Gated feature="wifi"><Wifi /></Gated>} />
-        <Route path="backhaul/tracking" element={<Gated feature="failover"><Tracking /></Gated>} />
+        {/* Backhaul became one page (29 Nov 2026): each uplink's settings are
+            Network's, and Tracking is a card on Backhaul. Old links land. */}
+        <Route path="backhaul/ethernet" element={<Navigate to="/network/wan" replace />} />
+        <Route path="backhaul/cellular" element={<Navigate to="/network/cellular" replace />} />
+        <Route path="backhaul/wifi" element={<Navigate to="/network/wifi" replace />} />
+        <Route path="backhaul/tracking" element={<Navigate to="/backhaul" replace />} />
         <Route path="lorawan" element={<Navigate to="/lorawan/forwarders/1/status" replace />} />
         <Route path="lorawan/forwarders" element={<Navigate to="/lorawan/forwarders/1/status" replace />} />
         <Route path="lorawan/forwarders/:forwarder/:tab" element={<Gated feature="lorawan"><Forwarders /></Gated>} />
@@ -107,7 +108,9 @@ export default function App() {
             port or a radio named in an old link opens there. */}
         <Route path="network/ports" element={<Moved />} />
         <Route path="network/lan" element={<Navigate to="/network" replace />} />
-        <Route path="network/wifi" element={<Navigate to="/network" replace />} />
+        <Route path="network/wan" element={<Wan />} />
+        <Route path="network/wifi" element={<Gated feature="wifi"><Wifi /></Gated>} />
+        <Route path="network/cellular" element={<Gated feature="cellular"><Cellular /></Gated>} />
         <Route path="network/tunnels" element={<Gated feature="lan"><Tunnels /></Gated>} />
         <Route path="network/forwarding" element={<Gated feature="lan"><Forwarding /></Gated>} />
         <Route path="network/dns" element={<Gated feature="dns"><Dns /></Gated>} />

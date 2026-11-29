@@ -18,10 +18,12 @@ import JoinWizard from './JoinWizard';
 import { useWifiSignIn } from './signin';
 import { SECURITY_NAMES, commonName, signalBars } from './wifiFormat';
 import styles from './Wifi.module.css';
+import SetupAccessPoint from './SetupAccessPoint';
 
 /**
  * WiFi as an uplink: between ethernet and cellular in preference — better than
- * paying for data, worse than a cable.
+ * paying for data, worse than a cable. Network > WiFi (Backhaul > WiFi until
+ * 29 Nov 2026), with the setup access point at its foot.
  *
  * The page is the network the gateway is on and the ones it remembers.
  * Joining another is JoinWizard's, in a dialog, so that the page is not a
@@ -276,6 +278,10 @@ export default function Wifi() {
           {rejoin.isError && <Notice tone="error">{(rejoin.error as Error).message}</Notice>}
         </Section>
       )}
+
+      {/* Off the Network summary since 29 Nov 2026 (owner): every WiFi
+          setting is on this page. */}
+      <SetupAccessPoint />
 
       <JoinWizard
         open={!!wizard}

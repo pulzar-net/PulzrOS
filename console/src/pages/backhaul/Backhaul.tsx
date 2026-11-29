@@ -47,6 +47,7 @@ import { useCellular } from '@/hooks/useCellular';
 import { duration } from '@/lib/format';
 import { uplinkRows, type LinkRow } from '@/lib/uplinks';
 import ManagementTunnel from './ManagementTunnel';
+import Tracking from './Tracking';
 import styles from './Backhaul.module.css';
 
 /**
@@ -60,8 +61,11 @@ import styles from './Backhaul.module.css';
  * that cuts this browser off is undone unless it reaches the gateway again.
  *
  * A board without failover has fixed paths, Ethernet then WiFi then
- * cellular, so there is nothing to drag. Tracking is its own page
- * (Tracking.tsx).
+ * cellular, so there is nothing to drag, and no Tracking card under it.
+ *
+ * One page since 29 Nov 2026 (owner): the order, Tracking and the management
+ * tunnel. Each uplink's own settings are Network's (WAN, WiFi, Cellular), and
+ * its row links there.
  *
  * Each row can run a speed test of that connection alone, whatever its place
  * in the order: pulzr-speedtest binds the test to the uplink's own device and
@@ -263,6 +267,8 @@ export default function Backhaul() {
           </SortableContext>
         </DndContext>
       </Section>
+
+      {failover && <Tracking change={change} />}
 
       <ManagementTunnel />
 

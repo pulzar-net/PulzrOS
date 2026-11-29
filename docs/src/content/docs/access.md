@@ -122,7 +122,7 @@ then leave the button alone for three seconds.
 - **No uplink works:** the setup AP comes up for `pulzr.ap.window` (30 minutes).
   The status light flashes once a second, the RGB light breathes green, and a
   RAK7289CV2, which has neither, flashes its LoRa lights.
-  Join `Pulzar-<six hex>`, open `https://192.168.62.1`, sign in, Backhaul > WiFi.
+  Join `Pulzar-<six hex>`, open `https://192.168.62.1`, sign in, Network > WiFi.
 - **An uplink works:** nothing is raised. Every light flashes fast for six
   seconds, or the RGB light breathes red. There is no reason for a radio on a
   site that is already connected, and the console is reachable the usual way.
@@ -155,7 +155,7 @@ waiting at a sign-in page, which are both what a moved gateway tends to have.
 
 **The master switch does not apply.** `pulzr.ap.enabled` is off by default and
 is about raising a radio unasked. With it in charge the gesture would do nothing
-on any gateway out of the box. `pulzr.ap.button=0` (Network page, Setup Access Point) is the switch
+on any gateway out of the box. `pulzr.ap.button=0` (Network > WiFi, Setup Access Point) is the switch
 for this, for a site that would rather have the truck roll.
 
 **The old network.** While a station is enabled on a radio, hostapd holds an AP on

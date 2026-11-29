@@ -26,7 +26,7 @@ step keeps a network up.
 4. Local password, adopted: refused unless a root shell opened it
    (`pulzr-local-access`).
 5. SSH on the LAN port: refused. 8080 on the LAN port: refused.
-6. Backhaul > WiFi: scan, join a network with the wrong password. Expect the
+6. Network > WiFi: scan, join a network with the wrong password. Expect the
    failure on the page. Join with the right one. Expect the tunnel back within
    a few minutes, and the gateway online in the platform.
 
@@ -46,7 +46,7 @@ the gateway is online, and note the name and passphrase.
    presses. Within 15 seconds `Pulzar-<six hex>` is on the air and the light shows
    setup. Join with the passphrase noted above; expect an address and no route.
    Open `https://192.168.62.1` and sign in with Recovery. Join a working network
-   on Backhaul > WiFi. Expect the AP to come down and the light to return to its
+   on Network > WiFi. Expect the AP to come down and the light to return to its
    normal code within a minute or two.
 6. Window: raise it again, join nothing, wait 30 minutes. Expect it to come down
    and the old station to be enabled again.

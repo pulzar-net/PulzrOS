@@ -18,8 +18,10 @@ import { addressList } from '@/lib/format';
 import styles from '../Pages.module.css';
 
 /**
- * Every wired uplink, one card each: a port, or a VLAN on one, that
- * pulzr-ports has as an uplink. Each one's addressing is DHCP or static.
+ * Network > WAN (Backhaul > Ethernet until 29 Nov 2026): every wired uplink,
+ * one card each: a port, or a VLAN on one, that pulzr-ports has as an uplink.
+ * Each one's addressing is DHCP or static. Which ports are uplinks is the
+ * ports' editor on the Network page.
  *
  * Applied like a port change, because it is one: a wrong static address on
  * the uplink the tunnel rides takes the gateway away from somebody working
@@ -40,7 +42,7 @@ const MODES = [
   { value: 'static', label: 'Static' },
 ] as const;
 
-export default function Ethernet() {
+export default function Wan() {
   const ports = useQuery({
     queryKey: ['ports'],
     queryFn: () => api.get<PortsStatus>('/ports/status'),

@@ -45,8 +45,8 @@ export interface NavEntry {
   tone: Tone;
   feature?: Feature;
   children?: NavChild[];
-  /** Its own path is a page too, over its children: Backhaul's list of
-      every connection, Network's ports and clients. */
+  /** Its own path is a page too, over its children: Network's ports,
+      clients and radios. */
   overview?: boolean;
   /** Uses the whole window rather than the reading column — a table that
       needs every column it can get. On a group, its own page only. */
@@ -71,27 +71,23 @@ export const NAV_GROUPS: NavGroup[] = [
   {
     label: 'Connectivity',
     entries: [
-      {
-        path: '/backhaul',
-        label: 'Backhaul',
-        icon: Network, tone: 'blue',
-        overview: true,
-        children: [
-          { path: '/backhaul/ethernet', label: 'Ethernet' },
-          { path: '/backhaul/cellular', label: 'Cellular', feature: 'cellular' },
-          { path: '/backhaul/wifi', label: 'WiFi', feature: 'wifi' },
-          { path: '/backhaul/tracking', label: 'Tracking', feature: 'failover' },
-        ],
-      },
+      // One page: the uplinks in failover order, Tracking and the
+      // management tunnel; each uplink's row opens its settings under
+      // Network (owner, 29 Nov 2026).
+      { path: '/backhaul', label: 'Backhaul', icon: Network, tone: 'blue' },
       {
         path: '/network',
         label: 'Network',
         icon: Router, tone: 'violet',
         // Ports, LAN and WiFi are this page: the diagram, the clients, the
-        // radios. Backhaul's WiFi is the network the uplink joins.
+        // radios. Under it, each uplink's settings: the wired WAN, the
+        // network WiFi joins (with the setup access point), the modem.
         overview: true,
         wide: true,
         children: [
+          { path: '/network/wan', label: 'WAN' },
+          { path: '/network/wifi', label: 'WiFi', feature: 'wifi' },
+          { path: '/network/cellular', label: 'Cellular', feature: 'cellular' },
           { path: '/network/tunnels', label: 'Tunnels', feature: 'lan' },
           { path: '/network/forwarding', label: 'Port Forwarding', feature: 'lan' },
           { path: '/network/dns', label: 'DNS', feature: 'dns' },
