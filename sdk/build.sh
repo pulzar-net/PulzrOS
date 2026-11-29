@@ -203,6 +203,12 @@ for bin in pulzr-edge pulzr-edge-zigbee pulzr-edge-zwave pulzr-edge-matter pulzr
   found="$(find build_dir -path "*pulzr-edge-bin/usr/sbin/${bin}" -type f | head -n1)"
   [ -n "${found}" ] || { echo "the SDK built no ${bin}" >&2; exit 1; }
   install -m 0755 "${found}" "${OUT}/${arch}/${bin}"
+  # mipsel's are static (sdk/packages/pulzr-edge): the GL-SFT1200 runs them
+  # and has no soft-float loader, so an interpreter here is exit 127 there.
+  case "${arch}" in mipsel_*)
+    ! readelf -l "${found}" | grep -q 'INTERP' \
+      || { echo "${bin} on ${arch} asks for a loader; it must be static for the GL-SFT1200" >&2; exit 1; } ;;
+  esac
 done
 # pulzr-probe is in every image: held to 500 KB on flash, which is squashfs and
 # so xz, as pulzr-edge's release holds it.

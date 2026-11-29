@@ -43,6 +43,15 @@ endef
 # recipe line.
 NO_BLE:=$(filter mips,$(ARCH))
 
+# mipsel links statically: the GL-SFT1200's hard-float mipsel_24kc_24kf image
+# runs this soft-float mipsel_24kc build (feed/*/fetch), and a dynamic one asks
+# for /lib/ld-musl-mipsel-sf.so.1, which that image does not have (exit 127).
+# A static binary has no interpreter, so one build runs on both. The SDK's
+# toolchain links it (link-self-contained=no), from the image's own musl.
+ifeq ($(ARCH),mipsel)
+  CARGO_RUSTFLAGS+=-Ctarget-feature=+crt-static -Clink-self-contained=no
+endif
+
 define Build/Compile
 	$(call Build/Compile/Cargo,crates/pulzr-probe)
 	$(call Build/Compile/Cargo,crates/pulzr-edge,--force --no-default-features --features zigbee)

@@ -16,8 +16,10 @@ ARCH="${1:?arch}" DEST="${2:?dest}"
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 SDK_OUT="${PULZR_SDK_OUT:-${ROOT}/.build/sdk}"
 
-# The GL-SFT1200's mipsel_24kc_24kf takes the soft-float mipsel_24kc build: its
-# interAptiv FPU is simply unused, and no LoRa board shares its SDK target.
+# The GL-SFT1200's mipsel_24kc_24kf takes the soft-float mipsel_24kc build: no
+# LoRa board shares its SDK target. It runs there because mipsel builds link
+# statically (sdk/packages/pulzr-edge): a dynamic one wants a loader that
+# image lacks.
 case "${ARCH}" in
   mipsel_24kc_24kf) from=mipsel_24kc ;;
   *) from="${ARCH}" ;;

@@ -15,7 +15,8 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 SDK_OUT="${PULZR_SDK_OUT:-${ROOT}/.build/sdk}"
 
 # The GL-SFT1200's mipsel_24kc_24kf takes the soft-float mipsel_24kc build, as
-# pulzr-edge does: no LoRa board shares its SDK target.
+# pulzr-edge does: no LoRa board shares its SDK target. mipsel builds link
+# statically (sdk/packages/pulzr-edge), so no loader is asked for.
 case "${ARCH}" in
   mipsel_24kc_24kf) from=mipsel_24kc ;;
   *) from="${ARCH}" ;;
