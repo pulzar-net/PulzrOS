@@ -74,29 +74,6 @@ attach() {
     [ -n "$(edge_ble_controller)" ] || { log "no Bluetooth controller"; return 1; }
 }
 
-# A USB dongle fresh from its driver. An RTL8761B fails its HCI reset every
-# time pulzr-edge-ble lets go of it, and after that the user channel can stay
-# EBUSY until btusb lets go of the dongle and takes it again (bench Opal,
-# 30 Nov 2026). So every start after the first since boot rebinds it, which
-# reloads its firmware; a UART chip is left alone.
-rebind() {
-    local hci="$1" iface drv
-    iface="$(readlink "/sys/class/bluetooth/${hci}/device")" || return 0
-    iface="${iface##*/}"
-    drv="/sys/class/bluetooth/${hci}/device/driver"
-    case "$(readlink "${drv}")" in */btusb) ;; *) return 0 ;; esac
-    drv="$(cd "${drv}" && pwd -P)"
-    log "rebinding ${hci} (${iface}) to btusb"
-    echo "${iface}" > "${drv}/unbind"
-    echo "${iface}" > "${drv}/bind"
-    # The firmware download takes a second or two, and a failed one resets
-    # the dongle to the next hciN.
-    for _ in 1 2 3 4 5 6 7 8 9 10; do
-        [ -n "$(edge_ble_controller)" ] && return 0
-        sleep 1
-    done
-}
-
 # The config is generated at every start, from the gateway's broker login and
 # pulzr.ble (/usr/libexec/pulzr/edge-config, in pulzr-probe).
 run() {
@@ -105,11 +82,6 @@ run() {
     top="$(edge_common)" || { log "not adopted yet"; exit 1; }
     attach || exit 1
     hci="$(edge_ble_controller)"
-    # /var/run is empty after a boot, so the marker says this is a restart.
-    mkdir -p /var/run/pulzr-edge
-    [ -e /var/run/pulzr-edge/ble.ran ] && { rebind "${hci}"; hci="$(edge_ble_controller)"; }
-    touch /var/run/pulzr-edge/ble.ran
-    [ -n "${hci}" ] || { log "no Bluetooth controller after rebinding"; exit 1; }
     # The user channel needs the controller down; hciattach leaves it up.
     # Without hciconfig (no bluez-utils), pulzr-edge-ble waits for the
     # kernel's own power-off after setup.
