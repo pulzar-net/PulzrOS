@@ -3,7 +3,7 @@
 # Bluetooth on this gateway, as pulzr-edge-ble.
 #
 #   pulzr-ble state    on, off, or absent -- one word, for the facts report
-#   pulzr-ble attach   power the chip and attach it as hci0; nothing if it is there
+#   pulzr-ble attach   power the chip and attach it; nothing if a controller is there
 #   pulzr-ble run      attach, write the config and exec pulzr-edge-ble (procd runs this)
 #
 # pulzr-edge-ble owns the whole controller over the HCI user channel: it scans
@@ -17,6 +17,7 @@
 # and watches, and none of them is ours to upload.
 
 . /etc/pulzr/board.conf
+. /usr/libexec/pulzr/edge-config
 
 log() { logger -t pulzr-ble -p daemon.info "$*"; }
 
@@ -59,7 +60,7 @@ power() {
 # but not Broadcom's protocol, so the kernel cannot bring it up on its own. A
 # dongle needs nothing; btusb attached it.
 attach() {
-    if [ ! -e /sys/class/bluetooth/hci0 ] && [ "${PULZR_BT}" = uart ]; then
+    if [ -z "$(edge_ble_controller)" ] && [ "${PULZR_BT}" = uart ]; then
         [ -e "${PULZR_BT_UART}" ] || {
             # The wiring is applied at boot; turned on since, it waits for one.
             log "${PULZR_BT_UART} is not a tty yet; Bluetooth needs a reboot"
@@ -70,22 +71,22 @@ attach() {
         hciattach -t 15 "${PULZR_BT_UART}" "${PULZR_BT_CHIP}" "${PULZR_BT_BAUD}" noflow \
             >/dev/null 2>&1 || { log "hciattach failed on ${PULZR_BT_UART}"; return 1; }
     fi
-    [ -e /sys/class/bluetooth/hci0 ] || { log "no Bluetooth controller"; return 1; }
+    [ -n "$(edge_ble_controller)" ] || { log "no Bluetooth controller"; return 1; }
 }
 
 # The config is generated at every start, from the gateway's broker login and
 # pulzr.ble (/usr/libexec/pulzr/edge-config, in pulzr-probe).
 run() {
-    local cfg=/var/run/pulzr-edge/ble.toml top
+    local cfg=/var/run/pulzr-edge/ble.toml top hci
     enabled || exit 0
-    . /usr/libexec/pulzr/edge-config
     top="$(edge_common)" || { log "not adopted yet"; exit 1; }
     attach || exit 1
-    # The user channel needs hci0 down; hciattach leaves it up. Without
-    # hciconfig (no bluez-utils), pulzr-edge-ble waits for the kernel's own
-    # power-off after setup.
-    command -v hciconfig >/dev/null && hciconfig hci0 down
-    (umask 077; { printf '%s\n\n' "${top}"; edge_ble; } > "${cfg}")
+    hci="$(edge_ble_controller)"
+    # The user channel needs the controller down; hciattach leaves it up.
+    # Without hciconfig (no bluez-utils), pulzr-edge-ble waits for the
+    # kernel's own power-off after setup.
+    command -v hciconfig >/dev/null && hciconfig "${hci}" down
+    (umask 077; { printf '%s\n\n' "${top}"; edge_ble "${hci}"; } > "${cfg}")
     exec /usr/sbin/pulzr-edge-ble ble "${cfg}"
 }
 

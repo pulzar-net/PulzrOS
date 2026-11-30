@@ -21,8 +21,10 @@ with the device type's codec, so a new beacon model is a codec there and never
 a firmware change here. GATT reads and writes and advertising come as intents.
 
 `pulzr-edge-ble` owns the whole controller over the HCI user channel. The
-`pulzr-ble` service attaches the chip, takes `hci0` down and execs it with a
-config generated at every start (`/usr/libexec/pulzr/edge-config`, in
+`pulzr-ble` service attaches the chip, takes the lowest-numbered controller
+down (a dongle is not always `hci0`: btusb gives it a new index when it resets
+one whose firmware download failed) and execs it with a config generated at
+every start (`/usr/libexec/pulzr/edge-config`, in
 pulzr-probe, which also writes the Modbus daemon's).
 `scripts/test-ble-config.sh` checks that config against what pulzr-edge's
 `[ble]` accepts.

@@ -123,6 +123,22 @@ out="$(config | validate 2>&1)"
 check "good values kept" "interval_secs=30 min_rssi=-85" \
     "$(echo "${out}" | grep -E '^(interval_secs|min_rssi)=' | tr '\n' ' ' | sed 's/ $//')"
 
+# --- the controller -----------------------------------------------------------
+clear_uci; adopted; set_uci ble.oui BC5729
+transport() { sh -c '. "$1"; edge_ble "$2"' sh "${LIB}" "$1" | sed -n 's/^transport = "\(.*\)"$/\1/p'; }
+check "the controller given is the transport" "hci1" "$(transport hci1)"
+check "no controller given is hci0" "hci0" "$(transport '')"
+check "a name that is not hciN is hci0" "hci0" "$(transport 'hci0"; x')"
+controller() {
+    rm -rf "${SANDBOX}/bt"; mkdir -p "${SANDBOX}/bt"
+    for e in "$@"; do mkdir "${SANDBOX}/bt/${e}"; done
+    EDGE_BT_CLASS="${SANDBOX}/bt" sh -c '. "$1"; edge_ble_controller' sh "${LIB}"
+}
+check "a dongle btusb re-registered as hci1" "hci1" "$(controller hci1)"
+check "the lowest index of several, numerically" "hci2" "$(controller hci10 hci2)"
+check "a connection entry is not a controller" "hci0" "$(controller hci0 hci0:12)"
+check "no controller: nothing" "" "$(controller)"
+
 # --- not adopted, or a login that cannot go into TOML --------------------------
 clear_uci; adopted; set_uci adoption.state unadopted
 config >/dev/null 2>&1; check "unadopted: no config" "1" "$?"

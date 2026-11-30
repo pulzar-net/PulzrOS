@@ -83,10 +83,29 @@ edge_firmware() {
 #   min_rssi  min_rssi.
 #   interval  interval_secs.
 #
-# Passive scanning; the controller is hci0, which pulzr-ble attaches first (a
-# Pi's UART chip needs hciattach to load its firmware).
+# The Bluetooth controller pulzr-edge-ble takes: the lowest-numbered hciN in
+# ${EDGE_BT_CLASS}. Not always hci0: btusb registers a new index when it
+# resets a dongle whose firmware download failed (the bench Opal's RTL8761B
+# came up as hci1 on 30 Nov 2026), and a Pi with a dongle has two.
+EDGE_BT_CLASS="${EDGE_BT_CLASS:-/sys/class/bluetooth}"
+edge_ble_controller() {
+    local h n best=""
+    for h in "${EDGE_BT_CLASS}"/hci*; do
+        [ -e "${h}" ] || continue
+        n="${h##*/hci}"
+        # hciN:handle entries are connections, not controllers.
+        case "${n}" in '' | *[!0-9]*) continue ;; esac
+        if [ -z "${best}" ] || [ "${n}" -lt "${best}" ]; then best="${n}"; fi
+    done
+    [ -n "${best}" ] && echo "hci${best}"
+}
+
+# Passive scanning on the controller given (edge_ble_controller's; hci0 when
+# none is given), which pulzr-ble attaches first (a Pi's UART chip needs
+# hciattach to load its firmware).
 edge_ble() {
-    local oui min_rssi interval p list=""
+    local oui min_rssi interval p list="" transport="${1:-hci0}"
+    case "${transport}" in hci[0-9] | hci[0-9][0-9]) ;; *) transport=hci0 ;; esac
     oui="$(uci -q get pulzr.ble.oui | tr 'a-f' 'A-F')"
     min_rssi="$(uci -q get pulzr.ble.min_rssi)"
     interval="$(uci -q get pulzr.ble.interval)"
@@ -98,7 +117,7 @@ edge_ble() {
         case "${p}" in *[!0-9A-F]*) logger -t pulzr-ble -p daemon.err "pulzr.ble.oui: ${p} is not hex; skipped"; continue ;; esac
         list="${list}${list:+, }\"${p}\""
     done
-    printf '[ble]\nenabled = true\ntransport = "hci0"\n'
+    printf '[ble]\nenabled = true\ntransport = "%s"\n' "${transport}"
     printf 'interval_secs = %s\nmin_rssi = %s\n' "${interval}" "${min_rssi}"
     if [ -n "${list}" ]; then
         printf 'admit = [%s]\n' "${list}"
