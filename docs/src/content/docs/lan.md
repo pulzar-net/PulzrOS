@@ -181,7 +181,7 @@ to stay under the agent's 8KB answer.
   "tunnels": [{ "name": "campo", "endpoint": "203.0.113.10:51820", "serverKey": "<server's public key>",
                 "address": "10.77.0.2/30", "publicKey": "<this gateway's public key>",
                 "internet": false, "reach": "devices", "devices": ["10.0.0.112"],
-                "latestHandshake": 1793051690, "rxBytes": 18230, "txBytes": 9120344 }]
+                "latestHandshake": 1793051690, "up": true, "rxBytes": 18230, "txBytes": 9120344 }]
 }
 ```
 
@@ -497,6 +497,11 @@ also up has its tunnels down.
 **Kept.** netifd's `network.site_<name>` and its peer, and
 `pulzr.tunnel_<name>`: UCI, which sysupgrade keeps, key included, so the
 server's copy of the public key stays good. Each change is in the journal.
+
+**Up** while its last handshake is under 180 seconds old, as the console's
+Tunnels page says Connected: with the keepalive WireGuard renews one every
+two minutes. The scan service looks once a minute and pushes `lan` when a
+tunnel goes up or down; a change to a tunnel pushes it too.
 
 A tunnel's traffic is counted like an uplink's, as `site_<name>` in each
 client's `traffic`. The rules are in the header of `/usr/sbin/pulzr-lan`

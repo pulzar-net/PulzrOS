@@ -1,0 +1,11 @@
+#!/bin/sh
+#
+# A lease added or ended: most often a client joining or leaving an AP, whose
+# count is in the WiFi push. A renewal changes no count and is dropped by the
+# comparison. See hotplug.d/iface/95-pulzr-push.
+
+case "${ACTION}" in add|remove) ;; *) exit 0 ;; esac
+[ "$(uci -q get pulzr.adoption.state)" = "adopted" ] || exit 0
+[ -x /usr/sbin/pulzr-mqtt-agent ] || exit 0
+/usr/sbin/pulzr-mqtt-agent --push-changed wireless >/dev/null 2>&1
+exit 0

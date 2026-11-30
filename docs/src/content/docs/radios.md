@@ -135,3 +135,17 @@ So a channel change that drops the laptop you are working from, or an uplink mov
 | `POST /api/radios/uplink/remove` | `{radio}`: the second WiFi uplink off that radio |
 
 All of them need a session and the CSRF header, and every POST answers with the rollback window (`pending`). Every change is audited (`wifi.disconnect`, `radio.set`, `radio.ap.add`, `radio.ap.edit`, `radio.ap.remove`, `radio.uplink`, `radio.uplink.remove`, `radio.repeater`). Tests: `scripts/test-radios.sh`.
+
+## What Pulzr Cloud sees
+
+`pulzr-wireless status` is this page in brief: each radio's band and channel, and each AP and station on it with its SSID, security, interface, whether it is up, its channel, its addresses (an AP's are the gateway's on the network it serves), an AP's client count and a station's signal. Never a key. The MQTT agent pushes it (`wireless`) when it changes: hotplug on an interface going up or down, a WiFi device appearing or going away, a lease added or ended; one job five seconds on, sent only if it differs from the last one sent, the signal left out of that comparison. Clients that leave without their lease ending are counted at the next change. Tests: `scripts/test-push-changed.sh`.
+
+```json
+{ "radios": [{ "id": "radio1", "band": "5g", "channel": 44, "up": true, "enabled": true }],
+  "interfaces": [{ "id": "pulzr_sta2", "radio": "radio1", "role": "uplink", "iface": "wwifi2",
+                   "ssid": "Shop-5G", "security": "psk2", "hidden": false, "networks": ["wwifi2"],
+                   "enabled": true, "ifname": "phy1-sta0", "up": true, "channel": 44,
+                   "addresses": ["192.168.1.18/24"], "signal": -53 }] }
+```
+
+`role` is `uplink` (`pulzr_sta`, `pulzr_sta2`, with `iface`), `setup` (the setup AP), `ap`, `client`, `mesh`, `monitor`, `adhoc` or `other`.

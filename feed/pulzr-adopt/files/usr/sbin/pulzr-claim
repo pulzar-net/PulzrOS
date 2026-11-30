@@ -566,8 +566,9 @@ facts() {
     # for somebody to sign the gateway in (pulzr-wifi-uplink), and "none"
     # without one. pulzr-wifi-uplink reports again when it changes.
     wifi_uplink=none
-    if [ -n "$(uci -q get wireless.pulzr_sta.ssid)" ]; then
-        wifi_uplink="$(pulzr-wifi-uplink status 2>/dev/null | jsonfilter -e '@.state' 2>/dev/null)" || true
+    if [ -n "$(wifi_station)" ]; then
+        wifi_uplink="$(pulzr-wifi-uplink status "$(wifi_station | cut -d' ' -f2)" 2>/dev/null \
+            | jsonfilter -e '@.state' 2>/dev/null)" || true
     fi
 
     # jsonfilter prints nothing for a missing key, and an empty string is not
@@ -695,12 +696,22 @@ setup_ap_facts() {
     fi
 }
 
+# The WiFi uplink's station and interface, "pulzr_sta wwifi": the first slot
+# that has a network, so a gateway joined only on its second radio (wwifi2,
+# lib/radios.uc) still has one. Nothing without either.
+wifi_station() {
+    if [ -n "$(uci -q get wireless.pulzr_sta.ssid)" ]; then echo 'pulzr_sta wwifi'
+    elif [ -n "$(uci -q get wireless.pulzr_sta2.ssid)" ]; then echo 'pulzr_sta2 wwifi2'
+    fi
+}
+
 # The network the WiFi uplink is set to join, for Pulzr Cloud's topology,
 # which names the uplink by it. jshn escapes it: an SSID is any 32 bytes,
 # quotes included. null without one.
 wifi_facts() {
-    local ssid
-    ssid="$(uci -q get wireless.pulzr_sta.ssid)" || true
+    local ssid station
+    station="$(wifi_station | cut -d' ' -f1)"
+    [ -n "${station}" ] && ssid="$(uci -q get "wireless.${station}.ssid")" || true
     [ -n "${ssid}" ] || { echo null; return; }
     ( . /usr/share/libubox/jshn.sh; json_init; json_add_string ssid "${ssid}"; json_dump )
 }

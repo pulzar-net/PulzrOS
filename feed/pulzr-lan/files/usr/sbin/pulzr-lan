@@ -248,6 +248,10 @@ const MAX_REACH = 32;
 // netifd's interface, and the device it makes, is site_<name>: fifteen
 // characters at most.
 const TUNNEL_NAME = /^[a-z][a-z0-9]{0,9}$/;
+// A tunnel is up while its last handshake is this recent: WireGuard renews
+// one every two minutes with the keepalive, and refuses the session after
+// three without one. The console's Tunnels page uses the same number.
+const HANDSHAKE_FRESH = 180;
 const WG_KEY = /^[A-Za-z0-9+\/]{42}[AEIMQUYcgkosw480]=$/;
 // What the gateway answers on its own uplink address: DHCP renewals, and the
 // console, its WiFi sign-in proxy and SSH, which a site may reach it on.
@@ -1121,9 +1125,9 @@ let usagePush = () => {
 };
 
 // The tunnels as `status` reports them: the settings, this gateway's public
-// key, the last handshake (Unix seconds, null before the first) and the
-// bytes through it. Never a private key: `wg show <dev> dump` prints it
-// first, so the two narrow views are read instead.
+// key, the last handshake (Unix seconds, null before the first), whether
+// that makes it up, and the bytes through it. Never a private key: `wg show
+// <dev> dump` prints it first, so the two narrow views are read instead.
 let tunnelStatus = () => map(tunnels(), (t) => {
     let handshake = null, rx = 0, tx = 0;
     for (let line in split(capture(['wg', 'show', tunnelIface(t.name), 'latest-handshakes']) ?? '', '\n')) {
@@ -1134,8 +1138,25 @@ let tunnelStatus = () => map(tunnels(), (t) => {
         let f = split(trim(line), /\s+/);
         if (length(f) == 3) { rx += int(f[1]); tx += int(f[2]); }
     }
-    return { ...t, publicKey: tunnelPublicKey(t.name), latestHandshake: handshake, rxBytes: rx, txBytes: tx };
+    return { ...t, publicKey: tunnelPublicKey(t.name), latestHandshake: handshake,
+             up: handshake != null && time() - handshake < HANDSHAKE_FRESH, rxBytes: rx, txBytes: tx };
 });
+
+// Which tunnels are up, as one word, for the loop to notice a change: a
+// tunnel's up and down is news to Pulzr Cloud, and no event says so.
+let tunnelMark = () => {
+    let out = [];
+    cursor.foreach('pulzr', 'lan_tunnel', (s) => {
+        if (!match(s.name ?? '', TUNNEL_NAME)) return;
+        let fresh = false;
+        for (let line in split(capture(['wg', 'show', tunnelIface(s.name), 'latest-handshakes']) ?? '', '\n')) {
+            let f = split(trim(line), /\s+/);
+            if (length(f) == 2 && int(f[1]) > 0 && time() - int(f[1]) < HANDSHAKE_FRESH) fresh = true;
+        }
+        push(out, s.name + (fresh ? '+' : '-'));
+    });
+    return join(' ', sort(out));
+};
 
 let status = () => {
     let lan = lanNet();
@@ -1490,6 +1511,10 @@ let commands = {
         ensureTable() && loadSets() || die('could not load the tunnels');
         journal(entry);
         log(sprintf('tunnel %s %s', name, op));
+        // In the background: this answers a console request, and the push is
+        // a TLS session. The loop pushes again once the handshake comes.
+        if (cursor.get('pulzr', 'adoption', 'state') == 'adopted' && fs.access(AGENT, 'x'))
+            system(sprintf('( %s --push lan >/dev/null 2>&1 & ) 2>/dev/null', AGENT));
         printf('%J\n', filter(tunnelStatus(), (t) => t.name == name)[0] ?? { name, removed: true });
     },
 
@@ -1662,6 +1687,9 @@ let commands = {
     // few minutes after boot, once the clients have their leases again.
     'scan-service': () => {
         sleep((120 + time() % 120) * 1000);
+        // The tunnels as they were when the agent's connect pushed the LAN,
+        // near enough: the first look only remembers.
+        let mark = null;
         while (true) {
             // A fresh read each round: the LAN's address and the adoption
             // can change under a loop that runs for weeks.
@@ -1674,6 +1702,9 @@ let commands = {
                 if (result?.changed) pushLan();
             }
             usagePush();
+            let now = tunnelMark();
+            if (mark != null && now != mark) pushLan();
+            mark = now;
             sleep(60 * 1000);
         }
     },

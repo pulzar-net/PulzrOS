@@ -1,0 +1,106 @@
+#!/usr/bin/ucode
+// What runs on the WiFi radios, in brief, for Pulzr Cloud.
+//
+//   pulzr-wireless status    JSON: each radio, and each AP and station on it
+//
+// The console's radios page (lib/radios.uc, GET /api/radios) is the full
+// view: every channel the radio may use, its interface combinations, every
+// client's rates. That is several `iw phy` reads and a few kilobytes, which
+// is right for a person looking and wrong for something sent whenever it
+// changes. This is the part a person reads at a glance: which networks the
+// gateway serves and joins, on which band and channel, how many clients each
+// AP has, and the address each one holds. One `network.wireless status` and
+// one iwinfo call per running interface.
+//
+// The MQTT agent pushes it when it changes (pulzr-mqtt-agent --push-changed
+// wireless): a station or an AP coming up or going down, a lease changing
+// hands. The signal is carried and left out of that comparison, as it moves
+// every second.
+//
+// No key ever: the configuration's `key` is not read.
+
+let fs = require('fs');
+let uci = require('uci');
+
+const IFNAME = /^[A-Za-z0-9._-]{1,32}$/;
+// The uplink stations' interfaces (wifi.sh): the slots access.uc and
+// radios.uc join through.
+const UPLINK = { pulzr_sta: 'wwifi', pulzr_sta2: 'wwifi2' };
+const ROLE = { ap: 'ap', sta: 'client', mesh: 'mesh', monitor: 'monitor', adhoc: 'adhoc' };
+
+let runJson = (cmd) => {
+    let proc = fs.popen(cmd + ' 2>/dev/null', 'r');
+    let out = null;
+    if (proc) { out = proc.read('all'); proc.close(); }
+    try { return out ? json(out) : null; } catch (e) { return null; }
+};
+
+let ubus = (path, method, args) =>
+    runJson(sprintf("ubus call %s %s '%s'", path, method, args ? sprintf('%J', args) : '{}'));
+
+let list = (v) => type(v) == 'array' ? v : (v != null ? filter(split(v, ' '), (x) => length(x)) : []);
+
+// Each network's IPv4 addresses, "a.b.c.d/nn", as netifd holds them now.
+let addresses = (net) => {
+    if (!match(net ?? '', /^[A-Za-z0-9_]{1,15}$/)) return [];
+    let s = ubus('network.interface.' + net, 'status');
+    return map(s?.['ipv4-address'] ?? [], (a) => sprintf('%s/%d', a.address, a.mask));
+};
+
+let role = (name, mode) =>
+    UPLINK[name] ? 'uplink' : name == 'pulzr_setup_ap' ? 'setup' : (ROLE[mode ?? 'ap'] ?? 'other');
+
+let status = () => {
+    let cur = uci.cursor();
+    let live = ubus('network.wireless', 'status') ?? {};
+    let radios = [], ifaces = [];
+    cur.foreach('wireless', 'wifi-device', (d) => {
+        let id = d['.name'], state = live[id] ?? {};
+        // The channel it is on, from a running interface below; else the
+        // one set, unless that is auto.
+        let radio = { id, band: d.band ?? null, channel: match(d.channel ?? '', /^[0-9]{1,3}$/) ? int(d.channel) : null,
+                      up: !!state.up, enabled: d.disabled != '1' };
+        let running = {};
+        for (let i in (state.interfaces ?? []))
+            if (i.section && match(i.ifname ?? '', IFNAME)) running[i.section] = i.ifname;
+        cur.foreach('wireless', 'wifi-iface', (s) => {
+            if (s.device != id) return;
+            let name = s['.name'], ifname = running[name] ?? null, r = role(name, s.mode);
+            let nets = list(s.network);
+            let out = {
+                id: name, radio: id, role: r, ssid: s.ssid ?? null,
+                security: s.encryption ?? 'none', hidden: s.hidden == '1',
+                networks: nets, enabled: s.disabled != '1',
+                ifname, up: ifname != null, channel: null, addresses: [],
+            };
+            if (UPLINK[name]) out.iface = UPLINK[name];
+            if (ifname) {
+                let info = ubus('iwinfo', 'info', { device: ifname }) ?? {};
+                out.channel = info.channel ?? null;
+                if (out.channel != null) radio.channel = out.channel;
+                if (r == 'ap' || r == 'setup' || r == 'mesh') {
+                    out.clients = length(ubus('iwinfo', 'assoclist', { device: ifname })?.results ?? []);
+                } else {
+                    out.signal = info.signal ?? null;
+                    out.ssid ??= info.ssid ?? null;
+                }
+                // An AP's address is the gateway's on the network it serves;
+                // a station's, the one its lease gave it.
+                for (let n in nets) for (let a in addresses(n)) if (!(a in out.addresses)) push(out.addresses, a);
+            }
+            push(ifaces, out);
+        });
+        push(radios, radio);
+    });
+    return { radios, interfaces: ifaces };
+};
+
+let cmd = ARGV[0] ?? 'status';
+if (cmd != 'status') {
+    warn('usage: pulzr-wireless status\n');
+    exit(2);
+}
+let doc = status();
+// No radios, nothing to say: the agent pushes only from a gateway with WiFi.
+if (!length(doc.radios)) exit(1);
+printf('%J\n', doc);

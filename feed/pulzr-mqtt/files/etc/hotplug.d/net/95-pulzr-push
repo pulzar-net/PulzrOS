@@ -1,0 +1,12 @@
+#!/bin/sh
+#
+# A WiFi interface appeared or went away: an AP started or stopped, or a
+# station's radio was reloaded. An AP's network (the LAN bridge) stays up
+# through it, so no interface event says so. See hotplug.d/iface/95-pulzr-push.
+
+case "${ACTION}" in add|remove) ;; *) exit 0 ;; esac
+case "${INTERFACE}" in phy*-*|wlan*) ;; *) exit 0 ;; esac
+[ "$(uci -q get pulzr.adoption.state)" = "adopted" ] || exit 0
+[ -x /usr/sbin/pulzr-mqtt-agent ] || exit 0
+/usr/sbin/pulzr-mqtt-agent --push-changed wireless >/dev/null 2>&1
+exit 0

@@ -191,6 +191,13 @@ let hooks = () => {
     system('( pulzr-claim report >/dev/null 2>&1 & ) 2>/dev/null');
 };
 
+// An uplink's state may have moved (online, offline, a WiFi's answer): the
+// agent pushes `status` if it differs from what Pulzr Cloud last got.
+let pushChanged = () => {
+    if (uci.cursor().get('pulzr', 'adoption', 'state') == 'adopted' && fs.access('/usr/sbin/pulzr-mqtt-agent', 'x'))
+        system('/usr/sbin/pulzr-mqtt-agent --push-changed uplinks >/dev/null 2>&1');
+};
+
 // The uplink carrying traffic: the first in the order that is up and healthy,
 // which is the one the metrics put first.
 let active = (cfg, state, links) => {
@@ -283,6 +290,7 @@ let round = () => {
     if (moved) {
         apply();
         hooks();
+        pushChanged();
     }
     return cfg.interval;
 };
@@ -303,7 +311,9 @@ let changed = (what) => {
 let commands = {
     status: () => printf('%J\n', status()),
 
-    apply: () => { if (apply()) hooks(); },
+    // pulzr-wifi-uplink calls this when its answer changes, which changes a
+    // WiFi uplink's state whether or not its metric moves.
+    apply: () => { if (apply()) hooks(); pushChanged(); },
 
     usable: (name) => exit(readState()[name]?.state == 'offline' ? 1 : 0),
 

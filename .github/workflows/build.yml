@@ -181,6 +181,7 @@ jobs:
           ./scripts/test-usb-radios.sh
           ./scripts/test-ble-config.sh
           ./scripts/test-lan-push.sh
+          ./scripts/test-push-changed.sh
           ./scripts/test-logship.sh
           ./scripts/test-lora-profile.sh
 

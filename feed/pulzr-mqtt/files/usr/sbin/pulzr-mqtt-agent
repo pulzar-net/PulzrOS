@@ -7,8 +7,10 @@
 #   pulzr-mqtt-agent --once           answer nothing; print what `status` would say
 #   pulzr-mqtt-agent --publish-state  publish the retained state again and exit
 #   pulzr-mqtt-agent --keepalive      print the keepalive the next connection uses
-#   pulzr-mqtt-agent --push lan|uplinks|dns
+#   pulzr-mqtt-agent --push lan|uplinks|dns|wireless
 #                                     publish what changed without being asked
+#   pulzr-mqtt-agent --push-changed uplinks|wireless...
+#                                     the same, only if it differs from the last
 #
 # ── WHY ────────────────────────────────────────────────────────────────────
 #
@@ -150,6 +152,8 @@ op_addons()    { /usr/sbin/pulzr-addon status --brief 2>/dev/null || echo '{"err
 # What pulzr-probe last found, not a new scan: hotplug keeps the file current,
 # and a scan may probe a port, which is not what a read should do.
 op_radios()    { /usr/sbin/pulzr-radios list 2>/dev/null || echo '{"detected":[],"modems":[]}'; }
+# The APs and stations on the WiFi radios, in brief; {} on a gateway with none.
+op_wireless()  { /usr/sbin/pulzr-wireless status 2>/dev/null || echo '{}'; }
 
 # A field of the request being answered, for the operations that take more
 # than one argument.
@@ -266,6 +270,7 @@ dispatch() {
         # settings are the site's.
         dns)       out="$(bounded 10 op_dns)" ;;
         uplinks)   out="$(bounded 10 op_uplinks)" ;;
+        wireless)  out="$(bounded 10 op_wireless)" ;;
         # What each port is for and its VLANs (pulzr-ports), read back the
         # same way: set at the gateway, reported here.
         ports)     out="$(bounded 10 op_ports)" ;;
@@ -419,42 +424,83 @@ dispatch() {
 #
 #   lan       after a DHCP lease is added, changes or expires
 #             (hotplug.d/dhcp/60-pulzr-lan-push in pulzr-lan)
-#   uplinks   after pulzr-uplinks changes the order or the tracking
+#   uplinks   after pulzr-uplinks changes the order or the tracking, and
+#             when an uplink comes up, goes down or changes state
+#   wireless  when an AP or a station comes up or goes down, or a lease
+#             changes hands (an AP's clients)
 #   dns       after pulzr-dns changes the resolver
-#   (all three after pulzr-apply puts a configuration back, and each time
+#   (all of them after pulzr-apply puts a configuration back, and each time
 #    this agent connects, since a change made while it was away was sent
 #    nowhere)
 #
 # Each is the same document the op answers with, so a missed one heals at the
-# next. On the response topic, unsolicited, with id "push": it is the one this
+# next. The state changes come from hotplug (hotplug.d/{iface,net,dhcp}/
+# 95-pulzr-push) and from pulzr-uplinks' own tracker, through --push-changed:
+# a burst of events is one job five seconds on, which sends only when the
+# document differs from the last one sent (pushed.<kind>, the signature). A
+# signal in dBm and a tracker's last look move every few seconds and are left
+# out of the comparison, so they are only as fresh as the last real change. On the response topic, unsolicited, with id "push": it is the one this
 # gateway may publish on besides its retained state, and anything that asks
 # requests drops an answer whose id it did not send. Tunnel and broker byte
 # counts are not pushed: the WireGuard hub and the broker already hold them.
 push() {
-    local kind="$1" result="$2" file="${STATE_DIR}/push.$1.$$"
+    local kind="$1" result="$2" file="${STATE_DIR}/push.$1.$$" sent=0
     [ -s "${STATE_DIR}/backoff" ] && return 0
     [ "${#result}" -le "${MAX_RESPONSE}" ] || { log "push ${kind}: too large to send"; return 1; }
     printf '{"id":"push","ok":true,"push":"%s","at":%s,"result":%s}' "${kind}" "$(date +%s)" "${result}" > "${file}"
-    publish "${TOPIC_ROOT}/$(eui)/mgmt/response" "${file}"
+    publish "${TOPIC_ROOT}/$(eui)/mgmt/response" "${file}" || sent=1
+    [ "${sent}" = 0 ] && signature "${result}" > "${STATE_DIR}/pushed.${kind}"
     rm -f "${file}"
+    return "${sent}"
 }
 
-# The catch-up after a connect: whichever of the three this gateway has, as
-# one message a line through one mosquitto_pub, so one TLS session, not three.
+# A document's signature for --push-changed, without the readings that move by
+# themselves: a station's signal, the tracker's last look.
+signature() {
+    printf '%s' "$1" | sed -E 's/"(signal|checkedAt)": *-?[0-9]+//g' | md5sum | cut -d' ' -f1
+}
+
+# Push each kind named only if it changed since the last push, five seconds
+# on, one job per kind however many events asked.
+push_changed() {
+    local kind
+    for kind in "$@"; do
+        case "${kind}" in uplinks|wireless) ;; *) continue ;; esac
+        [ -x "/usr/sbin/pulzr-${kind}" ] || continue
+        mkdir "${STATE_DIR}/pending.${kind}" 2>/dev/null || continue
+        (
+            sleep "${PULZR_PUSH_WAIT:-5}"
+            rmdir "${STATE_DIR}/pending.${kind}"
+            out="$(bounded 10 "op_${kind}" | tr -d '\n')"
+            [ -n "${out}" ] && [ "${out}" != '{}' ] || exit 0
+            [ "$(signature "${out}")" = "$(cat "${STATE_DIR}/pushed.${kind}" 2>/dev/null)" ] && exit 0
+            push "${kind}" "${out}"
+        ) </dev/null >/dev/null 2>&1 &
+    done
+}
+
+# The catch-up after a connect: whichever of these this gateway has, as one
+# message a line through one mosquitto_pub, so one TLS session, not four.
 push_all() {
-    local file="${STATE_DIR}/push.all.$$" kind out at
+    local file="${STATE_DIR}/push.all.$$" kind out at f
     : > "${file}"
     at="$(date +%s)"
-    for kind in lan uplinks dns; do
+    for kind in lan uplinks dns wireless; do
         [ -x "/usr/sbin/pulzr-${kind}" ] || continue
         out="$(bounded 15 "op_${kind}" | tr -d '\n')"
+        [ -n "${out}" ] && [ "${out}" != '{}' ] || continue
         [ "${#out}" -le "${MAX_RESPONSE}" ] || { log "push ${kind}: too large to send"; continue; }
         printf '{"id":"push","ok":true,"push":"%s","at":%s,"result":%s}\n' "${kind}" "${at}" "${out}" >> "${file}"
+        signature "${out}" > "${STATE_DIR}/pushing.${kind}"
     done
-    [ -s "${file}" ] && mosquitto_pub -h "$(host)" -p 8883 --capath /etc/ssl/certs \
+    if [ -s "${file}" ] && mosquitto_pub -h "$(host)" -p 8883 --capath /etc/ssl/certs \
         -u "$(username)" -P "$(password)" \
-        -t "${TOPIC_ROOT}/$(eui)/mgmt/response" -l -q 1 < "${file}" >/dev/null 2>&1
-    rm -f "${file}"
+        -t "${TOPIC_ROOT}/$(eui)/mgmt/response" -l -q 1 < "${file}" >/dev/null 2>&1; then
+        for f in "${STATE_DIR}"/pushing.*; do
+            [ -f "${f}" ] && mv "${f}" "${STATE_DIR}/pushed.${f##*/pushing.}"
+        done
+    fi
+    rm -f "${file}" "${STATE_DIR}"/pushing.*
 }
 
 # ── the loop ────────────────────────────────────────────────────────────────
@@ -492,9 +538,19 @@ if [ "$1" = "--push" ]; then
         lan)     [ -x /usr/sbin/pulzr-lan ] || exit 0; push lan "$(bounded 15 op_lan)" ;;
         uplinks) [ -x /usr/sbin/pulzr-uplinks ] || exit 0; push uplinks "$(bounded 10 op_uplinks)" ;;
         dns)     [ -x /usr/sbin/pulzr-dns ] || exit 0; push dns "$(bounded 10 op_dns)" ;;
-        *) echo "usage: pulzr-mqtt-agent --push lan|uplinks|dns" >&2; exit 2 ;;
+        wireless)
+            out="$(bounded 10 op_wireless | tr -d '\n')"
+            [ "${out}" = '{}' ] && exit 0
+            push wireless "${out}" ;;
+        *) echo "usage: pulzr-mqtt-agent --push lan|uplinks|dns|wireless" >&2; exit 2 ;;
     esac
     exit $?
+fi
+
+if [ "$1" = "--push-changed" ]; then
+    shift
+    push_changed "$@"
+    exit 0
 fi
 
 REQUEST="${TOPIC_ROOT}/$(eui)/mgmt/request"
