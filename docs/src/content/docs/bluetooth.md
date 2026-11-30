@@ -30,6 +30,28 @@ pulzr-probe, which also writes the Modbus daemon's).
 Bluetooth is little-endian only (bt-hci), so there is no pulzr-ble for a
 big-endian mips board.
 
+## Setting a device up over Bluetooth
+
+While it runs, the gateway is a `ble.gatt` executor: it reports
+`capabilities=ble.gatt` in its facts, and Pulzr Net can send a device type's
+Bluetooth setup (its codec's `ble.scan`, `ble.write`, `ble.read`,
+`ble.notify` and `ble.close`) to a gateway that heard the device, instead of
+to somebody's phone. Nobody has to stand at the sensor. Each intent is a
+command to the device's `ble:` key; the gateway connects to it, holds the
+connection between the intents of one setup (until `ble.close` or 30 seconds
+with none), and answers each one. `ble.scan` answers from what the gateway
+already heard, for the services the codec names.
+
+| Board | Radio | RAM |
+|---|---|---|
+| Raspberry Pi 3 | BCM43430, Bluetooth 4.1, on the mini UART | 1 GB |
+| Raspberry Pi 4 | BCM43455, Bluetooth 5.0, on the mini UART | 1 to 8 GB |
+| RAKwireless RAK7391 | the CM4's BCM43455 | the CM4's, 1 GB or more |
+| Raspberry Pi 5 | none this build drives; a USB dongle | 2 to 16 GB |
+| Opal, RAK7268/7289, SenseCAP M2 | none built in; a USB dongle where there is a USB port | 64 to 128 MB |
+
+A big-endian board (the LPS8N) has no pulzr-ble at all.
+
 ## On a Pi
 
 OpenWrt's `distroconfig.txt` switches the chip off on every Pi 3 and 4
