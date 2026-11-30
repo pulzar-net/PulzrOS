@@ -1,13 +1,13 @@
 import type { ReactNode } from 'react';
-import styles from './Fact.module.css';
+import { Property, PropertyGrid } from '@pulzr/ui';
 
 /**
- * One labeled fact.
+ * One labeled fact: @pulzr/ui's property, its label over its value.
  *
- * Every page here is mostly a list of these, so they share one component and
- * therefore one label column width — without it the same field sits at a
- * different indent depending which page you opened, which is exactly the sort
- * of thing that makes a console feel unfinished.
+ * A FactList was two columns of rows, one thing's facts read down a table.
+ * It is now the property grid the Pulzr Cloud console draws too: as many
+ * facts to a row as the card takes, so a gateway's facts read the same in
+ * both consoles and ten of them take two lines rather than ten rows.
  */
 export default function Fact({
   label,
@@ -19,17 +19,10 @@ export default function Fact({
   /** Identifiers and addresses, which are read character by character. */
   mono?: boolean;
 }) {
-  const empty = value === null || value === undefined || value === '';
-  return (
-    <div className={styles.fact}>
-      <span className={styles.label}>{label}</span>
-      <span className={mono && !empty ? styles.mono : styles.value}>
-        {empty ? <span className={styles.muted}>—</span> : value}
-      </span>
-    </div>
-  );
+  return <Property label={label} mono={mono}>{value}</Property>;
 }
 
+/** The grid, inside the card it sits in: its rules, not a frame of its own. */
 export function FactList({ children }: { children: ReactNode }) {
-  return <dl className={styles.list}>{children}</dl>;
+  return <PropertyGrid bare min={150}>{children}</PropertyGrid>;
 }
