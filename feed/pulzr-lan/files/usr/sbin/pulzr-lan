@@ -248,10 +248,13 @@ const MAX_REACH = 32;
 // netifd's interface, and the device it makes, is site_<name>: fifteen
 // characters at most.
 const TUNNEL_NAME = /^[a-z][a-z0-9]{0,9}$/;
-// A tunnel is up while its last handshake is this recent: WireGuard renews
-// one every two minutes with the keepalive, and refuses the session after
-// three without one. The console's Tunnels page uses the same number.
-const HANDSHAKE_FRESH = 180;
+// A tunnel is up while its last handshake is this recent: a session is good
+// for 180 s and WireGuard keeps trying to renew it for 90 s more. Renewals
+// come every two minutes or so, but not on the dot: Campo's came 227 s apart
+// on rc.22 with traffic flowing throughout, and at 180 s the tunnel read down
+// for part of every cycle and pushed the LAN each time. The console's Tunnels
+// page uses the same number.
+const HANDSHAKE_FRESH = 270;
 const WG_KEY = /^[A-Za-z0-9+\/]{42}[AEIMQUYcgkosw480]=$/;
 // What the gateway answers on its own uplink address: DHCP renewals, and the
 // console, its WiFi sign-in proxy and SSH, which a site may reach it on.

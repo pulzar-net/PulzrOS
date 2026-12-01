@@ -46,6 +46,10 @@ cat > "${STUBS}/pulzr-uplinks" <<'STUB'
 #!/bin/sh
 cat "${SANDBOX}/uplinks.json"
 STUB
+cat > "${STUBS}/pulzr-ports" <<'STUB'
+#!/bin/sh
+cat "${SANDBOX}/ports.json"
+STUB
 cat > "${STUBS}/pulzr-wireless" <<'STUB'
 #!/bin/sh
 [ -s "${SANDBOX}/wireless.json" ] || exit 1
@@ -120,6 +124,13 @@ check "and counts as the last one sent" 5
 
 changed dns lan; settle
 check "kinds it does not compare are ignored" 5
+
+echo '{ "ports": [ { "name": "wan", "uplink": { "state": { "address": "192.168.1.21/24" } } } ] }' > "${SANDBOX}/ports.json"
+changed ports; settle
+check "the ports are sent" 6
+sed -i.bak 's/192.168.1.21/10.0.0.122/' "${SANDBOX}/ports.json"
+changed ports; settle
+check "and again when an address moves" 7
 
 echo; echo "${pass} passed, ${fail} failed"
 [ "${fail}" -eq 0 ]

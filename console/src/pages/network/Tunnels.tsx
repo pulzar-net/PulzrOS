@@ -52,7 +52,8 @@ const REACH = [
 
 // WireGuard handshakes every two minutes while the keepalive runs; three
 // without one is a tunnel that is down.
-const HANDSHAKE_FRESH = 180;
+// Seconds: a session's 180 and WireGuard's 90 of trying to renew it (pulzr-lan).
+const HANDSHAKE_FRESH = 270;
 
 type TunnelChange = { name: string } & Partial<{
   remove: boolean; internet: boolean; reach: LanTunnel['reach']; devices: string[];

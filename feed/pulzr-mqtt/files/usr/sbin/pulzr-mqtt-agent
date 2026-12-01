@@ -7,9 +7,9 @@
 #   pulzr-mqtt-agent --once           answer nothing; print what `status` would say
 #   pulzr-mqtt-agent --publish-state  publish the retained state again and exit
 #   pulzr-mqtt-agent --keepalive      print the keepalive the next connection uses
-#   pulzr-mqtt-agent --push lan|uplinks|dns|wireless
+#   pulzr-mqtt-agent --push lan|uplinks|dns|wireless|ports
 #                                     publish what changed without being asked
-#   pulzr-mqtt-agent --push-changed uplinks|wireless...
+#   pulzr-mqtt-agent --push-changed uplinks|wireless|ports...
 #                                     the same, only if it differs from the last
 #
 # ── WHY ────────────────────────────────────────────────────────────────────
@@ -428,6 +428,11 @@ dispatch() {
 #             when an uplink comes up, goes down or changes state
 #   wireless  when an AP or a station comes up or goes down, or a lease
 #             changes hands (an AP's clients)
+#   ports     when an interface comes up, goes down or gets a new address:
+#             each wired uplink's address, router and provider. Before, it
+#             reached Pulzr Cloud only when somebody opened a settings page,
+#             so Cigar Curer's WAN showed a lease and a router it had left
+#             three weeks before.
 #   dns       after pulzr-dns changes the resolver
 #   (all of them after pulzr-apply puts a configuration back, and each time
 #    this agent connects, since a change made while it was away was sent
@@ -465,7 +470,7 @@ signature() {
 push_changed() {
     local kind
     for kind in "$@"; do
-        case "${kind}" in uplinks|wireless) ;; *) continue ;; esac
+        case "${kind}" in uplinks|wireless|ports) ;; *) continue ;; esac
         [ -x "/usr/sbin/pulzr-${kind}" ] || continue
         mkdir "${STATE_DIR}/pending.${kind}" 2>/dev/null || continue
         (
@@ -480,12 +485,12 @@ push_changed() {
 }
 
 # The catch-up after a connect: whichever of these this gateway has, as one
-# message a line through one mosquitto_pub, so one TLS session, not four.
+# message a line through one mosquitto_pub, so one TLS session, not five.
 push_all() {
     local file="${STATE_DIR}/push.all.$$" kind out at f
     : > "${file}"
     at="$(date +%s)"
-    for kind in lan uplinks dns wireless; do
+    for kind in lan uplinks dns wireless ports; do
         [ -x "/usr/sbin/pulzr-${kind}" ] || continue
         out="$(bounded 15 "op_${kind}" | tr -d '\n')"
         [ -n "${out}" ] && [ "${out}" != '{}' ] || continue
@@ -542,7 +547,8 @@ if [ "$1" = "--push" ]; then
             out="$(bounded 10 op_wireless | tr -d '\n')"
             [ "${out}" = '{}' ] && exit 0
             push wireless "${out}" ;;
-        *) echo "usage: pulzr-mqtt-agent --push lan|uplinks|dns|wireless" >&2; exit 2 ;;
+        ports)   [ -x /usr/sbin/pulzr-ports ] || exit 0; push ports "$(bounded 10 op_ports | tr -d '\n')" ;;
+        *) echo "usage: pulzr-mqtt-agent --push lan|uplinks|dns|wireless|ports" >&2; exit 2 ;;
     esac
     exit $?
 fi

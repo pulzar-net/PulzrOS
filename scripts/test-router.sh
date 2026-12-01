@@ -793,6 +793,12 @@ check "status: a handshake days old is not up" 'false' \
 echo "QEFCQ0RFRkdISUpLTE1OT1BRUlNUVVZXWFlaW1xdXl8=	$(( $(date +%s) - 60 ))" > "${T}/wg.site_campo.latest-handshakes"
 check "status: one a minute ago is" 'true false' \
     "$(lan status | jq -r '[.tunnels[] | .up] | map(tostring) | join(" ")')"
+echo "QEFCQ0RFRkdISUpLTE1OT1BRUlNUVVZXWFlaW1xdXl8=	$(( $(date +%s) - 230 ))" > "${T}/wg.site_campo.latest-handshakes"
+check "status: still up while WireGuard is renewing it (227 s apart on a live tunnel)" 'true' \
+    "$(lan status | jq -r '.tunnels[] | select(.name == "campo") | .up')"
+echo "QEFCQ0RFRkdISUpLTE1OT1BRUlNUVVZXWFlaW1xdXl8=	$(( $(date +%s) - 300 ))" > "${T}/wg.site_campo.latest-handshakes"
+check "status: down once it has given up" 'false' \
+    "$(lan status | jq -r '.tunnels[] | select(.name == "campo") | .up')"
 lan tunnel internet campo off >/dev/null
 check "internet off: the route and the rules go, the peer is the server again" 'null null ["10.77.0.1/32"]' \
     "$(jq -c '.network.site_inet, .network.site_inet_via, .network.site_campo_server.allowed_ips' "${UCI_JSON}" | paste -sd' ' -)"

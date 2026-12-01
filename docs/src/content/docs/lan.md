@@ -498,9 +498,11 @@ also up has its tunnels down.
 `pulzr.tunnel_<name>`: UCI, which sysupgrade keeps, key included, so the
 server's copy of the public key stays good. Each change is in the journal.
 
-**Up** while its last handshake is under 180 seconds old, as the console's
-Tunnels page says Connected: with the keepalive WireGuard renews one every
-two minutes. The scan service looks once a minute and pushes `lan` when a
+**Up** while its last handshake is under 270 seconds old, as the console's
+Tunnels page says Connected: a session lasts 180 seconds and WireGuard keeps
+trying to renew it for 90 more. Renewals come about every two minutes, not on
+the dot (227 seconds apart on a live tunnel), so 180 would call a working
+tunnel down for part of each cycle. The scan service looks once a minute and pushes `lan` when a
 tunnel goes up or down; a change to a tunnel pushes it too.
 
 A tunnel's traffic is counted like an uplink's, as `site_<name>` in each

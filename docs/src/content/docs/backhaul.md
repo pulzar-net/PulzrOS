@@ -534,7 +534,7 @@ the wire: IP, TCP and TLS included, both directions. A month is 30 days.
 | LNS connection behind the buffer: stats, PUBACKs, pings | 68 MB | 11 MB | stats every 300 s on a SIM (`pulzr-lora-profile`), bridge keepalive 120 s (`pulzr-lora-buffer`) |
 | LNS connection straight to the broker (no SD card), estimated | 67 MB | 14 MB | the same stats, forwarder keepalive 60 s on a SIM |
 | Management agent keepalive | 8.8 MB | 2.2 MB | 240 s on a SIM, not 60 (`pulzr-mqtt-agent`) |
-| Management answers Pulzr Cloud asks for, a router | 190 MB | about 1 MB | `lan`, `uplinks` and `dns` were asked for every five minutes, each answer a new TLS session (about 7.4 KB); the gateway pushes them, and its WiFi (`wireless`), when they change, and its clients' bytes once every six hours on a SIM if they moved (`pulzr-lan usage-push`) |
+| Management answers Pulzr Cloud asks for, a router | 190 MB | about 1 MB | `lan`, `uplinks` and `dns` were asked for every five minutes, each answer a new TLS session (about 7.4 KB); the gateway pushes them, its WiFi (`wireless`) and its ports (`ports`) when they change, and its clients' bytes once every six hours on a SIM if they moved (`pulzr-lan usage-push`) |
 | The same, a LoRaWAN gateway on 0.3.x | 64 MB | 0.2 MB | 0.3.x has no `lan` operation and was asked for it every five minutes; now once a day |
 | Log shipping | 41 MB | 9 MB | every 30 min on a SIM, each about 6.6 KB; a RAK or a Pi sent whenever there were new lines, up to every minute (nine an hour on the bench), having no `pulzr-uplinks` to say "metered" |
 | Report, every 6 h | 1.3 MB | 1.3 MB | 10.5 KB each |
