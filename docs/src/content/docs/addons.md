@@ -55,9 +55,9 @@ The design and the decisions behind it are in the logbook's
 ## The repository
 
 ```
-https://assets.pkze.us/pulzros/addons/<tag>/addons.json
-https://assets.pkze.us/pulzros/addons/<tag>/<arch>/packages.adb
-https://assets.pkze.us/pulzros/addons/<tag>/<arch>/<name>-<pkgver>.apk
+https://assets.pulzr.net/pulzros/addons/<tag>/addons.json
+https://assets.pulzr.net/pulzros/addons/<tag>/<arch>/packages.adb
+https://assets.pulzr.net/pulzros/addons/<tag>/<arch>/<name>-<pkgver>.apk
 ```
 
 Public, and immutable per tag. `scripts/build-addons.sh` builds it and the
@@ -220,7 +220,7 @@ Every POST needs the session's CSRF header, as every POST does.
  "items":{"pulzr-modbus":{"state":"installed","version":"0.5.0-r202611201200",
    "upstream":"0.2.0","builtIn":false,"health":"idle","since":"2026-11-20T10:02:11Z",
    "error":"","title":"Modbus"}},
- "tag":"v0.5.0","arch":"mipsel_24kc","url":"https://assets.pkze.us/pulzros/addons/v0.5.0",
+ "tag":"v0.5.0","arch":"mipsel_24kc","url":"https://assets.pulzr.net/pulzros/addons/v0.5.0",
  "denyBy":null,"denyReason":null,"busy":null,
  "available":[{"name":"pulzr-modbus","title":"Modbus","caps":["modbus"],"feature":"modbus",
    "upstream":"0.2.0","builtIn":false}],

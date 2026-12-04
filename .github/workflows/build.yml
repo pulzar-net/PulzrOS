@@ -568,7 +568,7 @@ jobs:
     env:
       R2_BUCKET: curb-public
       ADDONS_PREFIX: pulzros/addons
-      ADDONS_URL: https://assets.pkze.us/pulzros/addons
+      ADDONS_URL: https://assets.pulzr.net/pulzros/addons
     steps:
       - uses: actions/checkout@v4
 
