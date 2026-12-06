@@ -29,9 +29,10 @@ Before an image is written over the running system:
 
 1. **The board.** Every OpenWrt sysupgrade image ends with a metadata block listing the boards it supports; this board must be in it. That also rejects a truncated upload, which has no block.
 2. **The signature.** Each release image has a `<image>.pulzr.json` beside it: a manifest (the image's SHA-256, version and build time) and an Ed25519 signature over it. The gateway verifies the signature against `PULZR_FIRMWARE_PUBKEY`, built into the image, and the digest against the file. An image without a valid signature is refused.
-3. **Room.** The image sits in RAM, or on the SD card when there is one, with enough left for the gateway to keep running.
+3. **The release.** The signed manifest's `version` must not be older than the running release. Every signed release stays signed, and the ones before 0.4 take unsigned images, so going back to one and then flashing an image of one's own would be root in two steps. Pulzr staff can install an older release by ticking **Install an older release** on the Maintenance page (the console sends `X-Pulzr-Allow-Downgrade: 1`); the gateway logs who did. `pulzr-firmware verify <image> <manifest>` makes the same check, and exits 3 for an older release unless given `--allow-downgrade <who>`.
+4. **Room.** The image sits in RAM, or on the SD card when there is one, with enough left for the gateway to keep running.
 
-Only a development image (`PULZR_DEV=1`) accepts an unsigned image.
+Only a development image (`PULZR_DEV=1`) accepts an unsigned image, or a release of any age.
 
 ## Rollback
 

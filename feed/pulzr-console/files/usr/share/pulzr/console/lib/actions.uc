@@ -48,9 +48,10 @@ const ACTIONS = {
     // From a file already on the gateway; see firmware.installFile. The web
     // console's upload streams its body and stays in api/index.uc.
     installFirmware: (req, s) => {
-        auth.audit('system.firmware.file', { by: s.subject, path: req.path });
-        return audited('system.firmware.apply', { by: s.subject, path: req.path },
-                       firmware.installFile(req.path, req.manifest, s.subject, !!s.shell));
+        const back = req.allowDowngrade === true;
+        auth.audit('system.firmware.file', { by: s.subject, path: req.path, allowDowngrade: back });
+        return audited('system.firmware.apply', { by: s.subject, path: req.path, allowDowngrade: back },
+                       firmware.installFile(req.path, req.manifest, s.subject, !!s.shell, back));
     },
 
     // A shell from the terminal UI on a port; see shell() in tui/app.uc.

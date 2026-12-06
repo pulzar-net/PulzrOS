@@ -333,6 +333,9 @@ const ROUTES = {
         kind: session.kind,
         csrf: session.csrf,
         expiresIn: session.expires - time(),
+        // Pulzr staff (a session Pulzr Cloud signed with a shell), who alone
+        // may install an older release; the console offers it to them only.
+        staff: !!session.shell,
     }),
 
     'POST /api/auth/password': (env, req, session) => {
@@ -359,10 +362,13 @@ const ROUTES = {
         return respond(200, result);
     },
     'POST /api/system/firmware':  (env, req, s) => {
-        auth.audit('system.firmware.upload', { by: s.subject, bytes: int(env.CONTENT_LENGTH ?? 0) });
-        const result = firmware.upload(env, s.subject, !!s.shell);
+        // An older release only when asked for in so many words, and only
+        // staff may ask (lib/firmware.uc, pulzr-firmware verify).
+        const back = (env.headers ? (env.headers['x-pulzr-allow-downgrade'] ?? '') : '') == '1';
+        auth.audit('system.firmware.upload', { by: s.subject, bytes: int(env.CONTENT_LENGTH ?? 0), allowDowngrade: back });
+        const result = firmware.upload(env, s.subject, !!s.shell, back);
         if (result.error) return error(result.status, result.error);
-        auth.audit('system.firmware.apply', { by: s.subject, bytes: result.bytes });
+        auth.audit('system.firmware.apply', { by: s.subject, bytes: result.bytes, allowDowngrade: back });
         return respond(202, result);
     },
 

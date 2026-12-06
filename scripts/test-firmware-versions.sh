@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 #
-# The gateway's release ordering (lib/firmware.uc, olderThan), which decides
-# whether a signed image is an upgrade or a downgrade only staff may make.
+# The gateway's release ordering (pulzr-base /usr/share/pulzr/release.uc,
+# olderThan), which decides whether a signed image is an upgrade or a downgrade
+# only staff may make: the console and pulzr-firmware verify both read it.
 # Tags were undotted to 0.4.0-rc8 and are dotted from 0.4.0-rc.9; read as
 # before, rc.9 was rc 0, older than rc8, and every rc gateway refused it.
 #
@@ -13,15 +14,10 @@ UCODE="${UCODE:-ucode}"
 command -v "${UCODE}" >/dev/null 2>&1 || { echo "ucode not found; set UCODE=/path/to/ucode" >&2; exit 2; }
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 T="$(mktemp -d)"; trap 'rm -rf "${T}"' EXIT
-LIB="${ROOT}/feed/pulzr-console/files/usr/share/pulzr/console/lib"
-
-# As shipped, but for uci, which ordering does not touch, and the absolute
-# path the module loads its siblings from.
-sed -e "s/require('uci')/{ cursor: () => null }/" \
-    -e "s#/usr/share/pulzr/console/lib/#${LIB}/#g" "${LIB}/firmware.uc" > "${T}/firmware.uc"
+cp "${ROOT}/feed/pulzr-base/files/usr/share/pulzr/release.uc" "${T}/release.uc"
 
 cat > "${T}/test.uc" <<'UC'
-let fw = loadfile(ARGV[0])();
+let fw = loadfile(ARGV[0], { raw_mode: true })();
 let bad = 0;
 const want = (a, b, expect) => {
     const got = fw.olderThan(a, b);
@@ -43,4 +39,4 @@ if (bad) exit(1);
 print('release ordering: ok\n');
 UC
 
-"${UCODE}" -L "$(dirname "$(command -v "${UCODE}")")" "${T}/test.uc" "${T}/firmware.uc"
+"${UCODE}" -L "$(dirname "$(command -v "${UCODE}")")" "${T}/test.uc" "${T}/release.uc"

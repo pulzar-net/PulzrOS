@@ -39,7 +39,7 @@ let _m_fs = require('fs');
 let _m_uci = require('uci');
 let _m_util = loadfile('/usr/share/pulzr/console/lib/util.uc', { raw_mode: true })();
 
-let upload, installFile, apply, olderThan, runningVersion, meminfoAvailable, cardRoom, flashRoom, staging, inspect, shellQuote, inRam;
+let upload, installFile, apply, meminfoAvailable, cardRoom, flashRoom, staging, inspect, shellQuote, inRam;
 
 const META = '/tmp/pulzr-firmware.json';
 const MANIFEST = '/tmp/pulzr-firmware.manifest';
@@ -183,7 +183,7 @@ inspect = function(IMAGE) {
     return { board, target: meta?.version?.target, openwrt: meta?.version?.version };
 };
 
-upload = function(env, issuer, staff) {
+upload = function(env, issuer, staff, allowDowngrade) {
     const len = int(env.CONTENT_LENGTH ?? 0);
     if (len <= 0)
         return { status: 400, error: 'No image in the request.' };
@@ -222,7 +222,7 @@ upload = function(env, issuer, staff) {
     }
 
     const manifest = env.headers ? (env.headers['x-pulzr-manifest'] ?? env.headers['x-parkeze-manifest']) : null;
-    const result = apply(IMAGE, manifest, issuer, true, staff);
+    const result = apply(IMAGE, manifest, issuer, true, staff, allowDowngrade);
     if (result.error) return result;
     result.bytes = received;
     result.stagedOnCard = stage.onCard;
@@ -234,7 +234,7 @@ upload = function(env, issuer, staff) {
 // SSH — for the terminal UI, which has no HTTP body to stream one in. The
 // same checks and the same journal as an upload; the only difference is that
 // a file somebody pointed at is theirs, and is left in place if it is refused.
-installFile = function(path, manifestPath, issuer, staff) {
+installFile = function(path, manifestPath, issuer, staff, allowDowngrade) {
     const info = _m_fs.stat(path ?? '');
     if (!info || info.type != 'file')
         return { status: 400, error: sprintf('%s is not a file.', path ?? '') };
@@ -244,52 +244,17 @@ installFile = function(path, manifestPath, issuer, staff) {
         if (!length(manifest))
             return { status: 400, error: sprintf('Could not read %s.', manifestPath) };
     }
-    const result = apply(path, manifest, issuer, false, staff);
+    const result = apply(path, manifest, issuer, false, staff, allowDowngrade);
     if (!result.error) result.bytes = info.size;
     return result;
-};
-
-// The running release, as board.conf records it.
-runningVersion = function() {
-    const m = match(_m_fs.readfile('/etc/pulzr/board.conf') ?? '', /PULZR_VERSION='([^']*)'/);
-    return m ? m[1] : null;
-};
-
-// Whether release a is older than release b: 0.4.0-rc8 < 0.4.0-rc.9 <
-// 0.4.0-rc.10 < 0.4.0 < v0.4.1. The pre-release is semver's identifiers,
-// numbers compared as numbers and before words, with a word run into a number
-// read as two: tags were undotted to 0.4.0-rc8 and are dotted from rc.9, and
-// net-api orders them the same way. null when either is not a version, which
-// callers treat as older.
-olderThan = function(a, b) {
-    const parse = (v) => {
-        const m = match(v ?? '', /^v?([0-9]+)\.([0-9]+)\.([0-9]+)(-([0-9A-Za-z.]+))?/);
-        if (!m) return null;
-        const ids = [];
-        for (let part in split(m[5] ?? '', '.'))
-            for (let t in (match(part, /[0-9]+|[^0-9]+/g) ?? []))
-                push(ids, match(t[0], /^[0-9]+$/) ? int(t[0]) : t[0]);
-        return { n: [int(m[1]), int(m[2]), int(m[3])], pre: m[4] != null, ids };
-    };
-    const x = parse(a), y = parse(b);
-    if (!x || !y) return null;
-    for (let i = 0; i < 3; i++)
-        if (x.n[i] != y.n[i]) return x.n[i] < y.n[i];
-    if (x.pre != y.pre) return x.pre;          // a pre-release comes before its release
-    for (let i = 0; i < length(x.ids) && i < length(y.ids); i++) {
-        const p = x.ids[i], q = y.ids[i];
-        if (p === q) continue;
-        if (type(p) != type(q)) return type(p) == 'int';   // numbers before words
-        return p < q;
-    }
-    return length(x.ids) < length(y.ids);
 };
 
 // Check a staged image and, if it passes, hand it to sysupgrade. `owned` says
 // whether the file is ours to delete when it is refused; `staff`, whether the
 // session asking is Pulzr staff's (a session's `shell`, which only Pulzr
-// Cloud's signature sets).
-apply = function(IMAGE, manifest, issuer, owned, staff) {
+// Cloud's signature sets); `allowDowngrade`, whether the request asked in so
+// many words to install an older release, which only staff may.
+apply = function(IMAGE, manifest, issuer, owned, staff, allowDowngrade) {
     const refuse = (error) => {
         if (owned) _m_fs.unlink(IMAGE);
         return { status: 400, error };
@@ -339,7 +304,15 @@ apply = function(IMAGE, manifest, issuer, owned, staff) {
     if (manifest) {
         const mf = _m_fs.open(MANIFEST, 'w');
         if (mf) { mf.write(manifest); mf.close(); }
-        const check = _m_fs.popen(sprintf('pulzr-firmware verify %s %s 2>&1', shellQuote(IMAGE), MANIFEST), 'r');
+        // Older than this release only for staff who asked: pulzr-firmware
+        // decides, and logs who it let go back.
+        if (allowDowngrade && !staff) {
+            _m_fs.unlink(MANIFEST);
+            return refuse('Installing an older release is for Pulzr staff.');
+        }
+        const asker = replace(issuer ?? 'console', /[^A-Za-z0-9._@-]/g, '') || 'console';
+        const back = (allowDowngrade && staff) ? sprintf(' --allow-downgrade %s', shellQuote(asker)) : '';
+        const check = _m_fs.popen(sprintf('pulzr-firmware verify %s %s%s 2>&1', shellQuote(IMAGE), MANIFEST, back), 'r');
         const why = check ? trim(check.read('all') ?? '') : '';
         const ok = check ? check.close() == 0 : false;
         _m_fs.unlink(MANIFEST);
@@ -347,10 +320,8 @@ apply = function(IMAGE, manifest, issuer, owned, staff) {
             return refuse(length(why) ? why : 'That image is not signed by Pulzr.');
         signed = true;
 
-        // Forward only, except for staff. Every release Pulzr ever signed
-        // stays signed, and the ones before 0.4 take unsigned images: going
-        // back to one, then flashing an image of one's own, would be root by
-        // two steps. The signed manifest says which release this is.
+        // Which release, for the add-on carried across below. Whether it is
+        // older than this one, pulzr-firmware verify has decided already.
         try {
             const p = _m_fs.popen(sprintf("printf %%s %s | openssl base64 -d -A",
                                           shellQuote(json(manifest).manifest ?? '')), 'r');
@@ -362,12 +333,6 @@ apply = function(IMAGE, manifest, issuer, owned, staff) {
             release = said.tag ?? said.version;
             p.close();
         } catch (e) {}
-        const older = olderThan(version, runningVersion());
-        if (older !== false && !staff && !match(runningVersion() ?? '', /-dev$/))
-            return refuse(older == null
-                ? 'That image does not say which release it is.'
-                : sprintf('%s is older than this gateway\'s %s. Going back is for Pulzr staff.',
-                          version, runningVersion()));
     }
 
     // An add-on the gateway may be running its backhaul on (pulzr-cellular on
@@ -414,4 +379,4 @@ apply = function(IMAGE, manifest, issuer, owned, staff) {
 };
 
 // ── module exports ──────────────────────────────────────────────────────────
-return { inspect, installFile, upload, olderThan };
+return { inspect, installFile, upload };

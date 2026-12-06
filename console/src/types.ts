@@ -15,6 +15,8 @@ export interface Session {
   csrf: string;
   expiresIn?: number;
   mustChangePassword?: boolean;
+  /** Pulzr staff, who alone may install an older release. */
+  staff?: boolean;
 }
 
 export interface LoginMethods {

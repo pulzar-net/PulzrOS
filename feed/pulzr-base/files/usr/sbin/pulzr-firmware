@@ -192,13 +192,22 @@ confirm)
 
 # ── is this image ours ──────────────────────────────────────────────────────
 #
-#   pulzr-firmware verify <image> <manifest>
+#   pulzr-firmware verify <image> <manifest> [--allow-downgrade <who>]
 #
-# Exit 0 if the manifest is signed by the key this image was built with and
-# its digest matches the image. Exit non-zero, with a reason on stderr, for
-# anything else — including "this build carries no key", which is a real
-# state: a lab image built without PULZR_FIRMWARE_PUBKEY cannot verify
-# anything and must say so rather than wave images through.
+# Exit 0 if the manifest is signed by the key this image was built with, its
+# digest matches the image, and the release it names is not older than this
+# one. Exit non-zero, with a reason on stderr, for anything else — including
+# "this build carries no key", which is a real state: a lab image built
+# without PULZR_FIRMWARE_PUBKEY cannot verify anything and must say so rather
+# than wave images through.
+#
+# Forward only. Every release Pulzr ever signed stays signed, and the ones
+# before 0.4 take unsigned images: going back to one, then flashing an image
+# of one's own, would be root in two steps. So an older release exits 3 unless
+# --allow-downgrade names who asked, which only the console passes, only for
+# Pulzr staff who asked for it in so many words, and which is logged. A
+# development build (-dev, never built by CI) is open on the bench and takes
+# any release. The ordering is /usr/share/pulzr/release.uc, the console's.
 #
 # The openssl invocation is copied from pulzr-adopt's bundle check, down to
 # the -A flags, because that is the one signature check in this image that has
@@ -206,8 +215,13 @@ confirm)
 # `base64 -d`: BusyBox here has no base64 applet, which made every offline
 # adoption fail as "Malformed signature" until somebody worked out why.
 verify)
-    image="${2:?usage: pulzr-firmware verify <image> <manifest>}"
-    manifest_file="${3:?usage: pulzr-firmware verify <image> <manifest>}"
+    image="${2:?usage: pulzr-firmware verify <image> <manifest> [--allow-downgrade <who>]}"
+    manifest_file="${3:?usage: pulzr-firmware verify <image> <manifest> [--allow-downgrade <who>]}"
+    allowed_by=""
+    if [ "${4:-}" = "--allow-downgrade" ]; then
+        allowed_by="$(printf '%s' "${5:-}" | tr -cd 'A-Za-z0-9._@-')"
+        [ -n "${allowed_by}" ] || { echo "--allow-downgrade needs who asked for it." >&2; exit 1; }
+    fi
     pubkey=/etc/pulzr/firmware.pub
 
     [ -s "${image}" ] || { echo "no such image: ${image}" >&2; exit 1; }
@@ -250,7 +264,23 @@ cannot check whether an image is ours." >&2; exit 1; }
 not the image that was signed." >&2
         exit 1
     fi
-    exit 0
+
+    # Which release, from the signed manifest, against the one running.
+    case "${PULZR_VERSION:-}" in *-dev) exit 0 ;; esac
+    version="$(printf '%s' "${body}" | openssl base64 -d -A 2>/dev/null \
+               | jsonfilter -e '@.version' 2>/dev/null)"
+    /usr/libexec/pulzr/release-older "${version}" "${PULZR_VERSION:-}"
+    case $? in
+        1) exit 0 ;;
+        0) why="${version} is older than this gateway's ${PULZR_VERSION}." ;;
+        *) why="That image does not say which release it is." ;;
+    esac
+    if [ -n "${allowed_by}" ]; then
+        log "downgrade allowed by ${allowed_by}: ${why}"
+        exit 0
+    fi
+    echo "${why} Going back is for Pulzr staff." >&2
+    exit 3
     ;;
 
 # ── from the flash into RAM, then sysupgrade ────────────────────────────────

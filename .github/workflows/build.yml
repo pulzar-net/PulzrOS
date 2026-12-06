@@ -256,6 +256,11 @@ jobs:
       - name: Release ordering
         run: UCODE=/tmp/ucode/build/ucode scripts/test-firmware-versions.sh
 
+      # pulzr-firmware verify with real signatures: an older release refused
+      # unless staff asked, and logged when they did.
+      - name: Firmware downgrades
+        run: UCODE=/tmp/ucode/build/ucode scripts/test-firmware-downgrade.sh
+
       # pulzr-addon puts root code on gateways nobody can reach, and is the
       # gateway's half of a denied capability staying off. Each refusal, a
       # download cut off half way, the gate's revert and the restore after an

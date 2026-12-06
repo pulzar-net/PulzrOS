@@ -8,7 +8,8 @@ import Section from '@/components/ui/Section';
 import Fact, { FactList } from '@/components/Fact';
 import Notice from '@/components/ui/Notice';
 import Button from '@/components/ui/Button';
-import { TextField } from '@/components/ui/Field';
+import { CheckboxField, TextField } from '@/components/ui/Field';
+import { useSession } from '@/contexts/SessionContext';
 import Spinner from '@/components/ui/Spinner';
 import ErrorState from '@/components/ErrorState';
 import styles from '../Pages.module.css';
@@ -107,21 +108,26 @@ function PasswordCard() {
  * The gateway checks the image is for this board before it writes anything,
  * and keeps its settings and its identity across the upgrade. Two steps —
  * choose, then confirm — because the second one takes the gateway down.
+ *
+ * Forward only: the gateway refuses a release older than its own. Pulzr staff
+ * may go back, and only by saying so here; the gateway logs who did.
  */
 function FirmwareUpload() {
+  const { session } = useSession();
   const [file, setFile] = useState<File | null>(null);
   const [manifest, setManifest] = useState<File | null>(null);
+  const [older, setOlder] = useState(false);
   const [progress, setProgress] = useState(0);
 
   const send = useMutation({
     mutationFn: async (image: File) => {
       // Read here rather than in the api helper: it is a header, so it has to
       // be a string before the request starts, and File.text() is a promise.
-      const headers = manifest
-        ? { 'X-Pulzr-Manifest': (await manifest.text()).trim() }
-        : undefined;
+      const headers: Record<string, string> = {};
+      if (manifest) headers['X-Pulzr-Manifest'] = (await manifest.text()).trim();
+      if (older) headers['X-Pulzr-Allow-Downgrade'] = '1';
       return upload<{ target?: string; openwrt?: string; signed?: boolean }>(
-        '/system/firmware', image, setProgress, headers,
+        '/system/firmware', image, setProgress, Object.keys(headers).length ? headers : undefined,
       );
     },
   });
@@ -176,6 +182,15 @@ function FirmwareUpload() {
           </Button>
         )}
       </div>
+
+      {file && session?.staff && (
+        <CheckboxField
+          label="Install an older release"
+          hint="The gateway refuses a release older than its own unless this is set. Staff only, and logged."
+          checked={older}
+          onChange={(event) => { setOlder(event.target.checked); send.reset(); }}
+        />
+      )}
 
       {send.isPending && (
         <progress className={styles.progress} value={progress} max={1} />
