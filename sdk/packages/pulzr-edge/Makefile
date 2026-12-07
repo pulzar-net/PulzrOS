@@ -9,12 +9,12 @@
 include $(TOPDIR)/rules.mk
 
 PKG_NAME:=pulzr-edge
-PKG_VERSION:=0.5.9
+PKG_VERSION:=0.5.10
 PKG_RELEASE:=1
 
 PKG_SOURCE:=$(PKG_NAME)-$(PKG_VERSION).tar.gz
 PKG_SOURCE_URL:=https://codeload.github.com/pulzar-net/pulzr-edge/tar.gz/v$(PKG_VERSION)?
-PKG_HASH:=9bd6f6bbd74ed329d16c57eae65a8cc39ccd9ced1e2c7ff1bf04d8bec67d0f9d
+PKG_HASH:=4c5af29e4761a1892485f621c7629593f866c2ae192a91bcc4a1a2e464f2933e
 
 PKG_MAINTAINER:=Joseph Telaak <joseph@pulzr.net>
 PKG_LICENSE:=Apache-2.0
