@@ -80,6 +80,10 @@ edge_firmware() {
 #
 #   oui       admit: the MAC prefixes to send. Empty sends every device,
 #             which pulzr-edge takes only as admit_all.
+#   mac       admit too: the devices registered in Pulzr Net, whole MACs
+#             (12 hex). A sensor on a random static address (an nRF's)
+#             matches no maker's prefix. Pulzr Net writes the list.
+#   active    1: active scanning, so scan responses reach the codecs.
 #   min_rssi  min_rssi.
 #   interval  interval_secs.
 #
@@ -100,13 +104,14 @@ edge_ble_controller() {
     [ -n "${best}" ] && echo "hci${best}"
 }
 
-# Passive scanning on the controller given (edge_ble_controller's; hci0 when
+# Scanning on the controller given (edge_ble_controller's; hci0 when
 # none is given), which pulzr-ble attaches first (a Pi's UART chip needs
 # hciattach to load its firmware).
 edge_ble() {
-    local oui min_rssi interval p list="" transport="${1:-hci0}"
+    local oui mac min_rssi interval p list="" transport="${1:-hci0}"
     case "${transport}" in hci[0-9] | hci[0-9][0-9]) ;; *) transport=hci0 ;; esac
     oui="$(uci -q get pulzr.ble.oui | tr 'a-f' 'A-F')"
+    mac="$(uci -q get pulzr.ble.mac | tr -d ':-' | tr 'a-f' 'A-F')"
     min_rssi="$(uci -q get pulzr.ble.min_rssi)"
     interval="$(uci -q get pulzr.ble.interval)"
     # Anything else is refused by pulzr-edge (an i8, an interval of at least a
@@ -117,8 +122,20 @@ edge_ble() {
         case "${p}" in *[!0-9A-F]*) logger -t pulzr-ble -p daemon.err "pulzr.ble.oui: ${p} is not hex; skipped"; continue ;; esac
         list="${list}${list:+, }\"${p}\""
     done
+    # Registered devices only narrow a prefix list: an empty oui already
+    # sends every device.
+    if [ -n "${list}" ]; then
+        for p in ${mac}; do
+            case "${p}" in
+                [0-9A-F][0-9A-F][0-9A-F][0-9A-F][0-9A-F][0-9A-F][0-9A-F][0-9A-F][0-9A-F][0-9A-F][0-9A-F][0-9A-F]) ;;
+                *) logger -t pulzr-ble -p daemon.err "pulzr.ble.mac: ${p} is not a MAC; skipped"; continue ;;
+            esac
+            list="${list}${list:+, }\"${p}\""
+        done
+    fi
     printf '[ble]\nenabled = true\ntransport = "%s"\n' "${transport}"
     printf 'interval_secs = %s\nmin_rssi = %s\n' "${interval}" "${min_rssi}"
+    [ "$(uci -q get pulzr.ble.active)" = 1 ] && printf 'active = true\n'
     if [ -n "${list}" ]; then
         printf 'admit = [%s]\n' "${list}"
     else

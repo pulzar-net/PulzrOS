@@ -20,6 +20,16 @@ on the gateway's own broker login. Pulzr Net decodes the advertising data
 with the device type's codec, so a new beacon model is a codec there and never
 a firmware change here. GATT reads and writes and advertising come as intents.
 
+| Setting | What it does |
+|---|---|
+| `pulzr.ble.oui` | MAC prefixes to send (KKM's `BC5729` by default; empty sends every device) |
+| `pulzr.ble.mac` | Whole MACs to send as well: the devices registered in Pulzr Net, which writes the list. A sensor on a random static address (an nRF's) matches no maker's prefix. Ignored when `oui` is empty, which already sends everything. |
+| `pulzr.ble.active` | `1`: active scanning. Scan requests cost airtime, and the scan responses (an S7 counter's recent events) reach the codec, appended to the advertising data. |
+
+The console's `POST /api/bluetooth` takes `enabled`, `active` and `macs`
+(the whole list), any of them; changing `active` or `macs` restarts the
+scanner.
+
 `pulzr-edge-ble` owns the whole controller over the HCI user channel. The
 `pulzr-ble` service attaches the chip, takes the lowest-numbered controller
 down (a dongle is not always `hci0`: btusb gives it a new index when it resets
@@ -43,6 +53,14 @@ command to the device's `ble:` key; the gateway connects to it, holds the
 connection between the intents of one setup (until `ble.close` or 30 seconds
 with none), and answers each one. `ble.scan` answers from what the gateway
 already heard, for the services the codec names.
+
+It is also a `ble.smp` executor: `ble.smp.upload` updates an MCUboot
+device's firmware over mcumgr SMP on that held connection (the image fetched
+once from a `pulzr.edge.firmware_hosts` host, uploaded resuming from the
+device's offset, checked in slot 1, marked for a test boot, the device reset;
+never confirmed by the gateway), and `ble.smp.images` reads the device's
+image list. One upload at a time per gateway. A device that wants its own
+authentication first gets it from its codec, on the same connection.
 
 | Board | Radio | RAM |
 |---|---|---|

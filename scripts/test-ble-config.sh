@@ -47,7 +47,7 @@ config() {
         . "$1"
         EDGE_RUNDIR="${SANDBOX}/run" EDGE_PASSWORD="${SANDBOX}/run/password"
         top="$(edge_common)" || exit 1
-        printf "%s\n\n" "${top}"; edge_ble
+        printf "%s\n\n" "${top}"; edge_firmware; edge_ble
     ' sh "${LIB}"
 }
 
@@ -57,7 +57,7 @@ validate() {
     python3 -c '
 import sys, tomllib
 c = tomllib.loads(sys.stdin.read())
-top = {"gateway_eui": str, "state_dir": str, "broker": dict, "ble": dict}
+top = {"gateway_eui": str, "state_dir": str, "broker": dict, "firmware": dict, "ble": dict}
 broker = {"host": str, "port": int, "ca": str, "username": str, "password_file": str}
 ble = {"enabled": bool, "transport": str, "interval_secs": int, "admit": list,
        "admit_all": bool, "min_rssi": int, "active": bool, "parsed": bool,
@@ -138,6 +138,19 @@ check "a dongle btusb re-registered as hci1" "hci1" "$(controller hci1)"
 check "the lowest index of several, numerically" "hci2" "$(controller hci10 hci2)"
 check "a connection entry is not a controller" "hci0" "$(controller hci0 hci0:12)"
 check "no controller: nothing" "" "$(controller)"
+
+# --- registered devices and active scanning ----------------------------------
+clear_uci; adopted
+set_uci ble.oui BC5729; set_uci ble.mac 'D1:22:33:44:55:66 c0ffee000001 nothex000000'; set_uci ble.active 1
+out="$(config | validate 2>&1)"
+check "registered MACs join the prefixes, colons dropped, upper case" \
+    "admit=['BC5729', 'D12233445566', 'C0FFEE000001']" "$(echo "${out}" | grep '^admit=')"
+check "a bad MAC is logged" "1" "$(grep -c 'is not a MAC' "${SANDBOX}/log")"
+check "active scanning" "active=True" "$(echo "${out}" | grep '^active=')"
+set_uci ble.active 0
+check "active off is passive" "" "$(config | validate 2>&1 | grep '^active=')"
+clear_uci; adopted; set_uci ble.mac D12233445566
+check "empty oui still sends every device" "admit_all=True" "$(config | validate 2>&1 | grep '^admit')"
 
 # --- not adopted, or a login that cannot go into TOML --------------------------
 clear_uci; adopted; set_uci adoption.state unadopted

@@ -86,7 +86,8 @@ run() {
     # Without hciconfig (no bluez-utils), pulzr-edge-ble waits for the
     # kernel's own power-off after setup.
     command -v hciconfig >/dev/null && hciconfig "${hci}" down
-    (umask 077; { printf '%s\n\n' "${top}"; edge_ble "${hci}"; } > "${cfg}")
+    # [firmware]: the hosts ble.smp.upload may fetch an image from.
+    (umask 077; { printf '%s\n\n' "${top}"; edge_firmware; edge_ble "${hci}"; } > "${cfg}")
     exec /usr/sbin/pulzr-edge-ble ble "${cfg}"
 }
 

@@ -2,7 +2,9 @@
 #
 # What this add-on can do for a codec, for pulzr-gateway-facts' capabilities:
 # ble.gatt (the raw ble.scan, ble.write, ble.read, ble.notify and ble.close
-# intents, pulzr-edge's ble/session.rs) while pulzr-edge-ble is running, so
-# Pulzr Cloud sends a Bluetooth setup round here only when something answers.
-/usr/libexec/pulzr/addon-health/pulzr-ble && echo ble.gatt
+# intents, pulzr-edge's ble/session.rs) and ble.smp (ble.smp.upload and
+# ble.smp.images, firmware over mcumgr SMP, ble/smp.rs) while pulzr-edge-ble
+# is running, so Pulzr Cloud sends a Bluetooth round here only when
+# something answers.
+/usr/libexec/pulzr/addon-health/pulzr-ble && echo ble.gatt ble.smp
 exit 0

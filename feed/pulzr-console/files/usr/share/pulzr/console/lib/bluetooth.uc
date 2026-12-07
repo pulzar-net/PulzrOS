@@ -8,7 +8,7 @@ let cursor = _m_uci.cursor;
 let _m_util = loadfile('/usr/share/pulzr/console/lib/util.uc', { raw_mode: true })();
 
 // ucode does not hoist function declarations; see system.uc.
-let status, set;
+let status, set, macs;
 
 let run = _m_util.run;; let runJson = _m_util.runJson;
 
@@ -34,17 +34,52 @@ status = function() {
         oui: uci.get('pulzr', 'ble', 'oui') ?? '',
         minRssi: +(uci.get('pulzr', 'ble', 'min_rssi') ?? -100),
         interval: +(uci.get('pulzr', 'ble', 'interval') ?? 10),
+        active: uci.get('pulzr', 'ble', 'active') == '1',
+        macs: macs(uci.get('pulzr', 'ble', 'mac')),
     };
 };
 
+// pulzr.ble.mac as upper-case 12-hex MACs (edge-config takes them so).
+macs = function(v) {
+    return map(type(v) == 'array' ? v : (v ? split(v, ' ') : []),
+               (m) => uc(replace(m, /[:-]/g, '')));
+};
+
+// enabled, active (scan requests, so scan responses reach the codecs) and
+// macs (the registered devices to send besides pulzr.ble.oui's prefixes, the
+// whole list, which Pulzr Net writes): any of them, at least one.
 set = function(req) {
-    if (type(req.enabled) != 'bool')
+    if (req.enabled == null && req.active == null && req.macs == null)
+        return { error: 'Give enabled, active or macs.' };
+    if (req.enabled != null && type(req.enabled) != 'bool')
         return { error: 'enabled must be true or false.' };
+    if (req.active != null && type(req.active) != 'bool')
+        return { error: 'active must be true or false.' };
+    if (req.macs != null && (type(req.macs) != 'array' || length(req.macs) > 4096 ||
+            length(filter(req.macs, (m) => type(m) != 'string' ||
+                !match(m, /^[0-9A-Fa-f]{2}([:-]?[0-9A-Fa-f]{2}){5}$/)))))
+        return { error: 'macs must be a list of MAC addresses.' };
 
     const uci = cursor();
+    const was = status();
     uci.set('pulzr', 'ble', 'ble');
-    uci.set('pulzr', 'ble', 'enabled', req.enabled ? '1' : '0');
+    if (req.enabled != null) uci.set('pulzr', 'ble', 'enabled', req.enabled ? '1' : '0');
+    if (req.active != null) uci.set('pulzr', 'ble', 'active', req.active ? '1' : '0');
+    if (req.macs != null) {
+        const list = uniq(sort(macs(req.macs)));
+        if (length(list)) uci.set('pulzr', 'ble', 'mac', list);
+        else uci.delete('pulzr', 'ble', 'mac');
+    }
     uci.commit('pulzr');
+
+    // Only scanning changed: the running scanner restarts to take it (a held
+    // connection drops; an upload resumes from the sensor's offset).
+    if (req.enabled == null) {
+        const now = status();
+        if (now.enabled && (now.active != was.active || join(',', now.macs) != join(',', was.macs)))
+            system('/etc/init.d/pulzr-ble restart');
+        return { ok: true, enabled: now.enabled, active: now.active, macs: now.macs };
+    }
 
     // The boot files follow the setting either way. They matter only to the
     // next boot, so whether one is needed now is the chip's to say: if it
