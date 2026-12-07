@@ -74,20 +74,55 @@ attach() {
     [ -n "$(edge_ble_controller)" ] || { log "no Bluetooth controller"; return 1; }
 }
 
-# A USB dongle whose firmware download timed out (an RTL8761BU on a Pi 3, on
+# Whether a USB dongle runs, for pulzr-probe: /var/run/pulzr-ble/usb-<port>
+# says `up` once pulzr-edge-ble has it and `failed` when it never came up, so
+# the gateway's radios say "failed" rather than "free" (pulzr-probe's hci()).
+# The USB hotplug removes it when the dongle is pulled out.
+MARKS="${PULZR_BLE_MARKS:-/var/run/pulzr-ble}"
+
+# A dongle whose firmware download timed out (an RTL8761BU on a Pi 3, on
 # every boot: "download fw command failed (-110)") stays in setup for good:
 # hci0 is there and busy, and pulzr-edge-ble can never open it. Unplugging it
-# and plugging it back in fixed it each time, so this does that once, from
-# software, when no controller came up within 90 s. A UART chip has no
-# `authorized` and is left alone.
-reprobe() {
-    local dev
-    sleep 90
-    [ -e "$(edge_state_dir)/ble/up" ] && return 0
-    dev="$(readlink -f "/sys/class/bluetooth/$1/device/..")"
+# and plugging it back in fixed it each time, so this does that from
+# software when no controller came up within 90 s, or one that ran has been
+# gone that long: once until it comes up again, and still down 90 s after
+# that, it is failed. Watches while pulzr-edge-ble ($2) lives: a re-probe
+# that takes its controller away respawns it, and a new watch. A UART chip
+# has no `authorized` and is left alone.
+watch() {
+    local dev port mark said="" now t=0
+    dev="$(readlink -f "${EDGE_BT_CLASS}/$1/device/..")"
     [ -w "${dev}/authorized" ] || return 0
-    log "$1 has not come up in 90 s; re-probing its USB device"
-    echo 0 > "${dev}/authorized"; sleep 2; echo 1 > "${dev}/authorized"
+    port="${dev##*/}"
+    mark="${MARKS}/usb-${port}"
+    mkdir -p "${MARKS}"
+    # A failed one stays failed across respawns; an `up` is this run's to say.
+    [ "$(cat "${mark}" 2>/dev/null)" = failed ] && said=failed || rm -f "${mark}"
+    while kill -0 "$2" 2>/dev/null; do
+        if [ -e "$(edge_state_dir)/ble/up" ]; then
+            now=up
+            t=0
+            rm -f "${mark}.reprobed"
+        elif [ "${t}" -lt 90 ]; then
+            now="${said}"
+        elif [ ! -e "${mark}.reprobed" ]; then
+            log "$1 has not come up in 90 s; re-probing its USB device ${port}"
+            touch "${mark}.reprobed"
+            echo 0 > "${dev}/authorized"; sleep 2; echo 1 > "${dev}/authorized"
+            t=0
+            continue
+        else
+            now=failed
+        fi
+        if [ "${now}" != "${said}" ]; then
+            [ "${now}" = failed ] && log "$1 (USB ${port}) did not come up after a re-probe; replug it"
+            echo "${now}" > "${mark}"
+            said="${now}"
+            pulzr-radios scan >/dev/null 2>&1
+        fi
+        sleep 5
+        t=$((t + 5))
+    done
 }
 
 # The config is generated at every start, from the gateway's broker login and
@@ -104,7 +139,7 @@ run() {
     command -v hciconfig >/dev/null && hciconfig "${hci}" down
     # [firmware]: the hosts ble.smp.upload may fetch an image from.
     (umask 077; { printf '%s\n\n' "${top}"; edge_firmware; edge_ble "${hci}"; } > "${cfg}")
-    reprobe "${hci}" &
+    watch "${hci}" $$ &
     exec /usr/sbin/pulzr-edge-ble ble "${cfg}"
 }
 

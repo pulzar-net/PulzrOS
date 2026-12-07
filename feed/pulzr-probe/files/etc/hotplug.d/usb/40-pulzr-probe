@@ -6,5 +6,8 @@
 # (pulzr-radios, usb-modems). Once per device, not per interface; the scan
 # waits for the burst to settle.
 [ "${DEVTYPE}" = usb_device ] || exit 0
+# Pulled out: what pulzr-ble said of a Bluetooth dongle in this port (up,
+# failed, re-probed once) is not the next one's.
+[ "${ACTION}" = remove ] && rm -f "/var/run/pulzr-ble/usb-${DEVPATH##*/}" "/var/run/pulzr-ble/usb-${DEVPATH##*/}.reprobed"
 case "${ACTION}" in add|remove) /usr/sbin/pulzr-radios hotplug ;; esac
 exit 0
