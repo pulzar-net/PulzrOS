@@ -176,6 +176,8 @@ check "lock 1-1.3" lock set usb 1-1.3 locked >/dev/null
 check "new devices start unauthorized" test "$(attr usb1/authorized_default)" = 0
 check "the dongle on it is deauthorized" test "$(attr usb1/1-1/1-1.3/authorized)" = 0
 check "the Ethernet stays authorized" test "$(attr usb1/1-1/1-1.1/authorized)" = 1
+check "the dongle already there is recorded" has "${SANDBOX}/run/blocked" "10c4:ea60:ABC123"
+check "once, not on every apply" sh -c "bash '${LOCK}' apply usb; test \$(grep -c 10c4:ea60:ABC123 '${SANDBOX}/run/blocked') = 1"
 
 # A new device on the locked port is kept off and reported; one elsewhere is let in.
 dev usb1/1-1/1-1.3/1-1.3.2 1a86 7523 "" "USB Serial"

@@ -153,17 +153,27 @@ set_authorized() {
 }
 
 apply_usb() {
-    local d name p hub dir
+    local d name p hub dir kept=
     # New devices start unauthorized only while there is a port to keep them off.
     for d in "${USB}"/usb*; do
         [ -f "${d}/authorized_default" ] || continue
         if [ -n "$(uci_list usb_locked)" ]; then echo 0; else echo 1; fi > "${d}/authorized_default"
     done
+    # A device already on a port as it is locked (or on it through boot, before
+    # this ran) is kept off as much as one plugged in later, and said so.
     for d in "${USB}"/[0-9]*-[0-9]*; do
         name="${d##*/}"
         case "${name}" in *:*) continue ;; esac
-        if want_authorized "${name}"; then set_authorized "${name}" 1; else set_authorized "${name}" 0; fi
+        if want_authorized "${name}"; then set_authorized "${name}" 1; continue; fi
+        if [ "$(cat "${d}/authorized" 2>/dev/null)" = 1 ]; then
+            p="$(locked_port "${name}")"
+            blocked usb "${p}" "$(usb_id "${name}")" "$(usb_label "${name}")"
+            log "USB ${p}: $(usb_label "${name}") ($(usb_id "${name}")) kept off a locked port" warn
+            kept=1
+        fi
+        set_authorized "${name}" 0
     done
+    [ -z "${kept}" ] || ( pulzr-claim lock ) >/dev/null 2>&1 &
     usb_ports | while read -r p hub dir; do
         [ -f "${dir}/disable" ] || continue
         if in_list "${p}" "$(uci_list usb_off)"; then
