@@ -74,6 +74,22 @@ attach() {
     [ -n "$(edge_ble_controller)" ] || { log "no Bluetooth controller"; return 1; }
 }
 
+# A USB dongle whose firmware download timed out (an RTL8761BU on a Pi 3, on
+# every boot: "download fw command failed (-110)") stays in setup for good:
+# hci0 is there and busy, and pulzr-edge-ble can never open it. Unplugging it
+# and plugging it back in fixed it each time, so this does that once, from
+# software, when no controller came up within 90 s. A UART chip has no
+# `authorized` and is left alone.
+reprobe() {
+    local dev
+    sleep 90
+    [ -e "$(edge_state_dir)/ble/up" ] && return 0
+    dev="$(readlink -f "/sys/class/bluetooth/$1/device/..")"
+    [ -w "${dev}/authorized" ] || return 0
+    log "$1 has not come up in 90 s; re-probing its USB device"
+    echo 0 > "${dev}/authorized"; sleep 2; echo 1 > "${dev}/authorized"
+}
+
 # The config is generated at every start, from the gateway's broker login and
 # pulzr.ble (/usr/libexec/pulzr/edge-config, in pulzr-probe).
 run() {
@@ -88,6 +104,7 @@ run() {
     command -v hciconfig >/dev/null && hciconfig "${hci}" down
     # [firmware]: the hosts ble.smp.upload may fetch an image from.
     (umask 077; { printf '%s\n\n' "${top}"; edge_firmware; edge_ble "${hci}"; } > "${cfg}")
+    reprobe "${hci}" &
     exec /usr/sbin/pulzr-edge-ble ble "${cfg}"
 }
 
