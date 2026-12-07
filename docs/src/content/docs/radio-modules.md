@@ -215,10 +215,11 @@ never see an old one.
 
 ## Firmware for devices
 
-A module that updates its devices' firmware (Zigbee OTA, Z-Wave) fetches it
-only over https, from a host in `[firmware] hosts` of its config, which
-PulzrOS writes from `pulzr.edge.firmware_hosts` (empty by default: nothing is
-fetched). Anything else is refused as invalid.
+A module that updates its devices' firmware (Zigbee OTA, Z-Wave, Bluetooth
+SMP) fetches it only over https, from a host in `[firmware] hosts` of its
+config, which PulzrOS writes from `pulzr.edge.firmware_hosts` (unset: Pulzr
+Net's device-firmware host, `fw.app.pulzr.net`). Anything else is refused as
+invalid.
 
 ## Matter
 

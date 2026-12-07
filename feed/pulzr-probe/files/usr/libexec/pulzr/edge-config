@@ -62,12 +62,15 @@ edge_common() {
 }
 
 # Prints [firmware] from pulzr.edge.firmware_hosts: the hosts a radio module
-# may fetch device firmware from (Zigbee OTA images, Z-Wave updates), https
-# only, as Pulzr Net names them. None set, none fetched: an OTA asks for a
-# URL, and a gateway that would fetch from any host would fetch from anyone's.
+# may fetch device firmware from (Zigbee OTA images, Z-Wave updates, Bluetooth
+# SMP uploads), https only. Unset, it is Pulzr Net's own device-firmware host,
+# fw.app.pulzr.net, which serves one-time links to the images it signed: an
+# OTA asks for a URL, and a gateway that would fetch from any host would
+# fetch from anyone's. Set, it replaces that.
 edge_firmware() {
-    local h list=""
-    for h in $(uci -q get pulzr.edge.firmware_hosts); do
+    local h hosts list=""
+    hosts="$(uci -q get pulzr.edge.firmware_hosts)" || hosts=fw.app.pulzr.net
+    for h in ${hosts}; do
         case "${h}" in
             *[!a-z0-9.-]* | .* | *. | '') logger -t pulzr-edge -p daemon.err "pulzr.edge.firmware_hosts: ${h} is not a host name; skipped"; continue ;;
         esac

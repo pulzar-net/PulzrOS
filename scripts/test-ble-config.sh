@@ -152,6 +152,12 @@ check "active off is passive" "" "$(config | validate 2>&1 | grep '^active=')"
 clear_uci; adopted; set_uci ble.mac D12233445566
 check "empty oui still sends every device" "admit_all=True" "$(config | validate 2>&1 | grep '^admit')"
 
+# --- firmware hosts ------------------------------------------------------------
+clear_uci; adopted
+check "unset: Pulzr Net's firmware host" 'hosts = ["fw.app.pulzr.net"]' "$(sh -c '. "$1"; edge_firmware' sh "${LIB}" | grep hosts)"
+set_uci edge.firmware_hosts 'fw.example.net'
+check "set: only what is set" 'hosts = ["fw.example.net"]' "$(sh -c '. "$1"; edge_firmware' sh "${LIB}" | grep hosts)"
+
 # --- not adopted, or a login that cannot go into TOML --------------------------
 clear_uci; adopted; set_uci adoption.state unadopted
 config >/dev/null 2>&1; check "unadopted: no config" "1" "$?"
