@@ -59,7 +59,7 @@ const ACTIONS = {
     openShell: (req, s) => { auth.audit('console.shell', { by: s.subject, tty: req.tty }); return { ok: true }; },
 
     // ── network ─────────────────────────────────────────────────────────────
-    setBluetooth: (req, s) => audited('bluetooth.set', { by: s.subject, enabled: req.enabled, active: req.active, macs: req.macs ? length(req.macs) : null },
+    setBluetooth: (req, s) => audited('bluetooth.set', { by: s.subject, enabled: req.enabled, active: req.active, oui: req.oui, macs: req.macs ? length(req.macs) : null },
                                       bluetooth.set(req)),
     setCellular: (req, s) => network.setCellular(req, s),
     setSimSlot: (req, s) => audited('cellular.slot', { by: s.subject, slot: req.slot }, network.setSimSlot(req)),

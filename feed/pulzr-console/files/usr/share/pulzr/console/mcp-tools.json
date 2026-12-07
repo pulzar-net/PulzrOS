@@ -790,14 +790,15 @@
   {
    "name": "set_bluetooth",
    "route": "POST /api/bluetooth",
-   "description": "Bluetooth: on or off (enabled), active scanning (active), the registered MACs to send (macs)",
+   "description": "Bluetooth: on or off (enabled), active scanning (active), address prefixes to send (oui; empty sends all), the registered MACs to send (macs)",
    "kind": "write",
    "inputSchema": {
     "type": "object",
     "properties": {
      "active": {},
      "enabled": {},
-     "macs": {}
+     "macs": {},
+     "oui": {}
     },
     "additionalProperties": false
    }
