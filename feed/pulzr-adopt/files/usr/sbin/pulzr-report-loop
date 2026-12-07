@@ -35,6 +35,22 @@ CONFIRM=60
 RETRY=300
 retry="${RETRY}"
 
+# Sleeps the interval, but returns early when the add-ons' capabilities change.
+# Pulzr Cloud sends a codec's Bluetooth round only to a gateway whose last
+# report says ble.gatt, and a USB dongle that missed its firmware at boot and
+# came back on a replug sat unused for the rest of the six hours. Asked locally
+# once a minute (a pgrep and a file test); a report goes out only on a change.
+wait_or_change() {
+    local was now waited=0
+    was="$(pulzr-gateway-facts capabilities 2>/dev/null)"
+    while [ "${waited}" -lt "${INTERVAL}" ]; do
+        sleep 60
+        waited=$((waited + 60))
+        now="$(pulzr-gateway-facts capabilities 2>/dev/null)"
+        [ "${now}" != "${was}" ] && { log "capabilities now '${now#capabilities=}'; reporting"; return; }
+    done
+}
+
 last=0
 while :; do
     if [ "$(uci -q get pulzr.adoption.state)" != "adopted" ]; then
@@ -65,7 +81,7 @@ while :; do
     case "$?" in
         0)
             retry="${RETRY}"
-            sleep "${INTERVAL}"
+            wait_or_change
             ;;
         3)
             sleep "${CONFIRM}"

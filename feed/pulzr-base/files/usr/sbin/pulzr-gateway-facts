@@ -18,6 +18,23 @@
 # Small on purpose: this rides every stats message, and on a SIM those are
 # billed. Keys are short and nothing here is slow.
 
+# What the add-ons can do for a codec, comma-separated (ble.gatt): each one's
+# addon-caps script prints its words while it can. Pulzr Cloud sends a codec's
+# round to a gateway that has a capability the codec uses (parkeze.net
+# docs/internal/phone.md, "Executors and capabilities"), as to a phone.
+capabilities() {
+    local caps="" c
+    for c in /usr/libexec/pulzr/addon-caps/*; do
+        [ -x "${c}" ] && caps="${caps} $("${c}" 2>/dev/null)"
+    done
+    caps="$(echo ${caps} | tr ' ' ',')"
+    [ -n "${caps}" ] && echo "capabilities=${caps}"
+}
+
+# `pulzr-gateway-facts capabilities` alone: pulzr-report-loop asks every
+# minute, to re-report when a radio comes or goes (see there).
+[ "$1" = capabilities ] && { capabilities; exit 0; }
+
 . /etc/pulzr/board.conf
 
 addr() {
@@ -106,14 +123,5 @@ fi
 # both radios, and shows the switch for it.
 [ -x /usr/sbin/pulzr-ble ] && echo "bluetooth=$(/usr/sbin/pulzr-ble state)"
 
-# What the add-ons can do for a codec, comma-separated (ble.gatt): each one's
-# addon-caps script prints its words while it can. Pulzr Cloud sends a codec's
-# round to a gateway that has a capability the codec uses (parkeze.net
-# docs/internal/phone.md, "Executors and capabilities"), as to a phone.
-caps=""
-for c in /usr/libexec/pulzr/addon-caps/*; do
-    [ -x "${c}" ] && caps="${caps} $("${c}" 2>/dev/null)"
-done
-caps="$(echo ${caps} | tr ' ' ',')"
-[ -n "${caps}" ] && echo "capabilities=${caps}"
+capabilities
 exit 0
