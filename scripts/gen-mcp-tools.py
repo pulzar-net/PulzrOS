@@ -101,7 +101,7 @@ TOOLS = {
     'POST /api/system/radio/map': ('radio_map', 'Map the mesh: who hears whom', 'write'),
     'POST /api/system/radio/region': ('radio_region', "Set the Z-Wave radio's region", 'write'),
     'GET /api/bluetooth/status': ('bluetooth_status', 'The Bluetooth radio and what it hears', 'read'),
-    'POST /api/bluetooth': ('set_bluetooth', 'Turn the Bluetooth radio on or off (enabled)', 'write'),
+    'POST /api/bluetooth': ('set_bluetooth', 'Bluetooth: on or off (enabled), active scanning (active), the registered MACs to send (macs)', 'write'),
     'GET /api/network/status': ('network_status', 'Every interface: link, addresses, traffic, and the default route', 'read'),
     'GET /api/network/backhaul': ('backhaul', 'What carries the gateway to the internet now, and the ones waiting', 'read'),
     'POST /api/network/cellular': ('set_cellular', 'The cellular uplink: APN, PIN, roaming, on or off', 'destructive'),

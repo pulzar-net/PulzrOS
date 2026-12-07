@@ -790,12 +790,14 @@
   {
    "name": "set_bluetooth",
    "route": "POST /api/bluetooth",
-   "description": "Turn the Bluetooth radio on or off (enabled)",
+   "description": "Bluetooth: on or off (enabled), active scanning (active), the registered MACs to send (macs)",
    "kind": "write",
    "inputSchema": {
     "type": "object",
     "properties": {
-     "enabled": {}
+     "active": {},
+     "enabled": {},
+     "macs": {}
     },
     "additionalProperties": false
    }
