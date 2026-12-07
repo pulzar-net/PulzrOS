@@ -11,6 +11,7 @@
 #                               bundle the operator carried back
 #   pulzr-claim report        tell Pulzr Cloud what this gateway is
 #   pulzr-claim radios        tell it what radios are plugged in, alone
+#   pulzr-claim lock          tell it what a locked port kept off, alone
 #   pulzr-claim tunnel-test [seconds]
 #                               ask Pulzr Cloud to measure the tunnel's speed
 #   pulzr-claim reclaiming    exit 0 while a new claim waits to replace a
@@ -586,10 +587,10 @@ facts() {
     apply_support=0
     command -v pulzr-apply >/dev/null 2>&1 && apply_support=1
 
-    printf '{"board":"%s","osVersion":"%s","modemPresent":%s,"modemModel":"%s","modemKind":"%s","simIccid":"%s","simSlots":%s,"sshHostKey":"%s","wiredUsable":%s,"tunnelVia":"%s","tunnelState":"%s","wifiUplink":"%s","consolePort":443,"consoleScheme":"https","tunnelConsolePort":8080,"sshPort":22,"apply":%s,"sshCa":%s,"system":%s,"rakPower":%s,"setupAp":%s,"wifi":%s,"speedtest":%s,"wiredRouters":%s,"activeUplink":"%s","stats":%s,"addons":%s,"radios":%s,"thread":%s,"consoleCertificate":%s,"listening":%s%s}' \
+    printf '{"board":"%s","osVersion":"%s","modemPresent":%s,"modemModel":"%s","modemKind":"%s","simIccid":"%s","simSlots":%s,"sshHostKey":"%s","wiredUsable":%s,"tunnelVia":"%s","tunnelState":"%s","wifiUplink":"%s","consolePort":443,"consoleScheme":"https","tunnelConsolePort":8080,"sshPort":22,"apply":%s,"sshCa":%s,"system":%s,"rakPower":%s,"setupAp":%s,"wifi":%s,"speedtest":%s,"wiredRouters":%s,"activeUplink":"%s","stats":%s,"addons":%s,"radios":%s,"thread":%s,"consoleCertificate":%s,"lock":%s,"listening":%s%s}' \
         "${board_id}" "${version}" "${modem_present}" "${modem_model:-}" "${modem_kind:-}" "${iccid:-}" "${sim_slots}" \
         "${host_key:-}" "${wired_usable}" "${tunnel_via:-none}" "${tunnel:-none}" "${wifi_uplink:-unchecked}" "${apply_support}" "${ssh_ca}" "$(system_facts)" "$(rak_power_facts)" "$(setup_ap_facts)" "$(wifi_facts)" "$(speedtest_facts)" "$(router_facts)" "$(active_uplink)" "$(stats_facts)" \
-        "$(addon_facts)" "$(radio_facts)" "$(thread_facts)" "$(console_cert_facts)" "$(listening_facts)" "$(console_csr_field)"
+        "$(addon_facts)" "$(radio_facts)" "$(thread_facts)" "$(console_cert_facts)" "$(lock_facts)" "$(listening_facts)" "$(console_csr_field)"
 }
 
 # CPU, memory, temperature, storage, buffer depth, signal and bytes per uplink
@@ -823,6 +824,33 @@ tunnel_test() {
         || echo '{"error":"Pulzr Cloud did not answer"}'
 }
 
+# The port lock's short form (pulzr-lock facts): how much is locked, the SIM's
+# state and what was kept off lately, which Pulzr Cloud turns into events.
+# null without pulzr-lock.
+lock_facts() {
+    local out
+    command -v pulzr-lock >/dev/null 2>&1 || { echo null; return; }
+    out="$(pulzr-timeout 20 pulzr-lock facts 2>/dev/null)"
+    echo "${out}" | jsonfilter -e '@' >/dev/null 2>&1 && echo "${out}" || echo null
+}
+
+# Something kept off a locked port, or a SIM that is not the pinned one, said
+# at once (pulzr-lock check, usb-event) rather than at the next report. A
+# report lost here is put right by the six-hourly one, which carries the same.
+send_lock() {
+    ensure_identity
+    adopted || return 0
+    local raw status
+    raw="$(call /api/v1/gateway-ops/lock \
+        "$(printf '{"claimId":"%s","secret":"%s","lock":%s}' \
+              "$(claim_id)" "$(secret_in "${STATE}")" "$(lock_facts)")")" || {
+        log "lock not sent: ${raw}"
+        return 1
+    }
+    status="$(echo "${raw}" | tail -n1)"
+    [ "${status}" = "200" ] || { log "lock refused (${status})"; return 1; }
+}
+
 # The radios plugged in, on their own (pulzr-radios, from hotplug): a dongle
 # is plugged in by somebody standing at the gateway with its page open, and
 # the whole report spends tens of seconds gathering statistics first. This is
@@ -1012,6 +1040,7 @@ case "${1:-status}" in
     poll)     poll ;;
     report)   report ;;
     radios)   radios ;;
+    lock)     send_lock ;;
     radio-backup) radio_backup "$2" "$3" ;;
     syslog)   syslog_lines "$2" ;;
     tunnel-test) tunnel_test "$2" ;;
@@ -1020,5 +1049,5 @@ case "${1:-status}" in
     reclaiming)   reclaiming ;;
     backoff)      backoff ;;
     note-revoked) note_revoked ;;
-    *)        die "usage: pulzr-claim {status|qr|register|poll|report|radios|syslog|tunnel-test|apply|reset|reclaiming|backoff|note-revoked}" ;;
+    *)        die "usage: pulzr-claim {status|qr|register|poll|report|radios|lock|syslog|tunnel-test|apply|reset|reclaiming|backoff|note-revoked}" ;;
 esac

@@ -1,0 +1,541 @@
+#!/bin/sh
+#
+# Locks a gateway's physical ports, so that somebody standing at it cannot
+# plug in their way.
+#
+#   pulzr-lock status              JSON: every lockable port, what it carries, its lock
+#   pulzr-lock set OP...           change the lock, all of it or none of it:
+#                                    usb <port> open|locked|off
+#                                    allow <vid:pid:id> | deny <vid:pid:id>
+#                                    eth <port> open|off|<mac>[,<mac>...]
+#                                    sim pin|unpin
+#   pulzr-lock apply [usb|eth]     enforce what /etc/config/pulzr says (boot, revert)
+#   pulzr-lock usb-event           hotplug: one USB device added (ACTION, DEVPATH)
+#   pulzr-lock check [sim]         each minute: the SIM, MACs dropped; tells Pulzr Cloud
+#   pulzr-lock facts               the short form Pulzr Cloud keeps
+#   pulzr-lock watch               the service: check, every minute
+#
+# USB. A `locked` port binds only the devices on the allowlist (an accepted
+# radio): every new device on the machine starts unauthorized
+# (authorized_default=0, while any port is locked) and usb-event authorizes it
+# unless it is on a locked port and not allowed. Deauthorizing after the fact
+# would leave a keyboard-shaped dongle milliseconds to type. An `off` port is
+# the hub's port disabled (`portN/disable`), which also cuts its power on a hub
+# that switches power per port; it is offered only there, and never on a hub
+# where another port carries a network interface or a modem: the Raspberry Pi
+# 3B's LAN9514 hub says it switches per port, but its power is one gang with
+# the Ethernet on port 1. No port that carries a network interface or a modem
+# can be locked at all.
+#
+# Ethernet. An nftables netdev table, one ingress chain per locked port, ahead
+# of the bridge and the firewall, so it is the same on a DSA jack (the Opal's
+# lan1) and a plain NIC (a Pi's eth0). An allowlist on an uplink must name the
+# router the uplink routes through, or the gateway would drop its own internet.
+# What is dropped is counted per source MAC (a dynamic set) and reported.
+#
+# SIM. A pinned ICCID: a different SIM takes the cellular interface (wwan)
+# down and keeps it down, so the SIM can neither carry data nor be a way in,
+# until an operator pins the new one or unpins. An unreadable ICCID (the modem
+# still starting, no SIM) is not a different one.
+#
+# Every change goes through the console inside pulzr-apply's window: the
+# configuration is in /etc/config/pulzr, which pulzr-apply keeps and puts back,
+# and its reload runs `pulzr-lock apply`. So a lock that cuts off whoever made
+# it is undone 90 seconds later.
+
+SYS="${PULZR_SYSFS:-/sys}"
+USB="${SYS}/bus/usb/devices"
+RUN="${PULZR_LOCK_RUN:-/var/run/pulzr-lock}"
+TABLE=pulzr_lock
+# The hubs whose per-port switching is one gang in fact: the Pi B+/2B/3B
+# LAN9514 and the 3B+'s LAN7515 hub, and the Pi 4's VL805.
+GANGED_HUBS=" 0424:ec00 0424:9514 0424:2514 0424:2513 2109:3431 2109:0817 "
+
+die() { echo "$1" >&2; exit "${2:-1}"; }
+log() { logger -t pulzr-lock -p "daemon.${2:-notice}" "$1"; }
+now() { date +%s; }
+
+uci_list() { uci -q get "pulzr.lock.$1" 2>/dev/null; }
+in_list() { case " $2 " in *" $1 "*) return 0 ;; esac; return 1; }
+json_str() { printf '%s' "$1" | tr -cd 'A-Za-z0-9 ._:@()/+-' | cut -c1-64; }
+sane() { printf '%s' "$1" | tr -cd 'A-Za-z0-9._-' | cut -c1-48; }
+lower() { printf '%s' "$1" | tr 'A-F' 'a-f'; }
+
+# ── USB ─────────────────────────────────────────────────────────────────────
+
+# Every hub port as "<port> <hub> <sysfs port dir>": a root hub's port 2 is
+# 1-2, the hub at 1-1's port 3 is 1-1.3, the name a device in it gets.
+usb_ports() {
+    local d hub n
+    for d in "${USB}"/*/*:1.0/*-port[0-9]*; do
+        [ -d "${d}" ] || continue
+        hub="${d%/*}"; hub="${hub%/*}"; hub="${hub##*/}"
+        n="${d##*-port}"
+        case "$(cat "${d}/connect_type" 2>/dev/null)" in "not used") continue ;; esac
+        case "${hub}" in
+            usb*) echo "${hub#usb}-${n} ${hub} ${d}" ;;
+            *) echo "${hub}.${n} ${hub} ${d}" ;;
+        esac
+    done
+}
+
+# The network interfaces and modems under a port, as words.
+carries() {
+    local p="$1" i dev out=""
+    for i in "${SYS}"/class/net/*; do
+        dev="$(readlink -f "${i}/device" 2>/dev/null)" || continue
+        case "${dev}/" in *"/${p}/"*|*"/${p}:"*) out="${out} ${i##*/}" ;; esac
+    done
+    for i in $(modem_ports); do
+        case "${i}." in "${p}."*) out="${out} modem" ;; esac
+    done
+    echo ${out}
+}
+
+# Read once per run: a status asks it for every port of every hub.
+modem_ports() {
+    local tool="${PULZR_USB_MODEMS:-/usr/libexec/pulzr/usb-modems}"
+    [ -n "${MODEMS+x}" ] || MODEMS="$([ -x "${tool}" ] && "${tool}" 2>/dev/null | jsonfilter -e '@[*].port' 2>/dev/null)"
+    echo "${MODEMS}"
+}
+
+# "port" when cutting this hub's port power cuts only that port.
+hub_power() {
+    local hub="$1" p id switching
+    id="$(cat "${USB}/${hub}/idVendor" 2>/dev/null):$(cat "${USB}/${hub}/idProduct" 2>/dev/null)"
+    in_list "${id}" "${GANGED_HUBS}" && { echo shared; return; }
+    for p in $(usb_ports | awk -v h="${hub}" '$2 == h { print $1 }'); do
+        [ -n "$(carries "${p}")" ] && { echo shared; return; }
+    done
+    switching="$(lsusb -v -s "$(cat "${USB}/${hub}/busnum" 2>/dev/null):$(cat "${USB}/${hub}/devnum" 2>/dev/null)" 2>/dev/null \
+        | grep -m1 -o 'Per-port power switching\|Ganged power switching\|No power switching')"
+    case "${switching}" in Per-port*) echo port ;; Ganged*) echo shared ;; *) echo none ;; esac
+}
+
+# A device's allowlist id: vid:pid:serial, or vid:pid:@port without a serial,
+# which is how pulzr-probe names a radio too.
+usb_id() {
+    local d="${USB}/$1" serial
+    serial="$(sane "$(cat "${d}/serial" 2>/dev/null)")"
+    printf '%s:%s:%s' "$(cat "${d}/idVendor" 2>/dev/null)" "$(cat "${d}/idProduct" 2>/dev/null)" "${serial:-@$1}"
+}
+
+# The locked port a device is under, if any.
+locked_port() {
+    local p
+    for p in $(uci_list usb_locked); do
+        case "$1." in "${p}."*) echo "${p}"; return 0 ;; esac
+    done
+    return 1
+}
+
+want_authorized() {
+    locked_port "$1" >/dev/null || return 0
+    in_list "$(usb_id "$1")" "$(uci_list usb_allow)"
+}
+
+usb_label() {
+    local d="${USB}/$1" label
+    label="$(json_str "$(cat "${d}/manufacturer" 2>/dev/null) $(cat "${d}/product" 2>/dev/null)")"
+    echo "${label# }"
+}
+
+blocked() {
+    # at kind port id label
+    mkdir -p "${RUN}"
+    printf '%s\t%s\t%s\t%s\t%s\n' "$(now)" "$1" "$2" "$3" "$4" >> "${RUN}/blocked"
+    tail -n 20 "${RUN}/blocked" > "${RUN}/blocked.new" && mv "${RUN}/blocked.new" "${RUN}/blocked"
+}
+
+set_authorized() {
+    local f="${USB}/$1/authorized"
+    [ -f "${f}" ] && [ "$(cat "${f}")" != "$2" ] && echo "$2" > "${f}"
+}
+
+apply_usb() {
+    local d name p hub dir
+    # New devices start unauthorized only while there is a port to keep them off.
+    for d in "${USB}"/usb*; do
+        [ -f "${d}/authorized_default" ] || continue
+        if [ -n "$(uci_list usb_locked)" ]; then echo 0; else echo 1; fi > "${d}/authorized_default"
+    done
+    for d in "${USB}"/[0-9]*-[0-9]*; do
+        name="${d##*/}"
+        case "${name}" in *:*) continue ;; esac
+        if want_authorized "${name}"; then set_authorized "${name}" 1; else set_authorized "${name}" 0; fi
+    done
+    usb_ports | while read -r p hub dir; do
+        [ -f "${dir}/disable" ] || continue
+        if in_list "${p}" "$(uci_list usb_off)"; then
+            [ "$(cat "${dir}/disable")" = 1 ] || echo 1 > "${dir}/disable"
+        else
+            [ "$(cat "${dir}/disable")" = 0 ] || echo 0 > "${dir}/disable"
+        fi
+    done
+}
+
+# A device plugged in (hotplug, usb_device add): authorized unless it is on a
+# locked port and not allowed. While nothing is locked authorized_default is 1
+# and there is nothing to do.
+usb_event() {
+    local name="${DEVPATH##*/}" p
+    [ "${ACTION}" = add ] && [ "${DEVTYPE}" = usb_device ] || return 0
+    [ -n "$(uci_list usb_locked)" ] || return 0
+    if want_authorized "${name}"; then
+        set_authorized "${name}" 1
+        return 0
+    fi
+    p="$(locked_port "${name}")"
+    set_authorized "${name}" 0
+    blocked usb "${p}" "$(usb_id "${name}")" "$(usb_label "${name}")"
+    log "USB ${p}: $(usb_label "${name}") ($(usb_id "${name}")) kept off a locked port" warn
+    ( pulzr-claim lock ) >/dev/null 2>&1 &
+}
+
+usb_status() {
+    local p hub dir first=1 c power modes reason mode dev
+    printf '"usb":{"ports":['
+    usb_ports | while read -r p hub dir; do
+        c="$(carries "${p}")"
+        power="$(hub_power "${hub}")"
+        reason=null; modes='"open","locked"'
+        [ "${power}" = port ] && [ -f "${dir}/disable" ] && modes="${modes},\"off\""
+        [ -n "${c}" ] && { modes=''; reason="\"Carries $(json_str "${c}").\""; }
+        mode=open
+        in_list "${p}" "$(uci_list usb_locked)" && mode=locked
+        in_list "${p}" "$(uci_list usb_off)" && mode=off
+        dev=null
+        if [ -f "${USB}/${p}/idVendor" ]; then
+            dev="$(printf '{"id":"%s","vid":"%s","pid":"%s","label":"%s","authorized":%s}' \
+                "$(usb_id "${p}")" "$(cat "${USB}/${p}/idVendor")" "$(cat "${USB}/${p}/idProduct")" \
+                "$(usb_label "${p}")" "$([ "$(cat "${USB}/${p}/authorized" 2>/dev/null)" = 0 ] && echo false || echo true)")"
+        fi
+        [ "${first}" = 1 ] || printf ','
+        first=0
+        printf '{"port":"%s","hub":"%s","power":"%s","mode":"%s","modes":[%s],"reason":%s,"device":%s}' \
+            "${p}" "${hub}" "${power}" "${mode}" "${modes}" "${reason}" "${dev}"
+    done
+    printf '],"allow":[%s]}' "$(for a in $(uci_list usb_allow); do printf '"%s",' "${a}"; done | sed 's/,$//')"
+}
+
+# ── Ethernet ────────────────────────────────────────────────────────────────
+
+# "<name> <role>" for each Ethernet port, as pulzr-ports has them.
+eth_ports() {
+    local st N R n
+    st="$(pulzr-ports status 2>/dev/null)" || return 0
+    eval "$(echo "${st}" | jsonfilter -e 'N=@.ports[*].name' -e 'R=@.ports[*].role' 2>/dev/null)"
+    set -- ${R:-}
+    for n in ${N:-}; do echo "${n} ${1:-unknown}"; [ "$#" -gt 0 ] && shift; done
+}
+
+eth_allow_of() {
+    local e
+    for e in $(uci_list eth_allow | tr ' ' '\n' | sed 's/=/ /' | awk -v p="$1" '$1 == p { print $2 }'); do echo "${e}"; done
+}
+
+eth_mode() {
+    in_list "$1" "$(uci_list eth_off)" && { echo off; return; }
+    [ -n "$(eth_allow_of "$1")" ] && { echo allowlist; return; }
+    echo open
+}
+
+# The MACs of the routers this port's uplinks route through now: an allowlist
+# on it without them would cut the gateway's own internet.
+next_hops() {
+    ip -4 route show default 2>/dev/null | awk -v p="$1" '{
+        for (i = 1; i < NF; i++) { if ($i == "via") via = $(i+1); if ($i == "dev") dev = $(i+1) }
+        if (dev == p || index(dev, p ".") == 1) print via, dev
+    }' | while read -r via dev; do
+        lower "$(ip neigh show "${via}" dev "${dev}" 2>/dev/null | awk '{ for (i = 1; i < NF; i++) if ($i == "lladdr") print $(i+1) }')"
+        echo
+    done | grep . | sort -u
+}
+
+chain() { printf 'p_%s' "$1" | tr -c 'A-Za-z0-9_\n' '_'; }
+
+eth_ruleset() {
+    local p role mode c macs
+    printf 'table netdev %s {}\ndelete table netdev %s\ntable netdev %s {\n' "${TABLE}" "${TABLE}" "${TABLE}"
+    eth_ports | while read -r p role; do
+        mode="$(eth_mode "${p}")"
+        [ "${mode}" = open ] && continue
+        [ -d "${SYS}/class/net/${p}" ] || continue
+        c="$(chain "${p}")"
+        printf '  set s%s { timeout 1h; type ether_addr; flags dynamic,timeout; size 256; }\n' "${c}"
+        printf '  chain %s {\n    type filter hook ingress device "%s" priority -500; policy accept;\n' "${c}" "${p}"
+        if [ "${mode}" = allowlist ]; then
+            macs="$(eth_allow_of "${p}" | tr '\n' ',' | sed 's/,$//')"
+            printf '    ether saddr { %s } accept\n' "${macs}"
+        fi
+        printf '    update @s%s { ether saddr } counter drop\n  }\n' "${c}"
+    done
+    printf '}\n'
+}
+
+apply_eth() {
+    command -v nft >/dev/null 2>&1 || return 0
+    if [ -z "$(uci_list eth_off)$(uci_list eth_allow)" ]; then
+        nft delete table netdev "${TABLE}" 2>/dev/null
+        return 0
+    fi
+    eth_ruleset | nft -f - || log "the Ethernet lock could not be applied" err
+}
+
+# The MACs a locked port dropped in the last hour.
+eth_dropped() {
+    nft list set netdev "${TABLE}" "s$(chain "$1")" 2>/dev/null \
+        | grep -o '[0-9a-f][0-9a-f]\(:[0-9a-f][0-9a-f]\)\{5\}' | sort -u
+}
+
+eth_status() {
+    local p role first=1 mode modes reason allow req drop
+    printf '"ethernet":{"ports":['
+    eth_ports | while read -r p role; do
+        mode="$(eth_mode "${p}")"
+        req="$(next_hops "${p}")"
+        modes='"open","allowlist","off"'; reason=null
+        # The port the gateway reaches the internet through now is never turned off.
+        [ -n "${req}" ] && modes='"open","allowlist"'
+        allow="$(eth_allow_of "${p}" | sed 's/.*/"&"/' | tr '\n' ',' | sed 's/,$//')"
+        drop="$(eth_dropped "${p}" | sed 's/.*/"&"/' | tr '\n' ',' | sed 's/,$//')"
+        req="$(echo "${req}" | grep . | sed 's/.*/"&"/' | tr '\n' ',' | sed 's/,$//')"
+        [ "${first}" = 1 ] || printf ','
+        first=0
+        printf '{"name":"%s","role":"%s","mode":"%s","modes":[%s],"reason":%s,"allow":[%s],"required":[%s],"dropped":[%s]}' \
+            "$(sane "${p}")" "$(sane "${role}")" "${mode}" "${modes}" "${reason}" "${allow}" "${req}" "${drop}"
+    done
+    printf ']}'
+}
+
+# ── SIM ─────────────────────────────────────────────────────────────────────
+
+modem_iccid() {
+    command -v pulzr-modem-detect >/dev/null 2>&1 || return 0
+    pulzr-modem-detect --status 2>/dev/null | jsonfilter -e '@.iccid' 2>/dev/null | tr -cd '0-9'
+}
+
+has_modem() {
+    command -v pulzr-modem-detect >/dev/null 2>&1 || return 1
+    [ "$(pulzr-modem-detect --status 2>/dev/null | jsonfilter -e '@.present' 2>/dev/null)" = true ]
+}
+
+# unpinned, absent (no SIM read), ok or mismatch.
+sim_state() {
+    local pinned iccid
+    pinned="$(uci_list sim_iccid)"
+    [ -n "${pinned}" ] || { echo unpinned; return; }
+    iccid="${1-$(modem_iccid)}"
+    [ -n "${iccid}" ] || { echo absent; return; }
+    [ "${iccid}" = "${pinned}" ] && echo ok || echo mismatch
+}
+
+wwan_up() { ubus call network.interface.wwan status 2>/dev/null | grep -q '"up": *true'; }
+
+# Keeps a different SIM off: wwan down while it is in, up again (only if this
+# took it down) once the pinned SIM is back or the pin is gone.
+check_sim() {
+    local iccid state was
+    iccid="$(modem_iccid)"
+    state="$(sim_state "${iccid}")"
+    mkdir -p "${RUN}"
+    was="$(cat "${RUN}/sim" 2>/dev/null)"
+    if [ "${state}" = mismatch ]; then
+        if wwan_up || [ ! -f "${RUN}/sim-down" ]; then
+            touch "${RUN}/sim-down"
+            ifdown wwan 2>/dev/null
+        fi
+    elif [ -f "${RUN}/sim-down" ]; then
+        rm -f "${RUN}/sim-down"
+        ifup wwan 2>/dev/null
+    fi
+    echo "${state}" > "${RUN}/sim"
+    [ "${state}" = "${was}" ] && return 1
+    case "${state}" in
+        mismatch)
+            blocked sim wwan "${iccid}" "SIM"
+            log "a SIM other than the pinned one is in the modem (${iccid}); cellular stays off" warn ;;
+        ok) [ "${was}" = mismatch ] && log "the pinned SIM is back; cellular is allowed again" ;;
+    esac
+    return 0
+}
+
+sim_status() {
+    local pinned iccid
+    has_modem || [ -n "$(uci_list sim_iccid)" ] || return 1
+    pinned="$(uci_list sim_iccid)"; iccid="$(modem_iccid)"
+    printf '"sim":{"iccid":%s,"pinned":%s,"state":"%s"}' \
+        "$([ -n "${iccid}" ] && printf '"%s"' "${iccid}" || echo null)" \
+        "$([ -n "${pinned}" ] && printf '"%s"' "${pinned}" || echo null)" "$(sim_state "${iccid}")"
+}
+
+# ── each minute ─────────────────────────────────────────────────────────────
+
+# The MACs a locked port dropped that were not reported yet; true if any.
+check_eth() {
+    local p role mac new=1
+    [ -n "$(uci_list eth_off)$(uci_list eth_allow)" ] || return 1
+    mkdir -p "${RUN}"
+    eth_ports > "${RUN}/ports.new"
+    while read -r p role; do
+        [ "$(eth_mode "${p}")" = open ] && continue
+        for mac in $(eth_dropped "${p}"); do
+            grep -qx "${p} ${mac}" "${RUN}/known" 2>/dev/null && continue
+            echo "${p} ${mac}" >> "${RUN}/known"
+            blocked ethernet "${p}" "${mac}" ""
+            log "Ethernet ${p}: ${mac} is not on the port's allowlist; dropped" warn
+            new=0
+        done
+    done < "${RUN}/ports.new"
+    rm -f "${RUN}/ports.new"
+    return "${new}"
+}
+
+check() {
+    local told=1
+    if [ -n "$(uci_list sim_iccid)" ] || [ -f "${RUN}/sim-down" ]; then
+        check_sim && told=0
+    fi
+    [ "${1:-}" = sim ] || { check_eth && told=0; }
+    [ "${told}" = 0 ] && ( pulzr-claim lock ) >/dev/null 2>&1 &
+    return 0
+}
+
+facts() {
+    local blocked sim eth pinned=false
+    blocked="$(tail -n 20 "${RUN}/blocked" 2>/dev/null | while IFS='	' read -r at kind port id label; do
+        printf '{"at":%d,"kind":"%s","port":"%s","id":"%s","label":"%s"},' \
+            "${at}" "${kind}" "$(sane "${port}")" "$(json_str "${id}")" "$(json_str "${label}")"
+    done | sed 's/,$//')"
+    sim="$(cat "${RUN}/sim" 2>/dev/null)"
+    eth="$(printf '%s\n' $(uci_list eth_off) $(uci_list eth_allow | tr ' ' '\n' | cut -d= -f1) | grep . | sort -u | wc -l)"
+    [ -n "$(uci_list sim_iccid)" ] && pinned=true
+    printf '{"usb":{"locked":%d,"off":%d,"allow":%d},"ethernet":{"locked":%d},"sim":{"pinned":%s,"state":"%s"},"blocked":[%s]}\n' \
+        "$(uci_list usb_locked | wc -w)" "$(uci_list usb_off | wc -w)" "$(uci_list usb_allow | wc -w)" \
+        "${eth}" "${pinned}" "${sim:-unpinned}" "${blocked}"
+}
+
+status() {
+    modem_ports >/dev/null
+    printf '{'
+    usb_status
+    printf ','
+    eth_status
+    sim_status | sed 's/^/,/'
+    printf '}\n'
+}
+
+# ── set ─────────────────────────────────────────────────────────────────────
+
+MAC_RE='^[0-9a-f][0-9a-f]\(:[0-9a-f][0-9a-f]\)\{5\}$'
+
+# Checks every operation against the gateway as it is now before writing any.
+set_lock() {
+    local st op a b p hub dir power modes mac req e
+    [ "$#" -gt 0 ] || die "nothing to change" 2
+    st="${RUN}/set.$$"
+    mkdir -p "${RUN}"
+    modem_ports >/dev/null
+    usb_ports > "${st}"
+    # Pass 1: validate.
+    local args="$*"
+    while [ "$#" -gt 0 ]; do
+        op="$1"; a="${2:-}"; b="${3:-}"
+        case "${op}" in
+            usb)
+                awk -v p="${a}" '$1 == p { f = 1 } END { exit !f }' "${st}" || { rm -f "${st}"; die "No USB port ${a}."; }
+                case "${b}" in open|locked|off) ;; *) rm -f "${st}"; die "A USB port is open, locked or off." 2 ;; esac
+                if [ "${b}" != open ] && [ -n "$(carries "${a}")" ]; then
+                    rm -f "${st}"; die "USB ${a} carries $(carries "${a}"); locking it would cut the gateway off."
+                fi
+                if [ "${b}" = off ]; then
+                    hub="$(awk -v p="${a}" '$1 == p { print $2 }' "${st}")"
+                    dir="$(awk -v p="${a}" '$1 == p { print $3 }' "${st}")"
+                    power="$(hub_power "${hub}")"
+                    [ "${power}" = port ] && [ -f "${dir}/disable" ] \
+                        || { rm -f "${st}"; die "USB ${a}'s hub cannot cut one port's power; lock it instead."; }
+                fi
+                shift 3 ;;
+            allow|deny)
+                echo "${a}" | grep -q '^[0-9a-f]\{4\}:[0-9a-f]\{4\}:[A-Za-z0-9@._-]\{1,48\}$' \
+                    || { rm -f "${st}"; die "A USB device is vid:pid:serial." 2; }
+                shift 2 ;;
+            eth)
+                eth_ports | awk '{ print $1 }' | grep -qx "${a}" || { rm -f "${st}"; die "No Ethernet port ${a}."; }
+                req="$(next_hops "${a}")"
+                case "${b}" in
+                    open) ;;
+                    off) [ -z "${req}" ] || { rm -f "${st}"; die "${a} carries this gateway's internet; it cannot be turned off."; } ;;
+                    *)
+                        for mac in $(echo "${b}" | tr ',' ' '); do
+                            lower "${mac}" | grep -q "${MAC_RE}" || { rm -f "${st}"; die "${mac} is not a MAC address." 2; }
+                        done
+                        [ "$(echo "${b}" | tr ',' '\n' | grep -c .)" -le 64 ] || { rm -f "${st}"; die "At most 64 addresses a port." 2; }
+                        for mac in ${req}; do
+                            echo ",$(lower "${b}")," | grep -q ",${mac}," \
+                                || { rm -f "${st}"; die "${a} reaches the internet through ${mac}; the allowlist must include it."; }
+                        done ;;
+                esac
+                shift 3 ;;
+            sim)
+                case "${a}" in
+                    pin) [ -n "$(modem_iccid)" ] || { rm -f "${st}"; die "There is no SIM to pin."; } ;;
+                    unpin) ;;
+                    *) rm -f "${st}"; die "The SIM is pinned or unpinned." 2 ;;
+                esac
+                shift 2 ;;
+            *) rm -f "${st}"; die "Unknown change ${op}." 2 ;;
+        esac
+    done
+    rm -f "${st}"
+    # Pass 2: write.
+    uci -q get pulzr.lock >/dev/null || uci set pulzr.lock=lock
+    set -- ${args}
+    while [ "$#" -gt 0 ]; do
+        op="$1"; a="$2"; b="${3:-}"
+        case "${op}" in
+            usb)
+                uci -q del_list pulzr.lock.usb_locked="${a}"
+                uci -q del_list pulzr.lock.usb_off="${a}"
+                case "${b}" in locked) uci add_list pulzr.lock.usb_locked="${a}" ;; off) uci add_list pulzr.lock.usb_off="${a}" ;; esac
+                shift 3 ;;
+            allow) uci -q del_list pulzr.lock.usb_allow="${a}"; uci add_list pulzr.lock.usb_allow="${a}"; shift 2 ;;
+            deny) uci -q del_list pulzr.lock.usb_allow="${a}"; shift 2 ;;
+            eth)
+                uci -q del_list pulzr.lock.eth_off="${a}"
+                for e in $(uci_list eth_allow); do
+                    case "${e}" in "${a}="*) uci -q del_list pulzr.lock.eth_allow="${e}" ;; esac
+                done
+                case "${b}" in
+                    open) ;;
+                    off) uci add_list pulzr.lock.eth_off="${a}" ;;
+                    *) for mac in $(echo "${b}" | tr ',' ' '); do uci add_list pulzr.lock.eth_allow="${a}=$(lower "${mac}")"; done ;;
+                esac
+                rm -f "${RUN}/known"
+                shift 3 ;;
+            sim)
+                if [ "${a}" = pin ]; then uci set pulzr.lock.sim_iccid="$(modem_iccid)"; else uci -q delete pulzr.lock.sim_iccid; fi
+                shift 2 ;;
+        esac
+    done
+    uci commit pulzr
+    log "lock changed: ${args}${BY:+ by ${BY}}"
+    apply_usb
+    apply_eth
+    check sim
+    status
+}
+
+cmd="${1:-status}"
+[ "$#" -gt 0 ] && shift
+case "${cmd}" in
+    status) status ;;
+    set) set_lock "$@" ;;
+    apply)
+        case "${1:-}" in usb) apply_usb ;; eth) apply_eth ;; *) apply_usb; apply_eth; check sim ;; esac ;;
+    usb-event) usb_event ;;
+    check) check "$@" ;;
+    facts) facts ;;
+    watch) while :; do check; sleep 60; done ;;
+    *) die "usage: pulzr-lock {status|set|apply|usb-event|check|facts|watch}" 2 ;;
+esac

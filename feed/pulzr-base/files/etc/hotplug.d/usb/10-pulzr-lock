@@ -1,0 +1,6 @@
+#!/bin/sh
+# A USB device on a locked port stays unauthorized unless it is allowed
+# (pulzr-lock). Ahead of pulzr-probe, so a kept-off device is never probed.
+[ "${DEVTYPE}" = usb_device ] && [ "${ACTION}" = add ] || exit 0
+/usr/sbin/pulzr-lock usb-event
+exit 0

@@ -1,0 +1,7 @@
+#!/bin/sh
+# A netdev ingress chain is bound to a device that exists: a Pi's eth0 that
+# came back (its USB hub reset) needs its lock again.
+[ "${ACTION}" = add ] || exit 0
+uci -q get pulzr.lock >/dev/null || exit 0
+/usr/sbin/pulzr-lock apply eth
+exit 0

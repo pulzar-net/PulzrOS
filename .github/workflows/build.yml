@@ -179,6 +179,7 @@ jobs:
           ./scripts/test-firmware-handoff.sh
           ./scripts/test-legacy.sh
           ./scripts/test-usb-radios.sh
+          ./scripts/test-lock.sh
           ./scripts/test-ble-config.sh
           ./scripts/test-ble-watch.sh
           ./scripts/test-lan-push.sh

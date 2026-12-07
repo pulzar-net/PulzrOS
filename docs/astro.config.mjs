@@ -60,6 +60,7 @@ export default defineConfig({
 						{ label: 'Backhaul and management', slug: 'backhaul' },
 						{ label: 'LAN ports', slug: 'lan' },
 						{ label: 'Ports and VLANs', slug: 'ports' },
+						{ label: 'Port lock', slug: 'lock' },
 						{ label: 'WiFi radios and repeaters', slug: 'radios' },
 						{ label: 'Speed tests', slug: 'speedtest' },
 					],

@@ -131,6 +131,8 @@ reload() {
     [ -n "$(uci -q get pulzr.cellular.sim_slot)" ] && [ -x /usr/sbin/pulzr-modem-detect ] &&
         ( /usr/sbin/pulzr-modem-detect --sync-slot ) >/dev/null 2>&1 &
     [ -x /usr/sbin/pulzr-lan ] && ( sleep 5; /usr/sbin/pulzr-lan isolate ) >/dev/null 2>&1 &
+    # The port lock is in pulzr's config: what was put back is enforced now.
+    [ -x /usr/sbin/pulzr-lock ] && /usr/sbin/pulzr-lock apply >/dev/null 2>&1
     # The tunnel and LoRa routing re-pick their uplink on ifup and ifdown; an
     # uplink that only changed name gets neither, so ask once.
     ( sleep 8; /usr/sbin/pulzr-wireguard-route apply; /usr/sbin/pulzr-lora-route apply ) >/dev/null 2>&1 &

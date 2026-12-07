@@ -1,0 +1,7 @@
+#!/bin/sh
+# Cellular coming up (the watchdog, a reload) with a SIM that is not the
+# pinned one goes straight back down.
+[ "${ACTION}" = ifup ] && [ "${INTERFACE}" = wwan ] || exit 0
+[ -n "$(uci -q get pulzr.lock.sim_iccid)" ] || exit 0
+/usr/sbin/pulzr-lock check sim
+exit 0

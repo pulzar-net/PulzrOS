@@ -52,6 +52,7 @@ let dns = loadfile('/usr/share/pulzr/console/lib/dns.uc', { raw_mode: true })();
 let uplinks = loadfile('/usr/share/pulzr/console/lib/uplinks.uc', { raw_mode: true })();
 let ports = loadfile('/usr/share/pulzr/console/lib/ports.uc', { raw_mode: true })();
 let apply = loadfile('/usr/share/pulzr/console/lib/apply.uc', { raw_mode: true })();
+let lock = loadfile('/usr/share/pulzr/console/lib/lock.uc', { raw_mode: true })();
 let speedtest = loadfile('/usr/share/pulzr/console/lib/speedtest.uc', { raw_mode: true })();
 let addons = loadfile('/usr/share/pulzr/console/lib/addons.uc', { raw_mode: true })();
 let radios = loadfile('/usr/share/pulzr/console/lib/radios.uc', { raw_mode: true })();
@@ -488,6 +489,16 @@ const ROUTES = {
         return result.error ? error(409, result.error) : respond(200, result);
     },
 
+    // ── lock: USB, Ethernet and the SIM, see lib/lock.uc ───────────────────
+    //
+    // Inside the window: an allowlist that leaves out the laptop making it,
+    // or the router behind the uplink, is undone unless confirmed.
+    'GET  /api/lock/status':      () => respond(200, lock.status()),
+    'POST /api/lock':             (env, req, s) => {
+        const result = apply.guard(APPLY_WINDOW, s, () => lock.set(req, s), 'Port lock');
+        return result.error ? error(409, result.error) : respond(200, result);
+    },
+
     // ── provisioning ────────────────────────────────────────────────────────
     'GET  /api/claim/status': () => respond(200, claim.status()),
     'GET  /api/claim/qr':     () => respond(200, claim.qr()),
@@ -761,6 +772,7 @@ const FEATURE_PREFIXES = [
     ['/api/dns/',              'dns'],
     ['/api/uplinks/',          'failover'],
     ['/api/speedtest/',        'speedtest'],
+    ['/api/lock',              'lock'],
 ];
 
 function featureOf(path) {

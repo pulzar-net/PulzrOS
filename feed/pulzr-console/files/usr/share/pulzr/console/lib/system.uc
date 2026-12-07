@@ -60,6 +60,9 @@ features = function() {
         if (_m_fs.access('/usr/libexec/pulzr/addon-health/' + f[0]) && !(f[1] in out))
             push(out, f[1]);
     }
+    // Every image with pulzr-lock can lock its ports; which ports, and how,
+    // is the gateway's own answer (pulzr-lock status).
+    if (_m_fs.access('/usr/sbin/pulzr-lock') && !('lock' in out)) push(out, 'lock');
     // gnss is the board's receiver, and pulzr-lorawan drives it: concentratord
     // holds the port for GPS time and PPS (pulzr-gps). A Pi without the add-on
     // has the word and nothing behind its page.

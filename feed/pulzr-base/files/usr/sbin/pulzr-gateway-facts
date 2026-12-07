@@ -100,6 +100,8 @@ done < /usr/share/pulzr/addons.caps
 # gnss only with lorawan, whose concentratord drives the receiver: as
 # system.features().
 case " ${words} " in *" lorawan "*) ;; *) words="$(echo " ${words} " | sed 's/ gnss / /')" ;; esac
+# lock with pulzr-lock, as system.features() has it.
+[ -x /usr/sbin/pulzr-lock ] && words="${words} lock"
 echo "features=$(echo ${words} | tr ' ' ',')"
 
 # The Wi-Fi bands its radios have, as 2g,5g,6g: what the gateway's page lists
