@@ -144,6 +144,13 @@ watch() {
         sleep 5
         t=$((t + 5))
     done
+    # Stopped (Bluetooth turned off, or a respawn on its way): the dongle is
+    # no longer in use, or Pulzr would count its devices isolated when it is
+    # pulled out. A failed mark stays, so a respawn does not start over.
+    if [ "${said}" = up ]; then
+        rm -f "${mark}"
+        pulzr-radios scan >/dev/null 2>&1
+    fi
 }
 
 # One recovery step ($4) for the dongle at $2; false when this hardware

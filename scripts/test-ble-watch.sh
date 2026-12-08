@@ -107,11 +107,11 @@ check "no power switching: failed" failed "$(said)"
 check "no power switching: no power cycle" 0 "$(logged 'power-cycling')"
 rm -rf "${S}"
 
-# Up from the start: said up, no step taken.
+# Up from the start: said up, no step taken; stopped, no longer in use.
 watch_run up 30
-check "up: up" up "$(said)"
 check "up: no step" none "$(step)"
-check "up: one scan" 1 "$(scans)"
+check "up: a scan at up and one at the stop" 2 "$(scans)"
+check "up: stopped, not marked in use" "" "$(said)"
 rm -rf "${S}"
 
 # Failed before this run (a respawn): stays failed, no step again.
@@ -133,7 +133,7 @@ watch_run replug 36
 check "replug: no step within 90 s of it" 0 "$(logged 're-probing\|resetting\|power-cycling')"
 rm -rf "${S}"
 watch_run replug 30 shared up
-check "replug: up" up "$(said)"
+check "replug: up, then stopped" 2 "$(scans)"
 check "replug: no step" 0 "$(logged 're-probing\|resetting\|power-cycling')"
 rm -rf "${S}"
 
