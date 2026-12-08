@@ -48,6 +48,24 @@ Every board, with what is verified on hardware, is on the [hardware pages](https
 
 The full walk-through is in [Getting started](https://oss.pulzr.net/PulzrOS/getting-started).
 
+### Pre-adopt on a bench Mac
+
+Cable the gateway's uplink (WAN) port to the Mac's spare Ethernet port, then:
+
+```bash
+scripts/preclaim --org yc-demo --name "Bench Pi 4" --location 34.02,-118.28
+```
+
+| Step | What happens |
+|---|---|
+| Port | The Mac takes `192.168.61.250` on the one spare wired port that is up and has no DHCP lease (`--port en5` to name it); sudo asks for the Mac's password. Removed at the end. |
+| Gateway | You type the label password at a hidden prompt; board and EUI are shown for you to confirm. |
+| Pulzar | You sign in in a browser (device code). The token stays in memory. |
+| Claim | The same calls as the console's Adopt page. A gateway with no internet gets the signed offline bundle over the cable. |
+| Done | It waits until Pulzar sees the gateway, sets the location, and prints its page. |
+
+`--flash rpi4` runs `flash.sh` first. Staff sign in with the default `--realm admin`; an org's admins use `--realm net`. To come online during the run, put the gateway and the Mac on a switch with a DHCP router: the console still answers at `192.168.61.1` on the same cable. `python3 scripts/test-preclaim.py` runs it against a mock console.
+
 ## Build from source
 
 ```bash

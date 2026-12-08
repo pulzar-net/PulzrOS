@@ -1,0 +1,373 @@
+#!/usr/bin/env python3
+"""Adopt a PulzrOS gateway into an organization from a bench Mac, over a cable.
+
+    scripts/preclaim --org yc-demo [--name "Bench Pi 4"] [--location 34.02,-118.28]
+    scripts/preclaim --org yc-demo --flash rpi4      # write a card first (flash.sh)
+
+Cable the gateway's uplink port to the Mac's spare Ethernet port. Then:
+
+  1. The Mac takes 192.168.61.250 on that port for the run (sudo; removed at
+     the end). Every PulzrOS gateway answers at 192.168.61.1 on its uplink
+     port, so nothing is typed and nothing is discovered by broadcast.
+  2. The person types the gateway's label password at a hidden prompt. That is
+     how anyone reads an unadopted gateway's claim (api/index.uc keeps it off
+     the open LAN); it goes to the gateway over the cable and nowhere else.
+  3. Board and EUI are shown and confirmed.
+  4. The person signs in to Pulzar with Keycloak's device flow, as gwsh does.
+     The token lives in this process only: never printed, never written.
+  5. The claim goes through the same API calls as the console's Adopt page:
+     from-scan for a gateway that never reached Pulzar, then adopt.
+  6. A gateway with no internet gets the signed offline bundle over the cable
+     (POST /api/claim/apply on the gateway, as the web flow's paste does).
+  7. It waits for Pulzar to see the gateway, sets the location, and prints
+     the gateway's page.
+
+The claim code is never printed: whoever holds it can adopt the gateway.
+
+Standard library only, Python 3.9: the bench Mac's python3.
+"""
+
+import argparse
+import getpass
+from http.cookiejar import CookieJar
+import json
+import os
+import re
+import ssl
+import subprocess
+import sys
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+import webbrowser
+from contextlib import contextmanager
+from datetime import datetime, timezone
+from email.utils import parsedate_to_datetime
+from pathlib import Path
+
+PULZR_URL = os.getenv('PULZR_URL', 'https://app.pulzr.net').rstrip('/')
+KEYCLOAK_URL = os.getenv('KEYCLOAK_URL', 'https://auth.parkeze.com').rstrip('/')
+CLIENT_ID = 'parkeze-net-cli'          # the public device-flow client gwsh uses
+CONSOLE_IP = '192.168.61.1'            # the console's fixed address (20-pulzr-network)
+BENCH_IP = '192.168.61.250'
+ROOT = Path(__file__).resolve().parent.parent
+
+
+class Failure(Exception):
+    """Something the person has to fix, phrased for them."""
+
+
+def say(text):
+    print(f'\033[36m==>\033[0m {text}', flush=True)
+
+
+# ── HTTP ─────────────────────────────────────────────────────────────────────
+
+def http(url, method='GET', data=None, form=None, headers=None, opener=None, timeout=20):
+    """(status, JSON body). Errors carry the server's own `error` when it gave one."""
+    # Keycloak and Pulzar sit behind Cloudflare, which refuses urllib's own
+    # User-Agent (gwsh.py).
+    sent = {'Accept': 'application/json', 'User-Agent': 'pulzr-preclaim/1', **(headers or {})}
+    body = None
+    if form is not None:
+        body = urllib.parse.urlencode(form).encode()
+        sent['Content-Type'] = 'application/x-www-form-urlencoded'
+    elif data is not None:
+        body = json.dumps(data).encode()
+        sent['Content-Type'] = 'application/json'
+    request = urllib.request.Request(url, data=body, headers=sent, method=method)
+    try:
+        with (opener or urllib.request.build_opener()).open(request, timeout=timeout) as r:
+            payload = r.read()
+            return r.status, (json.loads(payload) if payload else {})
+    except urllib.error.HTTPError as e:
+        payload = e.read()
+        try:
+            return e.code, json.loads(payload)
+        except ValueError:
+            return e.code, {'error': payload.decode(errors='replace')[:300] or e.reason}
+    except (urllib.error.URLError, OSError) as e:
+        raise Failure(f'{urllib.parse.urlsplit(url).netloc} unreachable: {getattr(e, "reason", e)}')
+
+
+# ── the gateway's console ────────────────────────────────────────────────────
+
+class Console:
+    def __init__(self, base):
+        self.base = base
+        self.csrf = None
+        # The console's certificate is made on the gateway and signed by
+        # nobody. This is a cable from the bench Mac into the gateway, so
+        # there is no network in between to be fooled by.
+        insecure = ssl._create_unverified_context()
+        self.opener = urllib.request.build_opener(
+            urllib.request.HTTPSHandler(context=insecure),
+            urllib.request.HTTPCookieProcessor(CookieJar()))
+
+    def call(self, method, path, data=None):
+        headers = {'X-Pulzr-CSRF': self.csrf} if self.csrf else {}
+        return http(self.base + path, method, data=data, headers=headers, opener=self.opener)
+
+    def wait(self, minutes):
+        deadline = time.time() + minutes * 60
+        while True:
+            try:
+                if self.call('GET', '/api/health')[0] == 200:
+                    return
+            except Failure:
+                pass
+            if time.time() > deadline:
+                raise Failure(f'No gateway answered at {self.base}. Is the cable in its '
+                              'uplink (WAN) port, and has it finished booting?')
+            time.sleep(3)
+
+    def login(self, username, password):
+        status, body = self.call('POST', '/api/auth/login',
+                                 {'username': username, 'password': password})
+        if status != 200:
+            raise Failure(f"The gateway refused the sign-in: {body.get('error')}")
+        self.csrf = body.get('csrf')
+
+    def logout(self):
+        try:
+            self.call('POST', '/api/auth/logout')
+        except Failure:
+            pass
+
+
+def parse_claim(url):
+    """(claim id, offline fields or None) from the QR link, as store._parse_qr
+    reads it: `#<id>`, or `#o1.<id>.<eui>.<commitment prefix>.<board>` from a
+    gateway that has never reached Pulzar."""
+    raw = (url or '').rsplit('#', 1)[-1]
+    if raw.startswith('o1.'):
+        parts = raw.split('.')
+        if len(parts) < 4:
+            raise Failure('The gateway gave a claim link this tool cannot read.')
+        return parts[1], {'claimId': parts[1], 'eui': parts[2], 'commitmentPrefix': parts[3],
+                          'board': parts[4] if len(parts) > 4 and parts[4] else None}
+    if not raw:
+        raise Failure('The gateway has no claim to show.')
+    return raw, None
+
+
+# ── Pulzar ───────────────────────────────────────────────────────────────────
+
+def sign_in(realm, open_browser=True):
+    """An access token from Keycloak's device flow, held in memory only."""
+    base = f'{KEYCLOAK_URL}/realms/{realm}/protocol/openid-connect'
+    status, start = http(f'{base}/auth/device', 'POST',
+                         form={'client_id': CLIENT_ID, 'scope': 'openid'})
+    if status != 200:
+        raise Failure(f"Keycloak would not start a sign-in in the '{realm}' realm: "
+                      f"{start.get('error_description') or start.get('error')}")
+    link = start.get('verification_uri_complete') or start['verification_uri']
+    say(f"Sign in to Pulzar at {link} and check it shows {start['user_code']}")
+    if open_browser:
+        try:
+            webbrowser.open(link)
+        except Exception:                         # noqa: BLE001 -- the link is printed
+            pass
+    interval = int(start.get('interval') or 5)
+    deadline = time.time() + int(start.get('expires_in') or 600)
+    while time.time() < deadline:
+        time.sleep(interval)
+        status, tokens = http(f'{base}/token', 'POST', form={
+            'grant_type': 'urn:ietf:params:oauth:grant-type:device_code',
+            'client_id': CLIENT_ID, 'device_code': start['device_code']})
+        if status == 200:
+            return tokens['access_token']
+        error = tokens.get('error')
+        if error == 'slow_down':
+            interval += 5
+        elif error != 'authorization_pending':
+            raise Failure(f"Sign-in did not complete: {tokens.get('error_description') or error}")
+    raise Failure('The sign-in code expired before it was approved.')
+
+
+class Pulzar:
+    def __init__(self, token, org):
+        self.headers = {'Authorization': f'Bearer {token}', 'X-Active-Org': org}
+
+    def call(self, method, path, data=None):
+        status, body = http(PULZR_URL + path, method, data=data, headers=self.headers)
+        if status >= 400:
+            raise Failure(body.get('error') or f'Pulzar answered {status} to {path}')
+        return body
+
+    def gateway(self, eui):
+        rows = self.call('GET', '/api/v1/gateways').get('result', [])
+        return next((r for r in rows if (r.get('gatewayId') or '').lower() == eui), None)
+
+
+def seen_recently(row, seconds=300):
+    if not row:
+        return False
+    if (row.get('state') or '').upper() == 'ONLINE':
+        return True
+    seen = row.get('lastSeenAt')
+    if not seen:
+        return False
+    try:
+        when = datetime.fromisoformat(seen.replace('Z', '+00:00'))
+    except ValueError:
+        when = parsedate_to_datetime(seen)       # Flask's jsonify writes HTTP dates
+    if when.tzinfo is None:
+        when = when.replace(tzinfo=timezone.utc)
+    return (datetime.now(timezone.utc) - when).total_seconds() < seconds
+
+
+# ── the bench port ───────────────────────────────────────────────────────────
+
+def bench_port():
+    """The one wired port that is up and is not the Mac's way to the internet."""
+    ports = subprocess.run(['networksetup', '-listallhardwareports'],
+                           capture_output=True, text=True).stdout
+    default = subprocess.run(['route', '-n', 'get', 'default'], capture_output=True, text=True).stdout
+    default = (re.search(r'interface: (\S+)', default) or [None, None])[1]
+    found = []
+    for name, dev in re.findall(r'Hardware Port: (.+)\nDevice: (\S+)', ports):
+        if not re.search(r'ethernet|lan', name, re.I) or 'bridge' in name.lower() or dev == default:
+            continue
+        info = subprocess.run(['ifconfig', dev], capture_output=True, text=True).stdout
+        # A gateway never hands out addresses, so a port holding a DHCP lease
+        # is on some network, not cabled straight into one.
+        leased = subprocess.run(['ipconfig', 'getpacket', dev], capture_output=True).returncode == 0
+        if 'status: active' in info and not leased:
+            found.append(dev)
+    if len(found) != 1:
+        raise Failure('Cannot tell which Ethernet port the gateway is on '
+                      f"({', '.join(found) or 'none is connected'}). Name it with --port.")
+    return found[0]
+
+
+@contextmanager
+def console_address(port):
+    """192.168.61.250 on `port` for the run. 192.168.61.0/24 rather than
+    169.254/16 because macOS already routes link-local out of its primary
+    interface, so a 169.254 address on a second port is not where replies go."""
+    say(f'Taking {BENCH_IP} on {port} for this run (sudo may ask for this Mac\'s password)')
+    subprocess.run(['sudo', 'ifconfig', port, 'alias', BENCH_IP, 'netmask', '255.255.255.0'],
+                   check=True)
+    try:
+        yield
+    finally:
+        subprocess.run(['sudo', 'ifconfig', port, '-alias', BENCH_IP], check=False)
+
+
+# ── the run ──────────────────────────────────────────────────────────────────
+
+def location(value):
+    try:
+        lat, lon = (float(v) for v in value.split(','))
+    except ValueError:
+        raise argparse.ArgumentTypeError('expected lat,lon')
+    if not (-90 <= lat <= 90 and -180 <= lon <= 180):
+        raise argparse.ArgumentTypeError('lat,lon out of range')
+    return lat, lon
+
+
+def preclaim(args, console):
+    console.wait(args.wait)
+    console.login(args.user, getpass.getpass(f'Label password for the gateway at {console.base}: '))
+    try:
+        status, local = console.call('GET', '/api/claim/status')
+        if status != 200:
+            raise Failure(f"The gateway would not show its claim: {local.get('error')}")
+        if local.get('adoption') != 'unadopted':
+            raise Failure(f"This gateway is {local.get('adoption')}"
+                          f"{' into ' + local['org'] if local.get('org') else ''}; "
+                          'nothing to claim. Un-adopt it in Pulzar first if that is intended.')
+        eui = (local.get('gatewayEui') or '').lower()
+        print(f"\n  Board     {local.get('board')}\n  EUI       {eui}\n"
+              f"  Hostname  {local.get('hostname')}\n"
+              f"  Internet  {'yes' if local.get('online') else 'no (offline bundle over the cable)'}\n"
+              f"  Into      {args.org}" + (f" as \"{args.name}\"" if args.name else '') + '\n')
+        if not args.yes and input('Claim it? [y/N] ').strip().lower() not in ('y', 'yes'):
+            raise Failure('Nothing claimed.')
+
+        claim_id, offline = parse_claim(local.get('url'))
+        pulzar = Pulzar(sign_in(args.realm, open_browser=not args.no_browser), args.org)
+        if offline:
+            pulzar.call('POST', '/api/v1/gateway-ops/claim/from-scan', offline)
+        claim = pulzar.call('GET', f'/api/v1/gateway-ops/claim/{claim_id}')
+        if claim.get('eui', '').lower() != eui:
+            raise Failure(f"Pulzar has that claim for {claim.get('eui')}, not {eui}. Stopping.")
+        if claim.get('state') != 'pending':
+            raise Failure(f"Pulzar says this claim is already {claim.get('state')}.")
+
+        adopted = pulzar.call('POST', f'/api/v1/gateway-ops/claim/{claim_id}/adopt',
+                              {'name': args.name or ''})
+        say(f'Claimed into {args.org}')
+        for warning in adopted.get('warnings') or []:
+            print(f'  warn: {warning}')
+
+        if adopted.get('needsOfflineBundle') or not local.get('online'):
+            signed = pulzar.call('POST', f'/api/v1/gateway-ops/claim/{claim_id}/bundle')
+            status, body = console.call('POST', '/api/claim/apply', {
+                'bundle': json.dumps({'bundle': signed['bundle'], 'signature': signed['signature']})})
+            if status != 200:
+                raise Failure(f"The gateway refused the signed bundle: {body.get('error')}")
+            say('Offline bundle applied over the cable')
+    finally:
+        console.logout()
+
+    if args.location:
+        lat, lon = args.location
+        pulzar.call('PUT', f'/api/v1/gateways/{eui}', {'latitude': lat, 'longitude': lon})
+        say(f'Location set to {lat},{lon}')
+
+    if local.get('online'):
+        say('Waiting for the gateway to come online in Pulzar')
+        deadline = time.time() + args.wait * 60
+        while not seen_recently(pulzar.gateway(eui)):
+            if time.time() > deadline:
+                raise Failure(f'Claimed, but Pulzar has not heard from it in {args.wait} min. '
+                              f'Check {PULZR_URL}/gateways?gateway={eui}')
+            time.sleep(args.poll)
+        say('Online')
+    else:
+        say('Adopted. It shows online in Pulzar once it has an uplink.')
+    print(f'\n  {PULZR_URL}/gateways?gateway={eui}\n')
+    return eui
+
+
+def main(argv=None):
+    p = argparse.ArgumentParser(description='Adopt a PulzrOS gateway over a cable from this Mac.')
+    p.add_argument('--org', required=True, help='organization alias, e.g. yc-demo')
+    p.add_argument('--name', help="the gateway's name in Pulzar")
+    p.add_argument('--location', type=location, help='lat,lon')
+    p.add_argument('--flash', metavar='BOARD', help='write a card with flash.sh first (e.g. rpi4)')
+    p.add_argument('--port', help='the Ethernet port the gateway is on (default: the one spare port that is up)')
+    p.add_argument('--realm', choices=('admin', 'net'), default='admin',
+                   help="Keycloak realm: admin for Pulzar staff, net for an org's admins")
+    p.add_argument('--user', default='pulzr', help="the console's local username")
+    p.add_argument('--yes', action='store_true', help='do not ask before claiming')
+    p.add_argument('--no-browser', action='store_true', help='print the sign-in link only')
+    p.add_argument('--wait', type=int, default=10, metavar='MIN', help='minutes to wait at each step')
+    p.add_argument('--poll', type=int, default=10, help=argparse.SUPPRESS)
+    args = p.parse_args(argv)
+
+    try:
+        if args.flash:
+            subprocess.run([str(ROOT / 'flash.sh'), args.flash], check=True)
+            input('Put the card in the gateway, cable its uplink port to this Mac, '
+                  'power it on, then press Enter. ')
+        # The test points this at a mock console and skips the port.
+        override = os.getenv('PRECLAIM_CONSOLE')
+        if override:
+            preclaim(args, Console(override))
+        else:
+            with console_address(args.port or bench_port()):
+                preclaim(args, Console(f'https://{CONSOLE_IP}'))
+    except Failure as e:
+        print(f'\033[31merror\033[0m {e}', file=sys.stderr)
+        return 1
+    except (KeyboardInterrupt, subprocess.CalledProcessError):
+        return 1
+    return 0
+
+
+if __name__ == '__main__':
+    sys.exit(main())
