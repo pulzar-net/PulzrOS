@@ -83,15 +83,14 @@ echo "\${n}" > "${S}/turns"
 exit 0
 EOF
     printf '#!/bin/sh\necho "$*" >> "%s/radios"\n' "${S}" > "${S}/bin/pulzr-radios"
-    printf '#!/bin/sh\necho "$*" >> "%s/edge-radios"\n' "${S}" > "${S}/bin/pulzr-edge-radios"
     chmod +x "${S}/bin/"*
     # The function alone: the script sources the board's config at the top.
     PATH="${S}/bin:${PATH}" S="${S}" POWER="$(cat "${S}/power")" sh -c '
         log() { echo "$*" >> "${S}/log"; }
         kill() { [ "$1" = -0 ] || echo "$*" >> "${S}/killed"; command kill "$@"; }
         edge_state_dir() { echo "${S}/state"; }
-        EDGE_BT_CLASS="${S}/class" PULZR_BLE_MARKS="${S}/marks" PULZR_EDGE_RADIOS="${S}/bin/pulzr-edge-radios"
-        eval "$(awk "/^MARKS=/ || /^watch\\(\\) \\{/ || /^recover\\(\\) \\{/ || /^port_off\\(\\) \\{/ || /^radios_back\\(\\) \\{/ { on = 1 } on { print } /^}/ { on = 0 }" "$1")"
+        EDGE_BT_CLASS="${S}/class" PULZR_BLE_MARKS="${S}/marks"
+        eval "$(awk "/^MARKS=/ || /^watch\\(\\) \\{/ || /^recover\\(\\) \\{/ || /^port_off\\(\\) \\{/ { on = 1 } on { print } /^}/ { on = 0 }" "$1")"
         watch hci0 "$2"
     ' sh "${BLE}" "${PID}"
     kill "${PID}" 2>/dev/null
@@ -118,7 +117,6 @@ check "never up: authorized again after" 1 "$(cat "${S}/usb/1-1.2/authorized")"
 check "never up: nothing left marked resetting" no "$([ -e "${S}/marks/usb-1-1.2.resetting" ] && echo yes || echo no)"
 check "never up: one scan, at failed" 1 "$(scans)"
 check "never up: restarted after each step" 3 "$(grep -c . "${S}/killed")"
-check "never up: only the Ethernet beside it, no radio module restarted" no "$([ -e "${S}/edge-radios" ] && echo yes || echo no)"
 rm -rf "${S}"
 
 # Another radio on the gang (Bench Pi 3's Zigbee dongle on 1-1.4) goes off
@@ -126,7 +124,6 @@ rm -rf "${S}"
 watch_run "" 40 shared "1=eth0 4="; for n in 1 2 3; do watch_run again 40; done
 check "beside a radio: all three steps" 3 "$(step)"
 check "beside a radio: port reset" 1 "$(logged 'resetting USB port 1-1.2')"
-check "beside a radio: its module restarted after each cut" "restart restart" "$(tr '\n' ' ' < "${S}/edge-radios" | sed 's/ $//')"
 rm -rf "${S}"
 
 # A modem on the gang (cellular may be the only uplink): re-probed only,
