@@ -992,10 +992,13 @@ jobs:
   release:
     name: Release
     environment: release
-    if: startsWith(github.ref, 'refs/tags/')
-    # Not the add-ons: they publish to their own bucket, and a firmware fix
-    # must never wait on, or be blocked by, an add-on that failed to build.
-    needs: [check, image, boards]
+    # After the add-ons, whatever became of them: a gateway installs a release
+    # the moment it is published and restores its add-ons on that first boot,
+    # so a release out before its repository leaves every add-on 404ing until
+    # the restore's retry (v0.7.4: published seven minutes ahead). But a
+    # firmware fix must never be blocked by an add-on that failed to build.
+    if: ${{ startsWith(github.ref, 'refs/tags/') && !cancelled() && needs.check.result == 'success' && needs.image.result == 'success' && needs.boards.result == 'success' }}
+    needs: [check, image, boards, addons]
     runs-on: ${{ (github.event.repository.private && vars.RUNNER) || 'ubuntu-latest' }}
     permissions:
       contents: write

@@ -140,7 +140,7 @@ confirm` starts `pulzr-addon restore --retry` once the new firmware is kept,
 never before: an add-on is never what the firmware gate judges.
 `/etc/init.d/pulzr-addons` (START=99) starts it on every other boot, which
 covers a rollback and a gateway that was offline at confirm. A restore that
-cannot finish tries again after 15 minutes, doubling to six hours. An add-on
+cannot finish tries again after a minute, doubling to six hours. An add-on
 the running release does not have stays wanted, as `unavailable`.
 
 ### Carried across an upgrade
@@ -277,7 +277,7 @@ the option outlives the package. Every restore (each boot, and after
 empty or `0`, and that is not installed, built in or locked off, to `wanted`;
 the restore then installs it from this release's repository like any wanted
 add-on. It is `pending-restore` meanwhile, with the last try's error while the
-repository cannot be reached, and the restore tries again from 15 minutes,
+repository cannot be reached, and the restore tries again after a minute,
 doubling to six hours. Nothing in it names a release or a board: a Pi
 upgraded out of an image that carried LoRaWAN, and a gateway whose package
 was lost, are the same case.

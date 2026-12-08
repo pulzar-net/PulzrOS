@@ -121,10 +121,12 @@ const CAP = /^[a-z0-9-]{1,40}$/;
 
 // The add-on gate: settle, then check every EVERY seconds for WINDOW.
 const SETTLE = 60, EVERY = 30, WINDOW = 300;
-// A restore that could not finish tries again after 15 minutes, doubling to
-// six hours: a gateway offline for a day should not spend its first minutes
-// back on forty attempts.
-const BACKOFF_FIRST = 900, BACKOFF_MAX = 21600;
+// A restore that could not finish tries again after a minute, doubling to six
+// hours: soon enough that a first boot whose link or repository was a moment
+// late (v0.7.4's went up seven minutes after its firmware) is not left
+// without its radios for a quarter of an hour, and few enough that a gateway
+// offline for a day spends nine attempts, not forty.
+const BACKOFF_FIRST = 60, BACKOFF_MAX = 21600;
 // Room an install leaves on the overlay beyond what the add-on takes.
 const SPARE = 2 * 1024 * 1024;
 const JOURNAL_KEEP = 200;
@@ -892,7 +894,7 @@ let restoreLoop = () => {
     fs.writefile(LOOP, self());
     let wait = BACKOFF_FIRST;
     while (restore().transient) {
-        log(sprintf('restore incomplete; trying again in %d minutes', wait / 60));
+        log(sprintf('restore incomplete; trying again in %d s', wait));
         sleep(wait * 1000);
         wait = wait * 2 > BACKOFF_MAX ? BACKOFF_MAX : wait * 2;
     }
