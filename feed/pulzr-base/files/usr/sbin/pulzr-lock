@@ -137,8 +137,9 @@ want_authorized() {
 
 usb_label() {
     local d="${USB}/$1" label
+    # Trimmed, not one space cut: the UB500's manufacturer string is blank.
     label="$(json_str "$(cat "${d}/manufacturer" 2>/dev/null) $(cat "${d}/product" 2>/dev/null)")"
-    echo "${label# }"
+    echo "${label}" | sed 's/^ *//; s/ *$//'
 }
 
 blocked() {
