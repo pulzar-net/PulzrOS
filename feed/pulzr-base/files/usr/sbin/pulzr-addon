@@ -442,6 +442,12 @@ let activate = (name) => {
 let activateAll = (pkgs) => {
     if (length(filter(pkgs, (p) => match(p, /^kmod-/)))) run([ROOT + '/sbin/kmodloader']);
     for (let p in pkgs) if (!match(p, /^kmod-/)) activate(p);
+    // A radio add-on (Zigbee, Z-Wave) owns no service: pulzr-edge-radios
+    // runs its module, and at boot it found none when the add-on came back
+    // later, as a restore after an upgrade does. Its reload reads again which
+    // radios can run, so a network set up before the upgrade comes back up.
+    let radios = ROOT + '/etc/init.d/pulzr-edge-radios';
+    if (fs.access(radios, 'x')) run([radios, 'reload']);
 };
 
 let deactivate = (name) => {

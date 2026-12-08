@@ -598,5 +598,17 @@ addon restore --carried
 check "carried: a boot of another release deletes the copy" "no ${PKGVER}" \
   "$([ -e "${R}/etc/pulzr/addons/carry" ] && echo yes || echo no) $(item pulzr-cell version)"
 
+# A radio add-on owns no service; pulzr-edge-radios started at boot with
+# nothing to run, so an install or restore reloads it.
+reset_cell
+mkdir -p "${R}/etc/init.d"
+printf '#!/bin/sh\necho "pulzr-edge-radios $1" >> "${T}/services.log"\n' > "${R}/etc/init.d/pulzr-edge-radios"
+chmod +x "${R}/etc/init.d/pulzr-edge-radios"
+: > "${T}/services.log"
+addon install pulzr-cell alice
+check "radios: reloaded after an install" yes \
+  "$(grep -qx 'pulzr-edge-radios reload' "${T}/services.log" && echo yes || echo no)"
+rm -f "${R}/etc/init.d/pulzr-edge-radios"
+
 [ "${fail}" = 0 ] && echo "pulzr-addon ok"
 exit "${fail}"
