@@ -99,4 +99,4 @@ revert = function() {
 //
 // A returned object, not `export` statements; see the header of
 // api/index.uc.
-return { confirm, revert, set, setAddressing, status };
+return { confirm, layoutOf, revert, set, setAddressing, status };

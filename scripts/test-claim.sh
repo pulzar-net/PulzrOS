@@ -476,6 +476,28 @@ check "status is still unadopted" [ "$(field "$(claim status)" state)" = unadopt
 check "curl was called" [ -s "${CURL_LOG}.argv" ]
 check "never with a secret on its command line" not grep -q '"secret"' "${CURL_LOG}.argv"
 
+# ── the hello: proof the app is talking to this gateway ─────────────────────
+
+# What net-api and the app compute: HMAC-SHA256 over the message, keyed by the
+# commitment's hex (sig) and its first 24 hex, the QR's (sigQr).
+hello_ok() {
+    python3 - "$1" "$2" "$3" "$(sha256sum "${STATE}/secret" | cut -d' ' -f1)" <<'PY'
+import hashlib, hmac, json, sys
+out, nonce, cert, c = json.loads(sys.argv[1]), sys.argv[2], sys.argv[3], sys.argv[4]
+msg = ("pulzar-hello\n%s\n%s\n%s" % ("ac1f09fffe0a1b2c", nonce, cert)).encode()
+mac = lambda k: hmac.new(k.encode(), msg, hashlib.sha256).hexdigest()
+assert out == {"eui": "ac1f09fffe0a1b2c", "nonce": nonce, "certSha256": cert, "registered": True,
+               "sig": mac(c), "sigQr": mac(c[:24])}, out
+PY
+}
+cert_hash="$(printf x | sha256sum | cut -d' ' -f1)"
+check "hello: signed by the commitment, as the app and net-api check it" hello_ok "$(claim hello 1765100000.aB-9)" 1765100000.aB-9 ''
+check "hello: and over the certificate the app will pin" hello_ok "$(claim hello n2 "${cert_hash}")" n2 "${cert_hash}"
+check "hello: a nonce with a quote refused" not claim hello "a'b"
+check "hello: an overlong nonce refused" not claim hello "$(printf '%065d' 0)"
+check "hello: a certificate hash that is not one refused" not claim hello n3 ABC
+check "hello: never the claim or the secret" not grep -q -e "$(cat "${STATE}/id")" -e "$(cat "${STATE}/secret")" <<< "$(claim hello n4)"
+
 # ── the Pulzar app's search on this Wi-Fi (advert) ──────────────────────────
 
 advert_file="${SANDBOX}/pulzar-setup.json"
@@ -483,9 +505,9 @@ rm -f "${advert_file}" "${SANDBOX}/log"
 echo 'umdns.@umdns[0].network=linklocal devlan' >> "${UCI_DB}"
 claim advert on
 check "advert: unadopted, the service is written" [ -s "${advert_file}" ]
-check "advert: its TXT carries the claim, the EUI and the board" \
-    python3 -c 'import json,sys; t=json.load(open(sys.argv[1]))["pulzar-setup"]; assert t["service"]=="_pulzar-setup._tcp.local" and t["txt"]==["claim="+sys.argv[2],"eui=ac1f09fffe0a1b2c","board=rak7289cv2"], t' \
-    "${advert_file}" "$(cat "${STATE}/id")"
+check "advert: its TXT carries the EUI, the board and registered, never the claim" \
+    python3 -c 'import json,sys; t=json.load(open(sys.argv[1]))["pulzar-setup"]; assert t["service"]=="_pulzar-setup._tcp.local" and t["txt"]==["eui=ac1f09fffe0a1b2c","board=rak7289cv2","registered=yes"], t' \
+    "${advert_file}"
 check "advert: umdns serves the uplink networks too" \
     [ "$(uci -q get 'umdns.@umdns[0].network')" = "linklocal devlan wan wwifi wwifi2" ]
 check "advert: mDNS let in from the wan zone" [ "$(uci -q get firewall.setup_mdns.enabled)" = 1 ]

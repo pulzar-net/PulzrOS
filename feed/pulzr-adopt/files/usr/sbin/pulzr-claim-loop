@@ -52,6 +52,8 @@ while :; do
     fi
 
     pulzr-claim poll >/dev/null 2>&1 || true
+    # The advert's `registered` follows the poll (it writes only on a change).
+    pulzr-claim advert on >/dev/null 2>&1 || true
 
     elapsed=$(( $(uptime_s) - started ))
     sleep "$(interval_for "${elapsed}")"

@@ -24,10 +24,20 @@ T="$(mktemp -d)"
 trap 'rm -rf "${T}"' EXIT
 export T UCI_JSON="${T}/uci.json"
 export PATH="${ROOT}/scripts/wifi-fixture/bin:${PATH}"
-mkdir -p "${T}/run" "${T}/lib" "${T}/sbin" "${T}/etc" "${T}/sys/class/ieee80211/phy0" "${T}/sys/class/net"
+mkdir -p "${T}/run/pulzr" "${T}/lib" "${T}/sbin" "${T}/etc" "${T}/sys/class/ieee80211/phy0" \
+    "${T}/sys/class/net/eth0/device" "${T}/sys/class/net/wlan0/device" "${T}/sys/class/net/wlan0/phy80211" \
+    "${T}/sys/class/net/br-lan" "${T}/ssl"
+echo b8:27:eb:12:34:56 > "${T}/sys/class/net/eth0/address"
+echo b8:27:eb:ab:cd:ef > "${T}/sys/class/net/wlan0/address"
+echo 02:00:00:00:00:01 > "${T}/sys/class/net/br-lan/address"
+echo b8:27:eb:ab:cd:ef > "${T}/sys/class/ieee80211/phy0/macaddress"
+openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -subj /CN=gateway -days 1 \
+    -keyout "${T}/ssl/key" -out "${T}/ssl/cert" 2>/dev/null
+CERT_SHA="$(openssl x509 -in "${T}/ssl/cert" -outform DER | shasum -a 256 | cut -c1-64)"
 
 relocate() {
     sed -e "s#/usr/share/pulzr/console/lib/#${T}/lib/#g" \
+        -e "s#sha256sum#shasum -a 256#g" \
         -e "s#/usr/sbin/#${T}/sbin/#g" \
         -e "s#/etc/pulzr/#${T}/etc/#g" \
         -e "s#/var/run/#${T}/run/#g" \
@@ -37,10 +47,24 @@ relocate() {
 for f in "${CONSOLE}"/usr/share/pulzr/console/lib/*.uc; do relocate "${f}" > "${T}/lib/$(basename "${f}")"; done
 relocate "${CONSOLE}/usr/sbin/pulzr-setup" > "${T}/pulzr-setup"
 
+# The real hello is test-claim.sh's; this one says what it was asked.
 cat > "${T}/sbin/pulzr-claim" <<'EOF'
 #!/bin/sh
-[ "$1" = status ] && cat "${T}/claim-status.json"
+case "$1" in
+    status) cat "${T}/claim-status.json" ;;
+    hello) printf '{"nonce":"%s","certSha256":"%s","sig":"x"}\n' "$2" "$3" ;;
+esac
 EOF
+# pulzr-ports: an uplink port, layout in $T/ports.json, what was set in $T/ports-set.json.
+cat > "${T}/sbin/pulzr-ports" <<'EOF'
+#!/bin/sh
+case "$1" in
+    status) cat "${T}/ports.json" ;;
+    set) cp "$2" "${T}/ports-set.json" ;;
+    confirm) echo confirm >> "${T}/ports.log" ;;
+esac
+EOF
+echo '{"ports":[{"name":"eth0","role":"uplink","addressing":{"mode":"dhcp"},"vlans":[]}]}' > "${T}/ports.json"
 # Applies a bundle when it is the one Pulzr signed: here, one that says so.
 cat > "${T}/sbin/pulzr-adopt" <<'EOF'
 #!/bin/sh
@@ -60,13 +84,14 @@ check() {
 unadopted() {
     cat > "${UCI_JSON}" <<EOF
 {"pulzr": {"adoption": {".type": "adoption", ".name": "adoption", "state": "$1"},
-           "identity": {".type": "identity", ".name": "identity", "gateway_eui": "869aee12599cc5bb", "board_name": "Raspberry Pi 3"}},
+           "identity": {".type": "identity", ".name": "identity", "gateway_eui": "869aee12599cc5bb", "board_name": "Raspberry Pi 3", "hostname": "pulzr-599cc5bb"}},
+ "uhttpd": {"main": {".type": "uhttpd", ".name": "main", "cert": "${T}/ssl/cert"}},
  "network": {"setup": {".type": "interface", ".name": "setup", "ipaddr": "192.168.62.1"}},
  "firewall": {"wan": {".type": "zone", ".name": "wan", "network": "wan"}},
  "wireless": {"radio0": {".type": "wifi-device", ".name": "radio0"},
               "pulzr_sta": {".type": "wifi-iface", ".name": "pulzr_sta", "ssid": "${2:-}"}}}
 EOF
-    echo "{\"claimId\":\"ABCD-EFGH-JKMN\",\"state\":\"$1\",\"registered\":true,\"url\":\"https://app.pulzr.net/adopt#ABCD-EFGH-JKMN\",\"online\":true}" \
+    echo "{\"claimId\":\"ABCD-EFGH-JKMN\",\"state\":\"$1\",\"registered\":true,\"url\":\"https://app.pulzr.net/adopt#ABCD-EFGH-JKMN\",\"online\":${3:-true}}" \
         > "${T}/claim-status.json"
 }
 
@@ -77,9 +102,74 @@ out="$(setup status)"
 check "status: unadopted, advertised" true "$(jq -r .advertise <<< "${out}")"
 check "status: service data is the EUI and the board's first bytes" "869aee12599cc5bb72706933" \
     "$(jq -r .service_data <<< "${out}")"
-check "status: identity" "869aee12599cc5bb rpi3 Raspberry Pi 3 ABCD-EFGH-JKMN https://app.pulzr.net/adopt#ABCD-EFGH-JKMN" \
-    "$(jq -r '.identity | [.eui, .board, .model, .claim, .url] | join(" ")' <<< "${out}")"
-check "status: state" '{"state":"unadopted","online":true,"wifi":null}' "$(jq -c .state <<< "${out}")"
+check "status: identity" "869aee12599cc5bb rpi3 Raspberry Pi 3 pulzr-599cc5bb true" \
+    "$(jq -r '.identity | [.eui, .board, .model, .hostname, .registered] | join(" ")' <<< "${out}")"
+check "status: never the claim, which adopts the gateway" "" \
+    "$(grep -o 'ABCD-EFGH-JKMN' <<< "${out}" || true)"
+check "status: the addresses IT registers, wired and radio, no bridges" \
+    '{"ethernet":["b8:27:eb:12:34:56"],"wifi":["b8:27:eb:ab:cd:ef"]}' "$(jq -c .identity.macs <<< "${out}")"
+check "status: state" '{"state":"unadopted","online":true,"uplink":{"via":"ethernet","hop":null},"wifi":null}' \
+    "$(jq -c .state <<< "${out}")"
+
+# ── hello ───────────────────────────────────────────────────────────────────
+
+check "hello: over Bluetooth, no certificate" '{"nonce":"1765100000.Ab3_x","certSha256":"","sig":"x"}' \
+    "$(setup hello 1765100000.Ab3_x | jq -c .)"
+setup hello "a'b" >/dev/null && rc=0 || rc=$?
+check "hello: a nonce that is not one refused" 1 "${rc}"
+cat > "${T}/hello.uc" <<EOF
+let setup = loadfile('${T}/lib/setup.uc', { raw_mode: true })();
+print(setup.hello('n1', true).certSha256);
+EOF
+check "hello: on the setup Wi-Fi, the console certificate's DER hash" "${CERT_SHA}" \
+    "$("${UCODE}" -R -L "${ROOT}/scripts/router-fixture/*.uc" -L "${MODULES}" "${T}/hello.uc")"
+
+# ── which hop is failing ────────────────────────────────────────────────────
+
+hop() { setup status | jq -c '.state.uplink'; }
+unadopted unadopted '' false
+check "uplink: no cable" '{"via":"ethernet","hop":"link"}' "$(hop)"
+unadopted unadopted Dorm false
+echo '{"up":false}' > "${T}/wwifi.json"
+echo 'Dec  7 10:00:00 2026 daemon.notice wpa_supplicant[1]: phy0-sta0: CTRL-EVENT-SSID-TEMP-DISABLED id=0 ssid="Dorm" auth_failures=1 duration=10 reason=WRONG_KEY' > "${T}/logread"
+check "uplink: Wi-Fi refused, wififail's reason" '{"via":"wifi","hop":"auth","detail":"wrong_passphrase"}' "$(hop)"
+: > "${T}/logread"
+check "uplink: Wi-Fi not associated, no reason" '{"via":"wifi","hop":"link"}' "$(hop)"
+echo '{"up":true}' > "${T}/wwifi.json"
+echo '{"state":"offline","ssid":"Dorm","step":"no_gateway"}' > "${T}/run/pulzr/wifi-uplink.json"
+check "uplink: associated, no DHCP lease" '{"via":"wifi","hop":"dhcp","detail":"no_gateway"}' "$(hop)"
+echo '{"state":"portal","ssid":"Dorm","step":"portal","url":"https://register.example.edu/"}' > "${T}/run/pulzr/wifi-uplink.json"
+check "uplink: a registration page" '{"via":"wifi","hop":"portal","detail":"https://register.example.edu/"}' "$(hop)"
+echo '{"state":"offline","ssid":"Dorm","step":"connect_timeout"}' > "${T}/run/pulzr/wifi-uplink.json"
+check "uplink: the internet does not answer" '{"via":"wifi","hop":"internet","detail":"connect_timeout"}' "$(hop)"
+echo '{"state":"open","ssid":"Dorm"}' > "${T}/run/pulzr/wifi-uplink.json"
+check "uplink: the internet answers, Pulzr Cloud does not" '{"via":"wifi","hop":"reach"}' "$(hop)"
+rm -f "${T}/run/pulzr/wifi-uplink.json" "${T}/wwifi.json"
+
+# ── enterprise Wi-Fi: the certificate, then the join ────────────────────────
+
+unadopted unadopted
+echo '{"state":"done","ssid":"eduroam","chain":[{"subject":"CN=radius.example.edu","hash":"'"${CERT_SHA}"'"}]}' > "${T}/pulzr-wifi-probe.json"
+check "probe: the server certificate reaches the phone" "radius.example.edu ${CERT_SHA}" \
+    "$(setup status | jq -r '.state.probe | "\(.subject | ltrimstr("CN=")) \(.certHash)"')"
+rm -f "${T}/pulzr-wifi-probe.json"
+echo '{"ssid": "eduroam", "eap": {"method": "peap", "identity": "jdoe", "password": "pw", "certHash": "nothex"}}' | setup wifi-set >/dev/null && rc=0 || rc=$?
+check "wifi-set: enterprise with no pinned certificate refused" 1 "${rc}"
+echo '{"ssid": "eduroam", "eap": {"method": "peap", "identity": "jdoe", "password": "pw", "certHash": "'"${CERT_SHA}"'", "certSubject": "CN=radius.example.edu"}}' | setup wifi-set >/dev/null && rc=0 || rc=$?
+check "wifi-set: enterprise joined" 0 "${rc}"
+check "wifi-set: PEAP with the pinned certificate" "eduroam jdoe" \
+    "$(jq -r '.wireless.pulzr_sta | "\(.ssid) \(.identity)"' "${UCI_JSON}")"
+
+# ── Ethernet ────────────────────────────────────────────────────────────────
+
+unadopted unadopted
+echo '{"ethernet": {"vid": 30, "addressing": {"mode": "static", "address": "10.30.0.9", "netmask": "255.255.255.0", "gateway": "10.30.0.1", "dns": ["10.30.0.1"]}}}' | setup wifi-set >/dev/null && rc=0 || rc=$?
+check "ethernet: a static address on VLAN 30" 0 "${rc}"
+check "ethernet: the layout pulzr-ports was given" '{"vid":30,"role":"uplink","addressing":{"mode":"static","address":"10.30.0.9","netmask":"255.255.255.0","gateway":"10.30.0.1","dns":["10.30.0.1"]}}' \
+    "$(jq -c '.ports[0].vlans[0]' "${T}/ports-set.json")"
+check "ethernet: kept, not held for a confirmation" confirm "$(cat "${T}/ports.log")"
+echo '{"ethernet": {"vid": 5000, "addressing": {"mode": "dhcp"}}}' | setup wifi-set >/dev/null && rc=0 || rc=$?
+check "ethernet: a VLAN out of range refused" 1 "${rc}"
 
 # ── bundle ──────────────────────────────────────────────────────────────────
 

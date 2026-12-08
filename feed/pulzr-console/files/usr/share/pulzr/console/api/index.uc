@@ -131,6 +131,8 @@ const PUBLIC = {
     // session to give, and only while unadopted, the terms the open AP itself
     // keeps (pulzr-ap); each also answers nobody but a client of that AP.
     'GET  /api/setup/identity': true,
+    'GET  /api/setup/state': true,
+    'POST /api/setup/hello': true,
     'GET  /api/setup/wifi/scan': true,
     'POST /api/setup/wifi': true,
 };
@@ -143,6 +145,8 @@ const PROVISIONING_ONLY = {
     'POST /api/claim/poll': true,
     'POST /api/claim/apply': true,
     'GET  /api/setup/identity': true,
+    'GET  /api/setup/state': true,
+    'POST /api/setup/hello': true,
     'GET  /api/setup/wifi/scan': true,
     'POST /api/setup/wifi': true,
 };
@@ -529,6 +533,10 @@ const ROUTES = {
         return result.error ? error(400, result.error) : respond(200, result);
     },
     'GET  /api/setup/identity': (env) => setupAp(env, () => setup.identity()),
+    'GET  /api/setup/state':    (env) => setupAp(env, () => setup.state()),
+    // On the setup Wi-Fi the hello also vouches for this console's
+    // certificate, which the app pins for the rest of the session.
+    'POST /api/setup/hello':    (env, req) => setupAp(env, () => setup.hello(req?.nonce, true)),
     'GET  /api/setup/wifi/scan': (env) => setupAp(env, () => setup.wifiScan()),
     'POST /api/setup/wifi':     (env, req) => setupAp(env, () => setup.wifiSet(req)),
 

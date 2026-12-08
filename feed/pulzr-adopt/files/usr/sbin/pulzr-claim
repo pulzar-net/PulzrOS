@@ -19,6 +19,7 @@
 #                               revoked one
 #   pulzr-claim backoff       seconds until the waiting claim is polled again
 #   pulzr-claim note-revoked  count an answer saying the claim is revoked
+#   pulzr-claim hello <nonce> [cert-sha256]   the app's proof of proximity
 #   pulzr-claim advert on|off   `_pulzar-setup._tcp` on the uplink networks
 #                               while unadopted (the init script's)
 #
@@ -1087,9 +1088,47 @@ status() {
         "${online}"
 }
 
+# ── the Pulzar app's hello ─────────────────────────────────────────────────
+#
+# Proof, to Pulzr Cloud, that the app asking is talking to this gateway now:
+# the claim id is never broadcast (whoever holds it can adopt the gateway),
+# so a phone that found it by Bluetooth or on the setup Wi-Fi claims it by
+# EUI with this instead (net-api POST /gateway-ops/claim/hello).
+#
+#   sig    HMAC-SHA256 keyed by the commitment, which Pulzr Cloud holds for a
+#          registered claim and nobody else learns: it never leaves the
+#          gateway, and the QR carries 24 of its 64 characters at most.
+#   sigQr  keyed by those 24 characters, for the app to check itself when it
+#          has the gateway's offline QR (o1) and Pulzr Cloud has only them.
+#
+# Over the message "pulzar-hello\n<eui>\n<nonce>\n<certSha256>": the nonce is
+# the app's (unix seconds, a dot, random), which Pulzr Cloud holds to two
+# minutes; certSha256 is the console certificate the app is about to pin, on
+# the setup Wi-Fi, and empty over Bluetooth.
+hello() {
+    local nonce="$1" cert="${2:-}" c eui
+    case "${nonce}" in '' | *[!A-Za-z0-9._-]*) die "bad nonce" ;; esac
+    [ "${#nonce}" -le 64 ] || die "bad nonce"
+    case "${cert}" in '') ;; *[!0-9a-f]*) die "bad certificate hash" ;; *) [ "${#cert}" = 64 ] || die "bad certificate hash" ;; esac
+    ensure_identity
+    c="$(commitment_in "$(shown)")"
+    eui="$(uci -q get pulzr.identity.gateway_eui)" || true
+    # Straight into openssl: $(…) would drop the message's last newline when
+    # there is no certificate, and the app and net-api sign it with one.
+    # ponytail: the key is on openssl's command line for the moment it runs
+    # (BusyBox has no HMAC of its own); only root sees another's arguments.
+    mac() {
+        printf 'pulzar-hello\n%s\n%s\n%s' "${eui}" "${nonce}" "${cert}" |
+            openssl dgst -sha256 -hmac "$1" -r | cut -d' ' -f1
+    }
+    printf '{"eui":"%s","nonce":"%s","certSha256":"%s","registered":%s,"sig":"%s","sigQr":"%s"}\n' \
+        "${eui}" "${nonce}" "${cert}" "$(registered && echo true || echo false)" \
+        "$(mac "${c}")" "$(mac "$(echo "${c}" | cut -c1-24)")"
+}
+
 # ── the Pulzar app's search on this Wi-Fi ─────────────────────────────────
 #
-# While unadopted, `_pulzar-setup._tcp` with the claim in its TXT, on the
+# While unadopted, `_pulzar-setup._tcp` (EUI, board, registered), on the
 # networks the gateway's uplinks are on as well as the cable's: the phone
 # searching for gateways is on the site's Wi-Fi, not on a cable. 30-pulzr-
 # console keeps mDNS off those networks so an adopted gateway is not in every
@@ -1098,9 +1137,8 @@ status() {
 # gateway is adopted. pulzr.local is answered there meanwhile too: umdns
 # cannot keep a name to one network.
 #
-# The claim id in the TXT lets anyone on that network claim the gateway into
-# their organization, as the QR on its label does anyone in front of it. The
-# app shows the EUI's last four to match against the label before it claims.
+# Never the claim id: whoever holds it can adopt the gateway, and this is the
+# whole LAN. The app goes on over Bluetooth (the hello) or to the label's QR.
 ADVERT="${PULZR_UMDNS_DIR:-/etc/umdns}/pulzar-setup.json"
 ADVERT_NETS="wan wwifi wwifi2"
 
@@ -1109,8 +1147,8 @@ advert() {
     [ "$1" = on ] && ! adopted && want=on
     if [ "${want}" = on ]; then
         ensure_identity
-        txt="$(printf '{\n\t"pulzar-setup": {\n\t\t"service": "_pulzar-setup._tcp.local",\n\t\t"port": 443,\n\t\t"txt": ["claim=%s", "eui=%s", "board=%s"]\n\t}\n}' \
-            "$(claim_id)" "$(uci -q get pulzr.identity.gateway_eui || true)" "${BOARD_ID}")"
+        txt="$(printf '{\n\t"pulzar-setup": {\n\t\t"service": "_pulzar-setup._tcp.local",\n\t\t"port": 443,\n\t\t"txt": ["eui=%s", "board=%s", "registered=%s"]\n\t}\n}' \
+            "$(uci -q get pulzr.identity.gateway_eui || true)" "${BOARD_ID}" "$(registered && echo yes || echo no)")"
         [ "$(cat "${ADVERT}" 2>/dev/null)" = "${txt}" ] || { echo "${txt}" > "${ADVERT}"; changed=1; }
         for n in ${ADVERT_NETS}; do
             uci -q get "umdns.@umdns[0].network" 2>/dev/null | grep -qw "${n}" && continue
@@ -1169,5 +1207,6 @@ case "${1:-status}" in
     backoff)      backoff ;;
     note-revoked) note_revoked ;;
     advert)       advert "$2" ;;
-    *)        die "usage: pulzr-claim {status|qr|register|poll|report|radios|lock|syslog|tunnel-test|apply|reset|reclaiming|backoff|note-revoked|advert}" ;;
+    hello)        hello "$2" "$3" ;;
+    *)        die "usage: pulzr-claim {status|qr|register|poll|report|radios|lock|syslog|tunnel-test|apply|reset|reclaiming|backoff|note-revoked|advert|hello}" ;;
 esac

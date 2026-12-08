@@ -9,8 +9,11 @@
 //   pulzr-setup bundle <file>     the body of POST /claim/<id>/bundle
 //   pulzr-setup wifi-scan <max>   [{ssid, signal, encryption}], strongest
 //                                 first, at most <max> bytes
-//   pulzr-setup wifi-set < json   {ssid, key} or {ssid, allowOpen: true};
-//                                 on stdin, never the command line
+//   pulzr-setup wifi-set < json   a network (setup.uc's wifiSet), on stdin,
+//                                 never the command line
+//   pulzr-setup hello <nonce>     {eui, nonce, certSha256: "", registered,
+//                                 sig, sigQr}: pulzr-claim's proof over the
+//                                 app's nonce
 //
 // A refused bundle or network comes back in the next status's state.error,
 // which is what the phone sees; the exit status says it too.
@@ -36,13 +39,17 @@ case 'wifi-scan':
     while (length(list) && length(sprintf('%J', list)) > max) pop(list);
     print(sprintf('%J', list));
     exit(0);
+case 'hello':
+    // Over Bluetooth there is no certificate to vouch for.
+    r = setup.hello(ARGV[1], false);
+    break;
 case 'wifi-set':
     let req = null;
     try { req = json(fs.stdin.read(4096) ?? ''); } catch (e) {}
     r = setup.wifiSet(req);
     break;
 default:
-    warn('usage: pulzr-setup status|bundle <file>|wifi-scan <max>|wifi-set\n');
+    warn('usage: pulzr-setup status|bundle <file>|wifi-scan <max>|wifi-set|hello <nonce>\n');
     exit(2);
 }
 print(sprintf('%J\n', r));
