@@ -170,7 +170,7 @@ watch() {
 # One recovery step ($4) for the dongle at $2; false when this hardware
 # cannot take it.
 recover() {
-    local dev="$2" mark="$3" port="${2##*/}" hubport status power ports d p
+    local dev="$2" mark="$3" port="${2##*/}" hubport status power ports d p others=""
     echo "$4" > "${mark}.step"
     hubport="$(readlink -f "${dev}/port")"
     if [ "$4" -ge 2 ]; then
@@ -180,13 +180,16 @@ recover() {
         # one gang that is every port's. At 0.7.6's upgrade Bench Pi 3's step 2
         # brought its RTL8761BU back, and the Zigbee dongle beside it went
         # with it and was back in 3 s, as the Ethernet is: worth it against a
-        # site visit. Not a modem: cellular takes a minute to attach again,
-        # and it may be the only uplink. Then the dongle is failed instead.
+        # site visit. Its radio module is restarted after, as its serial link
+        # may not reopen by itself. Not a modem: cellular takes a minute to
+        # attach again, and it may be the only uplink. Then the dongle is
+        # failed instead.
         [ "${power}" = shared ] && for d in "${hubport%/*}"/*-port[0-9]*/device; do
             [ -e "${d}" ] || continue
             p="$(readlink -f "${d}")"; p="${p##*/}"
             [ "${p}" = "${port}" ] && continue
             case "$(echo "${status}" | jsonfilter -e "@.usb.ports[@.port='${p}'].reason" 2>/dev/null)" in
+                "") others="${others} ${p}" ;;
                 *modem*)
                     log "$1 did not come up; its hub's power is shared with the modem on USB ${p}, so it is not cut"
                     echo 3 > "${mark}.step"
@@ -203,6 +206,7 @@ recover() {
             [ -w "${hubport}/disable" ] || return 1
             log "$1 did not come up after a re-probe; resetting USB port ${port}"
             port_off "${mark}" 2 "${dev}" "${hubport}/disable"
+            radios_back "${others}"
             return 0 ;;
         3)
             case "${power}" in
@@ -213,8 +217,17 @@ recover() {
                 *)      return 1 ;;
             esac
             port_off "${mark}" 5 "${dev}" ${ports}
+            radios_back "${others}"
             return 0 ;;
     esac
+}
+
+# The other devices a step took off with the dongle ($1): their radio
+# modules start again on the ports they came back on.
+radios_back() {
+    [ -n "$1" ] || return 0
+    log "restarting the radio modules for USB$1, which went off with it"
+    "${PULZR_EDGE_RADIOS:-/etc/init.d/pulzr-edge-radios}" restart >/dev/null 2>&1
 }
 
 # Ports ($4...) off for $2 s and back on, then waits for the device ($3) to
