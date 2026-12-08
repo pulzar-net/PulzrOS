@@ -408,6 +408,15 @@ dispatch() {
                 out="$(lan tunnel set "${name}" "$(field endpoint)" "$(field publicKey)" "$(field address)")"
             fi || { echo "${out}"; return 1; } ;;
 
+        # A broker password rotation asked for in Pulzr, fetched now over
+        # HTTPS instead of on the next report, up to six hours away. Pulzr
+        # answers only while one is pending, so this can rotate nothing by
+        # itself. Detached: installing the password restarts this agent.
+        broker-password)
+            log "broker password rotation asked over MQTT"
+            start-stop-daemon -S -b -x /usr/sbin/pulzr-claim -- broker-password
+            out='{"fetching":true}' ;;
+
         # Last, and deliberately plain. A reboot takes the gateway away for a
         # couple of minutes; it is here because the alternative is a truck.
         reboot)
