@@ -33,15 +33,17 @@ echo 02:00:00:00:00:01 > "${T}/sys/class/net/br-lan/address"
 echo b8:27:eb:ab:cd:ef > "${T}/sys/class/ieee80211/phy0/macaddress"
 openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -subj /CN=gateway -days 1 \
     -keyout "${T}/ssl/key" -out "${T}/ssl/cert" 2>/dev/null
-CERT_SHA="$(openssl x509 -in "${T}/ssl/cert" -outform DER | shasum -a 256 | cut -c1-64)"
+SHA256="$(command -v sha256sum || echo 'shasum -a 256')"
+CERT_SHA="$(openssl x509 -in "${T}/ssl/cert" -outform DER | ${SHA256} | cut -c1-64)"
 
+# /tmp/ first: on Linux ${T} is under /tmp/ itself.
 relocate() {
-    sed -e "s#/usr/share/pulzr/console/lib/#${T}/lib/#g" \
-        -e "s#sha256sum#shasum -a 256#g" \
+    sed -e "s#/tmp/#${T}/#g" \
+        -e "s#/usr/share/pulzr/console/lib/#${T}/lib/#g" \
+        -e "s#sha256sum#${SHA256}#g" \
         -e "s#/usr/sbin/#${T}/sbin/#g" \
         -e "s#/etc/pulzr/#${T}/etc/#g" \
         -e "s#/var/run/#${T}/run/#g" \
-        -e "s#/tmp/#${T}/#g" \
         -e "s#'/sys/class/#'${T}/sys/class/#g" "$1"
 }
 for f in "${CONSOLE}"/usr/share/pulzr/console/lib/*.uc; do relocate "${f}" > "${T}/lib/$(basename "${f}")"; done
