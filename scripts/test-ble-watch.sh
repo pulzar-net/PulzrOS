@@ -119,17 +119,22 @@ check "never up: one scan, at failed" 1 "$(scans)"
 check "never up: restarted after each step" 3 "$(grep -c . "${S}/killed")"
 rm -rf "${S}"
 
-# Another radio on the gang (Bench Pi 3's Zigbee dongle on 1-1.4), or a
-# modem: re-probed only, then failed, and no port's power touched.
-for other in "4=" "3=modem"; do
-    watch_run "" 40 shared "1=eth0 ${other}"; for n in 1 2 3; do watch_run again 40; done
-    check "shared with ${other%%=*}: failed" failed "$(said)"
-    check "shared with ${other%%=*}: re-probed" 1 "$(logged 're-probing')"
-    check "shared with ${other%%=*}: says why" 1 "$(logged "shared with USB 1-1.${other%%=*}")"
-    check "shared with ${other%%=*}: no reset or power cycle" 0 "$(logged 'resetting\|power-cycling')"
-    check "shared with ${other%%=*}: replug asked once" 1 "$(logged 'replug it')"
-    rm -rf "${S}"
-done
+# Another radio on the gang (Bench Pi 3's Zigbee dongle on 1-1.4) goes off
+# with it, as the Ethernet does: all three steps.
+watch_run "" 40 shared "1=eth0 4="; for n in 1 2 3; do watch_run again 40; done
+check "beside a radio: all three steps" 3 "$(step)"
+check "beside a radio: port reset" 1 "$(logged 'resetting USB port 1-1.2')"
+rm -rf "${S}"
+
+# A modem on the gang (cellular may be the only uplink): re-probed only,
+# then failed, and no port's power touched.
+watch_run "" 40 shared "1=eth0 3=modem"; for n in 1 2 3; do watch_run again 40; done
+check "beside a modem: failed" failed "$(said)"
+check "beside a modem: re-probed" 1 "$(logged 're-probing')"
+check "beside a modem: says why" 1 "$(logged 'shared with the modem on USB 1-1.3')"
+check "beside a modem: no reset or power cycle" 0 "$(logged 'resetting\|power-cycling')"
+check "beside a modem: replug asked once" 1 "$(logged 'replug it')"
+rm -rf "${S}"
 
 # A hub that switches power per port: only the dongle's port is cycled.
 watch_run "" 40 port; for n in 1 2 3; do watch_run again 40; done

@@ -177,17 +177,18 @@ recover() {
         status="$(pulzr-lock status 2>/dev/null)"
         power="$(echo "${status}" | jsonfilter -e "@.usb.ports[@.port='${port}'].power" 2>/dev/null)"
         # Steps 2 and 3 take the port's power, and on a hub whose power is
-        # one gang that is every port's. Nothing else goes with it but a
-        # network interface, back in seconds: another radio or a modem would
-        # drop its network (the Zigbee dongle beside Bench Pi 3's did, at
-        # 0.7.6's upgrade), so the dongle is failed instead.
+        # one gang that is every port's. At 0.7.6's upgrade Bench Pi 3's step 2
+        # brought its RTL8761BU back, and the Zigbee dongle beside it went
+        # with it and was back in 3 s, as the Ethernet is: worth it against a
+        # site visit. Not a modem: cellular takes a minute to attach again,
+        # and it may be the only uplink. Then the dongle is failed instead.
         [ "${power}" = shared ] && for d in "${hubport%/*}"/*-port[0-9]*/device; do
             [ -e "${d}" ] || continue
             p="$(readlink -f "${d}")"; p="${p##*/}"
             [ "${p}" = "${port}" ] && continue
             case "$(echo "${status}" | jsonfilter -e "@.usb.ports[@.port='${p}'].reason" 2>/dev/null)" in
-                ""|*modem*)
-                    log "$1 did not come up; its hub's power is shared with USB ${p}, so it is not cut"
+                *modem*)
+                    log "$1 did not come up; its hub's power is shared with the modem on USB ${p}, so it is not cut"
                     echo 3 > "${mark}.step"
                     return 1 ;;
             esac
