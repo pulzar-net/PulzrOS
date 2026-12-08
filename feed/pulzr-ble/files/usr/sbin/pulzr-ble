@@ -73,7 +73,14 @@ attach() {
         hciattach -t 15 "${PULZR_BT_UART}" "${PULZR_BT_CHIP}" "${PULZR_BT_BAUD}" noflow \
             >/dev/null 2>&1 || { log "hciattach failed on ${PULZR_BT_UART}"; return 1; }
     fi
-    [ -n "$(edge_ble_controller)" ] || { log "no Bluetooth controller"; return 1; }
+    # procd tries again every 10 s while there is none (Bluetooth on, the
+    # dongle not plugged in yet), so said once, not 360 times an hour.
+    [ -n "$(edge_ble_controller)" ] || {
+        [ -e "${MARKS}/none" ] || log "no Bluetooth controller"
+        mkdir -p "${MARKS}"; touch "${MARKS}/none"
+        return 1
+    }
+    rm -f "${MARKS}/none"
 }
 
 # Whether a USB dongle runs, for pulzr-probe: /var/run/pulzr-ble/usb-<port>

@@ -184,4 +184,19 @@ check "pulled out: at once" 5 "$(cat "${S}/turns")"
 check "pulled out: not marked in use" "" "$(said)"
 check "pulled out: a scan at up and one at the stop" 2 "$(scans)"
 rm -rf "${S}"
+
+# Bluetooth on and no dongle: procd runs it every 10 s, said once; said again
+# after a controller has come and gone.
+S="$(mktemp -d)"
+for ctl in "" "" hci0 "" ""; do
+    S="${S}" CTL="${ctl}" sh -c '
+        log() { echo "$*" >> "${S}/log"; }
+        edge_ble_controller() { echo "${CTL}"; }
+        MARKS="${S}/marks"
+        eval "$(awk "/^attach\\(\\) \\{/ { on = 1 } on { print } /^}/ { on = 0 }" "$1")"
+        attach
+    ' sh "${BLE}"
+done
+check "no controller: said once each time it goes" 2 "$(logged 'no Bluetooth controller')"
+rm -rf "${S}"
 exit "${FAIL}"
