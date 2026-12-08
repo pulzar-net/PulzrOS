@@ -1,8 +1,10 @@
 #!/usr/bin/env bash
 #
-# pulzr-ble's watch: a USB Bluetooth dongle that never comes up is re-probed
-# once and then said failed, by its port, for pulzr-probe; one that comes up
-# is said up. Against a fake sysfs, with sleep counting the loop's turns.
+# pulzr-ble's watch: a USB Bluetooth dongle that never comes up is
+# re-probed, its port reset, its power cut (every port of the hub where the
+# hub's power is one gang), and then said failed, by its port, for
+# pulzr-probe; one that comes up is said up. Against a fake sysfs, with sleep
+# counting the loop's turns.
 #
 #   scripts/test-ble-watch.sh
 
@@ -22,14 +24,22 @@ check() {
 watch_run() {
     S="$(mktemp -d)"
     mkdir -p "${S}/bin" "${S}/state/ble" "${S}/marks" \
-        "${S}/usb/1-1.2/1-1.2:1.0/bluetooth/hci0" "${S}/class"
+        "${S}/usb/1-1.2/1-1.2:1.0/bluetooth/hci0" "${S}/class" "${S}/usb/1-1:1.0"
     echo 1 > "${S}/usb/1-1.2/authorized"
+    echo 2357 > "${S}/usb/1-1.2/idVendor"
+    for n in 1 2 3 4 5; do mkdir -p "${S}/usb/1-1:1.0/1-1-port${n}"; echo 0 > "${S}/usb/1-1:1.0/1-1-port${n}/disable"; done
+    ln -s "${S}/usb/1-1:1.0/1-1-port2" "${S}/usb/1-1.2/port"
     ln -s ../.. "${S}/usb/1-1.2/1-1.2:1.0/bluetooth/hci0/device"
     ln -s "${S}/usb/1-1.2/1-1.2:1.0/bluetooth/hci0" "${S}/class/hci0"
     case "$1" in
         up) touch "${S}/state/ble/up" ;;
-        failed) echo failed > "${S}/marks/usb-1-1.2"; touch "${S}/marks/usb-1-1.2.reprobed" ;;
+        failed) echo failed > "${S}/marks/usb-1-1.2"; echo 3 > "${S}/marks/usb-1-1.2.step" ;;
+        step1) echo 1 > "${S}/marks/usb-1-1.2.step" ;;
     esac
+    # pulzr-lock says what the hub's power is ($3: shared, port or none);
+    # each port write is logged, so the off-then-on order can be checked.
+    printf '#!/bin/sh\necho "{}"\n' > "${S}/bin/pulzr-lock"
+    printf '#!/bin/sh\necho "%s"\n' "${3:-shared}" > "${S}/bin/jsonfilter"
     /bin/sleep 300 &
     PID=$!
     disown "${PID}"
@@ -47,38 +57,64 @@ EOF
         log() { echo "$*" >> "${S}/log"; }
         edge_state_dir() { echo "${S}/state"; }
         EDGE_BT_CLASS="${S}/class" PULZR_BLE_MARKS="${S}/marks"
-        eval "$(awk "/^MARKS=/ || /^watch\\(\\) \\{/ { on = 1 } on { print } /^}/ { on = 0 }" "$1")"
+        eval "$(awk "/^MARKS=/ || /^watch\\(\\) \\{/ || /^recover\\(\\) \\{/ || /^port_off\\(\\) \\{/ { on = 1 } on { print } /^}/ { on = 0 }" "$1")"
         watch hci0 "$2"
     ' sh "${BLE}" "${PID}"
     kill "${PID}" 2>/dev/null
 }
 
 said() { cat "${S}/marks/usb-1-1.2" 2>/dev/null; }
-reprobed() { [ -e "${S}/marks/usb-1-1.2.reprobed" ] && echo yes || echo no; }
+step() { cat "${S}/marks/usb-1-1.2.step" 2>/dev/null || echo none; }
 scans() { cat "${S}/radios" 2>/dev/null | wc -l | tr -d ' '; }
 logged() { cat "${S}/log" 2>/dev/null | grep -c "$1"; }
+ports_on() { cat "${S}"/usb/1-1:1.0/1-1-port*/disable | tr -d '\n'; }
 
-# Never up: 18 turns of 5 s to the re-probe, 18 more to failed.
-watch_run "" 60
+# Never up, on a hub whose power is one gang: re-probed, its port reset,
+# every port of the hub off and on, then failed. 18 turns of 5 s between steps.
+watch_run "" 120 shared
 check "never up: failed" failed "$(said)"
-check "never up: re-probed once" yes "$(reprobed)"
-check "never up: one re-probe in the log" 1 "$(logged 're-probing its USB device 1-1.2')"
+check "never up: all three steps" 3 "$(step)"
+check "never up: re-probed" 1 "$(logged 're-probing its USB device 1-1.2')"
+check "never up: port reset" 1 "$(logged 'resetting USB port 1-1.2')"
+check "never up: the hub power-cycled" 1 "$(logged 'power-cycling every port of its hub')"
+check "never up: replug asked once" 1 "$(logged 'replug it')"
+check "never up: every port back on" 00000 "$(ports_on)"
 check "never up: authorized again after" 1 "$(cat "${S}/usb/1-1.2/authorized")"
+check "never up: nothing left marked resetting" no "$([ -e "${S}/marks/usb-1-1.2.resetting" ] && echo yes || echo no)"
 check "never up: one scan, at failed" 1 "$(scans)"
 rm -rf "${S}"
 
-# Up from the start: said up, nothing re-probed.
+# A hub that switches power per port: only the dongle's port is cycled.
+watch_run "" 120 port
+check "per-port hub: failed" failed "$(said)"
+check "per-port hub: its own port cycled" 1 "$(logged 'power-cycling USB port 1-1.2')"
+check "per-port hub: not the whole hub" 0 "$(logged 'every port of its hub')"
+rm -rf "${S}"
+
+# A hub that cannot switch power: no power cycle, failed after the reset.
+watch_run "" 120 none
+check "no power switching: failed" failed "$(said)"
+check "no power switching: no power cycle" 0 "$(logged 'power-cycling')"
+rm -rf "${S}"
+
+# Up from the start: said up, no step taken.
 watch_run up 30
 check "up: up" up "$(said)"
-check "up: not re-probed" no "$(reprobed)"
+check "up: no step" none "$(step)"
 check "up: one scan" 1 "$(scans)"
 rm -rf "${S}"
 
-# Failed before this run (a respawn): stays failed, no second re-probe.
+# Failed before this run (a respawn): stays failed, no step again.
 watch_run failed 60
 check "respawn: still failed" failed "$(said)"
-check "respawn: no re-probe" 0 "$(logged 're-probing')"
+check "respawn: no step" 0 "$(logged 're-probing\|resetting\|power-cycling')"
 check "respawn: nothing new to tell" 0 "$(scans)"
+rm -rf "${S}"
+
+# A respawn after the re-probe goes on with the port reset, not again from 1.
+watch_run step1 30
+check "resumed: port reset next" 1 "$(logged 'resetting USB port')"
+check "resumed: not re-probed again" 0 "$(logged 're-probing')"
 rm -rf "${S}"
 
 exit "${FAIL}"

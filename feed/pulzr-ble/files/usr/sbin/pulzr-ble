@@ -80,17 +80,28 @@ attach() {
 # The USB hotplug removes it when the dongle is pulled out.
 MARKS="${PULZR_BLE_MARKS:-/var/run/pulzr-ble}"
 
-# A dongle whose firmware download timed out (an RTL8761BU on a Pi 3, on
-# every boot: "download fw command failed (-110)") stays in setup for good:
-# hci0 is there and busy, and pulzr-edge-ble can never open it. Unplugging it
-# and plugging it back in fixed it each time, so this does that from
-# software when no controller came up within 90 s, or one that ran has been
-# gone that long: once until it comes up again, and still down 90 s after
-# that, it is failed. Watches while pulzr-edge-ble ($2) lives: a re-probe
-# that takes its controller away respawns it, and a new watch. A UART chip
-# has no `authorized` and is left alone.
+# A dongle whose firmware download timed out stays in setup for good: hci0
+# is there and busy, and pulzr-edge-ble can never open it. Bench Pi 3's
+# RTL8761BU did this after every warm reboot ("command 0xfc20 tx timeout ...
+# download fw command failed (-110)"): powered through the reboot, it most
+# likely kept the last boot's patch and refused the next. A replug
+# fixed it each time, so this does what it can of that from software, one
+# step each time no controller has come up for 90 s (or one that ran has been
+# gone that long), until one does:
+#
+#   1  the device re-authorized: its drivers unbound and bound again
+#   2  its hub port off for 2 s: a USB reset, and a power cycle on a hub
+#      that switches power per port
+#   3  its power cut for 5 s: on a hub whose power is one gang (the Pi 3B's
+#      LAN9514, with the Ethernet on port 1) every port of the hub, in one
+#      local step that needs no network until it is done
+#
+# and after that it is failed: "replug it". The step reached is kept across
+# pulzr-edge-ble's respawns (a step takes its controller away) and across the
+# hotplug's remove of a device this took off its port (`.resetting`). A UART
+# chip has no `authorized` and is left alone.
 watch() {
-    local dev port mark said="" now t=0
+    local dev port mark said="" now t=0 step
     dev="$(readlink -f "${EDGE_BT_CLASS}/$1/device/..")"
     [ -w "${dev}/authorized" ] || return 0
     port="${dev##*/}"
@@ -99,23 +110,22 @@ watch() {
     # A failed one stays failed across respawns; an `up` is this run's to say.
     [ "$(cat "${mark}" 2>/dev/null)" = failed ] && said=failed || rm -f "${mark}"
     while kill -0 "$2" 2>/dev/null; do
+        step="$(cat "${mark}.step" 2>/dev/null || echo 0)"
         if [ -e "$(edge_state_dir)/ble/up" ]; then
             now=up
             t=0
-            rm -f "${mark}.reprobed"
+            rm -f "${mark}.step"
         elif [ "${t}" -lt 90 ]; then
             now="${said}"
-        elif [ ! -e "${mark}.reprobed" ]; then
-            log "$1 has not come up in 90 s; re-probing its USB device ${port}"
-            touch "${mark}.reprobed"
-            echo 0 > "${dev}/authorized"; sleep 2; echo 1 > "${dev}/authorized"
-            t=0
+        elif [ "${step}" -lt 3 ]; then
+            # A step this hardware cannot take passes straight to the next.
+            recover "$1" "${dev}" "${mark}" $((step + 1)) && t=0
             continue
         else
             now=failed
         fi
         if [ "${now}" != "${said}" ]; then
-            [ "${now}" = failed ] && log "$1 (USB ${port}) did not come up after a re-probe; replug it"
+            [ "${now}" = failed ] && log "$1 (USB ${port}) did not come up after a reset and a power cycle; replug it"
             echo "${now}" > "${mark}"
             said="${now}"
             pulzr-radios scan >/dev/null 2>&1
@@ -123,6 +133,51 @@ watch() {
         sleep 5
         t=$((t + 5))
     done
+}
+
+# One recovery step ($4) for the dongle at $2; false when this hardware
+# cannot take it.
+recover() {
+    local dev="$2" mark="$3" port="${2##*/}" hubport ports power
+    echo "$4" > "${mark}.step"
+    case "$4" in
+        1)
+            log "$1 has not come up in 90 s; re-probing its USB device ${port}"
+            echo 0 > "${dev}/authorized"; sleep 2; echo 1 > "${dev}/authorized"
+            return 0 ;;
+        2)
+            hubport="$(readlink -f "${dev}/port")"
+            [ -w "${hubport}/disable" ] || return 1
+            log "$1 did not come up after a re-probe; resetting USB port ${port}"
+            port_off "${mark}" 2 "${dev}" "${hubport}/disable"
+            return 0 ;;
+        3)
+            hubport="$(readlink -f "${dev}/port")"
+            power="$(pulzr-lock status 2>/dev/null | jsonfilter -e "@.usb.ports[@.port='${port}'].power" 2>/dev/null)"
+            case "${power}" in
+                shared) ports="$(ls "${hubport%/*}"/*-port[0-9]*/disable 2>/dev/null)"
+                        log "$1 did not come up after a USB reset; power-cycling every port of its hub (shared power) for 5 s" ;;
+                port)   ports="${hubport}/disable"
+                        log "$1 did not come up after a USB reset; power-cycling USB port ${port} for 5 s" ;;
+                *)      return 1 ;;
+            esac
+            port_off "${mark}" 5 "${dev}" ${ports}
+            return 0 ;;
+    esac
+}
+
+# Ports ($4...) off for $2 s and back on, then waits for the device ($3) to
+# be back. The hotplug leaves the marks of a device taken off this way.
+port_off() {
+    local mark="$1" secs="$2" dev="$3" p n=0
+    shift 3
+    touch "${mark}.resetting"
+    for p in "$@"; do echo 1 > "${p}"; done
+    sleep "${secs}"
+    for p in "$@"; do echo 0 > "${p}"; done
+    while [ ! -e "${dev}/idVendor" ] && [ "${n}" -lt 30 ]; do sleep 1; n=$((n + 1)); done
+    sleep 5
+    rm -f "${mark}.resetting"
 }
 
 # The config is generated at every start, from the gateway's broker login and

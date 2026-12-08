@@ -7,7 +7,9 @@
 # waits for the burst to settle.
 [ "${DEVTYPE}" = usb_device ] || exit 0
 # Pulled out: what pulzr-ble said of a Bluetooth dongle in this port (up,
-# failed, re-probed once) is not the next one's.
-[ "${ACTION}" = remove ] && rm -f "/var/run/pulzr-ble/usb-${DEVPATH##*/}" "/var/run/pulzr-ble/usb-${DEVPATH##*/}.reprobed"
+# failed, the recovery steps it took) is not the next one's, unless pulzr-ble
+# took it off the port itself to reset it.
+m="/var/run/pulzr-ble/usb-${DEVPATH##*/}"
+[ "${ACTION}" = remove ] && [ ! -e "${m}.resetting" ] && rm -f "${m}" "${m}.step"
 case "${ACTION}" in add|remove) /usr/sbin/pulzr-radios hotplug ;; esac
 exit 0
