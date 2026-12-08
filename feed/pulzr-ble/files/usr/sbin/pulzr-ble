@@ -112,14 +112,19 @@ watch() {
     [ "$(cat "${mark}" 2>/dev/null)" = failed ] && said=failed || rm -f "${mark}"
     seen="$(cat "${dev}/devnum" 2>/dev/null)"
     while kill -0 "$2" 2>/dev/null; do
-        # A device new on the port (a replug, or a step of ours) has its own
-        # 90 s. Without this, the re-probe in v0.7.4 struck Bench Pi 3's
-        # dongle 2 s after a replug that had loaded its firmware, and broke it.
+        # The device pulled out, or new on the port (a replug, or a step of
+        # ours): pulzr-edge-ble still holds the controller that went, and a
+        # replugged dongle comes back as the next hciN, which it never opens
+        # (Bench Pi 3's UB500 came back as hci1 and was not heard again). So
+        # it is restarted: procd runs pulzr-ble again every 10 s until a
+        # controller is there, and that run's watch gives it its own 90 s.
+        # Without the 90 s, the re-probe in v0.7.4 struck Bench Pi 3's dongle
+        # 2 s after a replug that had loaded its firmware, and broke it.
         devnum="$(cat "${dev}/devnum" 2>/dev/null)"
-        if [ -n "${devnum}" ] && [ "${devnum}" != "${seen}" ]; then
-            seen="${devnum}"
-            t=0
-            [ -e "${mark}" ] || said=""
+        if [ "${devnum}" != "${seen}" ]; then
+            log "$1 (USB ${port}) went away; restarting pulzr-edge-ble"
+            kill "$2" 2>/dev/null
+            break
         fi
         step="$(cat "${mark}.step" 2>/dev/null || echo 0)"
         if [ -e "$(edge_state_dir)/ble/up" ]; then
@@ -130,7 +135,13 @@ watch() {
             now="${said}"
         elif [ "${step}" -lt 3 ]; then
             # A step this hardware cannot take passes straight to the next.
-            recover "$1" "${dev}" "${mark}" $((step + 1)) && t=0
+            # One it took brought the dongle back as a new controller, which
+            # pulzr-edge-ble opens only when it starts again; the next run
+            # goes on from the step reached.
+            if recover "$1" "${dev}" "${mark}" $((step + 1)); then
+                kill "$2" 2>/dev/null
+                break
+            fi
             continue
         else
             now=failed

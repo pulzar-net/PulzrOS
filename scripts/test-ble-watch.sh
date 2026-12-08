@@ -22,6 +22,9 @@ check() {
 # what is set up first: `up` (pulzr-edge-ble has the controller), `failed`
 # (a previous run said so and re-probed it), or nothing.
 watch_run() {
+    rm -f "${S:-/nonexistent}/turns"
+    # `again`: the next run in the same sandbox, as procd's respawn.
+    [ "$1" = again ] || {
     S="$(mktemp -d)"
     mkdir -p "${S}/bin" "${S}/state/ble" "${S}/marks" \
         "${S}/usb/1-1.2/1-1.2:1.0/bluetooth/hci0" "${S}/class" "${S}/usb/1-1:1.0"
@@ -39,16 +42,21 @@ watch_run() {
         replug)
             # Failed for a while (100 s), then plugged in again at the 20th
             # turn (the hotplug clears the marks, the device has a new
-            # number); up at the 23rd when $4 says so.
+            # number).
             echo failed > "${S}/marks/usb-1-1.2"; echo 3 > "${S}/marks/usb-1-1.2.step"
             printf 'rm -f "%s"/marks/usb-1-1.2 "%s"/marks/usb-1-1.2.step; echo 6 > "%s"/usb/1-1.2/devnum\n' \
                 "${S}" "${S}" "${S}" > "${S}/at-20"
-            [ "${4:-}" = up ] && echo "touch '${S}/state/ble/up'" > "${S}/at-23" ;;
+            ;;
+        gone)
+            # Up, then pulled out at the 5th turn.
+            touch "${S}/state/ble/up"
+            echo "rm -f '${S}/usb/1-1.2/devnum'" > "${S}/at-5" ;;
     esac
     # pulzr-lock says what the hub's power is ($3: shared, port or none);
     # each port write is logged, so the off-then-on order can be checked.
     printf '#!/bin/sh\necho "{}"\n' > "${S}/bin/pulzr-lock"
     printf '#!/bin/sh\necho "%s"\n' "${3:-shared}" > "${S}/bin/jsonfilter"
+    }
     /bin/sleep 300 &
     PID=$!
     disown "${PID}"
@@ -65,6 +73,7 @@ EOF
     # The function alone: the script sources the board's config at the top.
     PATH="${S}/bin:${PATH}" S="${S}" sh -c '
         log() { echo "$*" >> "${S}/log"; }
+        kill() { [ "$1" = -0 ] || echo "$*" >> "${S}/killed"; command kill "$@"; }
         edge_state_dir() { echo "${S}/state"; }
         EDGE_BT_CLASS="${S}/class" PULZR_BLE_MARKS="${S}/marks"
         eval "$(awk "/^MARKS=/ || /^watch\\(\\) \\{/ || /^recover\\(\\) \\{/ || /^port_off\\(\\) \\{/ { on = 1 } on { print } /^}/ { on = 0 }" "$1")"
@@ -80,8 +89,9 @@ logged() { cat "${S}/log" 2>/dev/null | grep -c "$1"; }
 ports_on() { cat "${S}"/usb/1-1:1.0/1-1-port*/disable | tr -d '\n'; }
 
 # Never up, on a hub whose power is one gang: re-probed, its port reset,
-# every port of the hub off and on, then failed. 18 turns of 5 s between steps.
-watch_run "" 120 shared
+# every port of the hub off and on, then failed. 18 turns of 5 s between
+# steps, and pulzr-edge-ble restarted after each, as the next run goes on.
+watch_run "" 40 shared; for n in 1 2 3; do watch_run again 40; done
 check "never up: failed" failed "$(said)"
 check "never up: all three steps" 3 "$(step)"
 check "never up: re-probed" 1 "$(logged 're-probing its USB device 1-1.2')"
@@ -92,17 +102,18 @@ check "never up: every port back on" 00000 "$(ports_on)"
 check "never up: authorized again after" 1 "$(cat "${S}/usb/1-1.2/authorized")"
 check "never up: nothing left marked resetting" no "$([ -e "${S}/marks/usb-1-1.2.resetting" ] && echo yes || echo no)"
 check "never up: one scan, at failed" 1 "$(scans)"
+check "never up: restarted after each step" 3 "$(grep -c . "${S}/killed")"
 rm -rf "${S}"
 
 # A hub that switches power per port: only the dongle's port is cycled.
-watch_run "" 120 port
+watch_run "" 40 port; for n in 1 2 3; do watch_run again 40; done
 check "per-port hub: failed" failed "$(said)"
 check "per-port hub: its own port cycled" 1 "$(logged 'power-cycling USB port 1-1.2')"
 check "per-port hub: not the whole hub" 0 "$(logged 'every port of its hub')"
 rm -rf "${S}"
 
 # A hub that cannot switch power: no power cycle, failed after the reset.
-watch_run "" 120 none
+watch_run "" 40 none; for n in 1 2 3; do watch_run again 40; done
 check "no power switching: failed" failed "$(said)"
 check "no power switching: no power cycle" 0 "$(logged 'power-cycling')"
 rm -rf "${S}"
@@ -127,14 +138,19 @@ check "resumed: port reset next" 1 "$(logged 'resetting USB port')"
 check "resumed: not re-probed again" 0 "$(logged 're-probing')"
 rm -rf "${S}"
 
-# Replugged after failing: its own 90 s, no step at once. A replug that
-# loads the firmware is said up.
+# Replugged (turn 20: new device number): pulzr-edge-ble restarted at once,
+# no step; the next run's watch gives it its own 90 s.
 watch_run replug 36
-check "replug: no step within 90 s of it" 0 "$(logged 're-probing\|resetting\|power-cycling')"
-rm -rf "${S}"
-watch_run replug 30 shared up
-check "replug: up, then stopped" 2 "$(scans)"
 check "replug: no step" 0 "$(logged 're-probing\|resetting\|power-cycling')"
+check "replug: pulzr-edge-ble restarted" 1 "$(logged 'restarting pulzr-edge-ble')"
+check "replug: at once" 20 "$(cat "${S}/turns")"
 rm -rf "${S}"
 
+# Pulled out while up: restarted at once, and no longer marked in use.
+watch_run gone 30
+check "pulled out: pulzr-edge-ble restarted" 1 "$(logged 'restarting pulzr-edge-ble')"
+check "pulled out: at once" 5 "$(cat "${S}/turns")"
+check "pulled out: not marked in use" "" "$(said)"
+check "pulled out: a scan at up and one at the stop" 2 "$(scans)"
+rm -rf "${S}"
 exit "${FAIL}"
