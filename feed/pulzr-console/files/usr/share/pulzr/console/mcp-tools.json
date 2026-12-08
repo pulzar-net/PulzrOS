@@ -319,6 +319,17 @@
    }
   },
   {
+   "name": "lock_status",
+   "route": "GET /api/lock/status",
+   "description": "Port lock: the USB ports, Ethernet ports and SIM locked, their allowlists, and what was kept off",
+   "kind": "read",
+   "inputSchema": {
+    "type": "object",
+    "properties": {},
+    "additionalProperties": false
+   }
+  },
+  {
    "name": "lorawan",
    "route": "GET /api/lorawan/status",
    "description": "The LoRaWAN concentrator, its packet forwarder and its traffic",
@@ -933,6 +944,17 @@
      "remove": {}
     },
     "additionalProperties": false
+   }
+  },
+  {
+   "name": "set_lock",
+   "route": "POST /api/lock",
+   "description": "Port lock: lock or unlock USB ports (allowlisted VID:PID:serial), Ethernet ports (MAC allowlist) and the SIM (pinned ICCID); refuses what would lock the gateway out",
+   "kind": "destructive",
+   "inputSchema": {
+    "type": "object",
+    "properties": {},
+    "additionalProperties": true
    }
   },
   {

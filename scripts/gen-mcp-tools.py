@@ -102,6 +102,8 @@ TOOLS = {
     'POST /api/system/radio/region': ('radio_region', "Set the Z-Wave radio's region", 'write'),
     'GET /api/bluetooth/status': ('bluetooth_status', 'The Bluetooth radio and what it hears', 'read'),
     'POST /api/bluetooth': ('set_bluetooth', 'Bluetooth: on or off (enabled), active scanning (active), address prefixes to send (oui; empty sends all), the registered MACs to send (macs)', 'write'),
+    'GET /api/lock/status': ('lock_status', "Port lock: the USB ports, Ethernet ports and SIM locked, their allowlists, and what was kept off", 'read'),
+    'POST /api/lock': ('set_lock', 'Port lock: lock or unlock USB ports (allowlisted VID:PID:serial), Ethernet ports (MAC allowlist) and the SIM (pinned ICCID); refuses what would lock the gateway out', 'destructive'),
     'GET /api/network/status': ('network_status', 'Every interface: link, addresses, traffic, and the default route', 'read'),
     'GET /api/network/backhaul': ('backhaul', 'What carries the gateway to the internet now, and the ones waiting', 'read'),
     'POST /api/network/cellular': ('set_cellular', 'The cellular uplink: APN, PIN, roaming, on or off', 'destructive'),
