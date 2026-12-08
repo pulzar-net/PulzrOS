@@ -22,6 +22,7 @@ class World:
         self.token_polls = 0
         self.claim_state = 'pending'
         self.seen = None
+        self.not_admin = False
 
 
 W = World()
@@ -78,7 +79,7 @@ class Mock(BaseHTTPRequestHandler):
                 return self.reply(400, {'error': 'authorization_pending'})
             return self.reply(200, {'access_token': 'tok'})
         # ── Pulzar ──
-        if not authed or self.headers.get('X-Active-Org') != 'yc-demo':
+        if not authed or self.headers.get('X-Active-Org') not in ('yc-demo', 'mine'):
             return self.reply(401, {'error': 'unauthenticated'})
         if route == 'POST /api/v1/gateway-ops/claim/from-scan':
             return self.reply(200, {'claimId': CLAIM, 'state': 'pending'})
@@ -86,7 +87,12 @@ class Mock(BaseHTTPRequestHandler):
             return self.reply(200, {'claimId': CLAIM, 'eui': W.pulzar_eui, 'state': W.claim_state})
         if route == f'POST /api/v1/gateway-ops/claim/{CLAIM}/adopt':
             W.claim_state = 'adopted'
-            return self.reply(200, {'needsOfflineBundle': not W.online})
+            if self.headers.get('X-Active-Org') == 'yc-demo' and W.not_admin:
+                return self.reply(403, {'error': 'Organization admin role required'})
+            out = {'needsOfflineBundle': not W.online}
+            if body.get('toOrg'):
+                out['transfer'] = {'status': 'offered', 'to': {'alias': body['toOrg']}}
+            return self.reply(200, out)
         if route == f'POST /api/v1/gateway-ops/claim/{CLAIM}/bundle':
             return self.reply(200, {'bundle': 'B', 'signature': 'S'})
         if route == f'PUT /api/v1/gateways/{EUI}':
@@ -177,6 +183,21 @@ W.reset(pulzar_eui='ffffffffffffffff')
 code, _ = run('--yes')
 check('mismatch: exits 1', code, 1)
 check('mismatch: no adopt', any(r.endswith('/adopt') for r in routes()), False)
+
+# Not an admin of the target org: the server refuses, and the error says --via.
+W.reset(online=True)
+W.not_admin = True
+code, _ = run('--yes')
+check('not admin: exits 1', code, 1)
+
+# --via: claimed into the person's own org and offered to the target.
+W.reset(online=True)
+code, out = run('--via', 'mine')
+adopt = [(b, h) for m, p, b, h in W.calls if p.endswith('/adopt')]
+check('via: exits 0', code, 0)
+check('via: adopt is made in the own org, for the target',
+      (adopt[0][1].get('X-Active-Org'), adopt[0][0].get('toOrg')), ('mine', 'yc-demo'))
+check('via: says it waits on the target org', 'Offered to yc-demo' in out, True)
 
 server.shutdown()
 sys.exit(1 if failures else 0)

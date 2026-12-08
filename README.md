@@ -64,7 +64,7 @@ scripts/preclaim --org yc-demo --name "Bench Pi 4" --location 34.02,-118.28
 | Claim | The same calls as the console's Adopt page. A gateway with no internet gets the signed offline bundle over the cable. |
 | Done | It waits until Pulzar sees the gateway, sets the location, and prints its page. |
 
-`--flash rpi4` runs `flash.sh` first. Staff sign in with the default `--realm admin`; an org's admins use `--realm net`. To come online during the run, put the gateway and the Mac on a switch with a DHCP router: the console still answers at `192.168.61.1` on the same cable. `python3 scripts/test-preclaim.py` runs it against a mock console.
+Pulzar takes the claim only into an org you are an admin of, and refuses a gateway that is already adopted. For an org you do not run, `--via <your org>` claims it into yours and offers it; it moves once one of that org's admins accepts. `--flash rpi4` runs `flash.sh` first. Staff sign in with the default `--realm admin`; an org's admins use `--realm net`. To come online during the run, put the gateway and the Mac on a switch with a DHCP router: the console still answers at `192.168.61.1` on the same cable. `python3 scripts/test-preclaim.py` runs it against a mock console.
 
 ## Build from source
 

@@ -16,7 +16,10 @@ Cable the gateway's uplink port to the Mac's spare Ethernet port. Then:
   4. The person signs in to Pulzar with Keycloak's device flow, as gwsh does.
      The token lives in this process only: never printed, never written.
   5. The claim goes through the same API calls as the console's Adopt page:
-     from-scan for a gateway that never reached Pulzar, then adopt.
+     from-scan for a gateway that never reached Pulzar, then adopt. Pulzar
+     takes it only into an org the person is an admin of; for any other org,
+     --via claims it into theirs and offers it, and that org's admins accept
+     it (or not) under Gateways, Transfers. An adopted gateway is refused.
   6. A gateway with no internet gets the signed offline bundle over the cable
      (POST /api/claim/apply on the gateway, as the web flow's paste does).
   7. It waits for Pulzar to see the gateway, sets the location, and prints
@@ -283,12 +286,13 @@ def preclaim(args, console):
         print(f"\n  Board     {local.get('board')}\n  EUI       {eui}\n"
               f"  Hostname  {local.get('hostname')}\n"
               f"  Internet  {'yes' if local.get('online') else 'no (offline bundle over the cable)'}\n"
-              f"  Into      {args.org}" + (f" as \"{args.name}\"" if args.name else '') + '\n')
+              f"  Into      {args.org}" + (f" as \"{args.name}\"" if args.name else '')
+              + (f" (claimed into {args.via}, offered to {args.org})" if args.via else '') + '\n')
         if not args.yes and input('Claim it? [y/N] ').strip().lower() not in ('y', 'yes'):
             raise Failure('Nothing claimed.')
 
         claim_id, offline = parse_claim(local.get('url'))
-        pulzar = Pulzar(sign_in(args.realm, open_browser=not args.no_browser), args.org)
+        pulzar = Pulzar(sign_in(args.realm, open_browser=not args.no_browser), args.via or args.org)
         if offline:
             pulzar.call('POST', '/api/v1/gateway-ops/claim/from-scan', offline)
         claim = pulzar.call('GET', f'/api/v1/gateway-ops/claim/{claim_id}')
@@ -297,9 +301,24 @@ def preclaim(args, console):
         if claim.get('state') != 'pending':
             raise Failure(f"Pulzar says this claim is already {claim.get('state')}.")
 
-        adopted = pulzar.call('POST', f'/api/v1/gateway-ops/claim/{claim_id}/adopt',
-                              {'name': args.name or ''})
-        say(f'Claimed into {args.org}')
+        try:
+            adopted = pulzar.call('POST', f'/api/v1/gateway-ops/claim/{claim_id}/adopt',
+                                  {'name': args.name or '', **({'toOrg': args.org} if args.via else {})})
+        except Failure as e:
+            if 'admin' in str(e) and not args.via:
+                raise Failure(f'{str(e).rstrip(".")}. To give it to an org you do not run, claim it into yours '
+                              f'and offer it: --via <your org>.')
+            raise
+        say(f'Claimed into {args.via or args.org}')
+        transfer = adopted.get('transfer')
+        if args.via and not transfer:
+            raise Failure(f'Claimed into {args.via}, but Pulzar made no offer to {args.org}. '
+                          "Offer it from the gateway's page.")
+        if transfer:
+            if transfer.get('status') != 'offered':
+                raise Failure(f"Claimed into {args.via}, but the offer to {args.org} failed: "
+                              f"{transfer.get('error')}. Offer it from the gateway's page.")
+            say(f'Offered to {args.org}: an admin there accepts it under Gateways, Transfers')
         for warning in adopted.get('warnings') or []:
             print(f'  warn: {warning}')
 
@@ -337,6 +356,9 @@ def main(argv=None):
     p = argparse.ArgumentParser(description='Adopt a PulzrOS gateway over a cable from this Mac.')
     p.add_argument('--org', required=True, help='organization alias, e.g. yc-demo')
     p.add_argument('--name', help="the gateway's name in Pulzar")
+    p.add_argument('--via', metavar='ORG',
+                   help='for an --org you are not an admin of: claim into ORG (yours) and offer '
+                        'it to --org, whose admins accept it')
     p.add_argument('--location', type=location, help='lat,lon')
     p.add_argument('--flash', metavar='BOARD', help='write a card with flash.sh first (e.g. rpi4)')
     p.add_argument('--port', help='the Ethernet port the gateway is on (default: the one spare port that is up)')
