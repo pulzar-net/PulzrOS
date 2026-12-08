@@ -5,6 +5,8 @@
 #   pulzr-ble state    on, off, or absent -- one word, for the facts report
 #   pulzr-ble attach   power the chip and attach it; nothing if a controller is there
 #   pulzr-ble run      attach, write the config and exec pulzr-edge-ble (procd runs this)
+#   pulzr-ble setup    while unadopted: the Pulzar app's setup service
+#                      (pulzr-edge-ble ble-setup), on the same controller
 #
 # pulzr-edge-ble owns the whole controller over the HCI user channel: it scans
 # passively and sends each beacon whose MAC starts with one of pulzr.ble.oui
@@ -227,9 +229,41 @@ run() {
     exec /usr/sbin/pulzr-edge-ble ble "${cfg}"
 }
 
+# The Pulzar app's setup service, while unadopted: advertised so the app's
+# search finds this gateway, and a GATT service that hands its writes to
+# pulzr-setup (the console's setup calls). No scanning and no broker: an
+# unadopted gateway has neither a reason to upload nor a login to do it with.
+# Once the gateway is adopted pulzr-edge-ble tells the phone, drops the
+# service and stops advertising, but holds the controller: the watch below
+# restarts pulzr-ble then, which hands it to `run` (or to nothing, with
+# Bluetooth off), after long enough for the phone to hear `adopted`.
+setup() {
+    if [ "$(uci -q get pulzr.adoption.state)" = adopted ]; then
+        /etc/init.d/pulzr-ble restart >/dev/null 2>&1 &
+        exit 0
+    fi
+    # pulzr-edge before 0.5.14 has no setup service; asked, it would only
+    # print its usage every 10 s.
+    /usr/sbin/pulzr-edge-ble --help 2>&1 | grep -q ble-setup || {
+        log "this pulzr-edge-ble has no setup service"
+        /etc/init.d/pulzr-ble stop >/dev/null 2>&1 &
+        exit 0
+    }
+    attach || exit 1
+    hci="$(edge_ble_controller)"
+    command -v hciconfig >/dev/null && hciconfig "${hci}" down
+    (
+        while [ "$(uci -q get pulzr.adoption.state)" != adopted ]; do sleep 5; done
+        sleep 10
+        /etc/init.d/pulzr-ble restart
+    ) >/dev/null 2>&1 </dev/null &
+    exec /usr/sbin/pulzr-edge-ble ble-setup "${hci}" "$(edge_state_dir)/ble/keys"
+}
+
 case "$1" in
     state)  state ;;
+    setup)  setup ;;
     attach) attach ;;
     run)    run ;;
-    *)      echo "usage: pulzr-ble state|attach|run" >&2; exit 2 ;;
+    *)      echo "usage: pulzr-ble state|attach|run|setup" >&2; exit 2 ;;
 esac
