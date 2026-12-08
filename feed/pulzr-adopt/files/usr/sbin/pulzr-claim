@@ -12,6 +12,7 @@
 #   pulzr-claim report        tell Pulzr Cloud what this gateway is
 #   pulzr-claim radios        tell it what radios are plugged in, alone
 #   pulzr-claim lock          tell it what a locked port kept off, alone
+#   pulzr-claim broker-password   fetch the new broker password Pulzr was asked for
 #   pulzr-claim tunnel-test [seconds]
 #                               ask Pulzr Cloud to measure the tunnel's speed
 #   pulzr-claim reclaiming    exit 0 while a new claim waits to replace a
@@ -921,6 +922,56 @@ syslog_lines() {
     [ "${status}" = "200" ]
 }
 
+# A new broker password (net-api utils/broker_password.py), fetched over
+# HTTPS with the claim secret, which works whether or not the old password
+# still does: the old one stops working as this one is issued. Installed the
+# way an adoption bundle installs it (a uci batch on stdin, so it is on no
+# command line), every service holding the login restarted, then confirmed
+# once the broker takes it. Not confirmed, the next report fetches another.
+# The answer is never logged.
+broker_password() {
+    local raw status body user pass s tries=0
+    raw="$(call /api/v1/gateway-ops/broker-password \
+        "$(printf '{"claimId":"%s","secret":"%s"}' "$(claim_id)" "$(secret_in "${STATE}")")")" || {
+        log "broker password: Pulzr Cloud did not answer"
+        return 1
+    }
+    status="$(printf '%s' "${raw}" | tail -n1)"
+    [ "${status}" = 200 ] || { log "broker password: not issued (${status})"; return 1; }
+    body="$(printf '%s' "${raw}" | sed '$d')"
+    user="$(printf '%s' "${body}" | jsonfilter -e '@.username' 2>/dev/null)" || true
+    pass="$(printf '%s' "${body}" | jsonfilter -e '@.password' 2>/dev/null)" || true
+    # Both go inside single quotes below: nothing but what Pulzr mints.
+    case "${user}" in ''|*[!A-Za-z0-9._-]*) log "broker password: the answer has no username"; return 1 ;; esac
+    case "${pass}" in ''|*[!A-Za-z0-9_-]*) log "broker password: the answer has no password"; return 1 ;; esac
+    [ "${#pass}" -ge 20 ] || { log "broker password: the answer has no password"; return 1; }
+
+    uci -q batch <<EOF
+set pulzr.mqtt.username='${user}'
+set pulzr.mqtt.password='${pass}'
+EOF
+    uci commit pulzr
+    pass=""
+    # A uci commit from a shell fires no config trigger, and pulzr-ble has none.
+    for s in pulzr-mqtt-agent pulzr-packet-forwarder pulzr-edge pulzr-edge-ip pulzr-ble pulzr-edge-radios; do
+        [ -x "/etc/init.d/${s}" ] && "/etc/init.d/${s}" enabled && "/etc/init.d/${s}" restart >/dev/null 2>&1
+    done
+    log "broker password: a new one is installed"
+
+    until pulzr-mqtt-agent --check-login >/dev/null 2>&1; do
+        tries=$((tries + 1))
+        [ "${tries}" -lt 4 ] || { log "broker password: the broker does not take it yet; the next report fetches another"; return 1; }
+        sleep "${PULZR_CLAIM_SLEEP:-5}"
+    done
+    raw="$(call /api/v1/gateway-ops/broker-password \
+        "$(printf '{"claimId":"%s","secret":"%s","confirm":true}' "$(claim_id)" "$(secret_in "${STATE}")")")" || {
+        log "broker password: confirm not answered; the next report fetches another"
+        return 1
+    }
+    [ "$(printf '%s' "${raw}" | tail -n1)" = 200 ] || { log "broker password: confirm refused"; return 1; }
+    log "broker password: rotated and confirmed"
+}
+
 # Exits 0 when accepted, 3 when Pulzr Cloud says the claim is revoked, 1 for
 # anything else, including no answer.
 report() {
@@ -957,6 +1008,11 @@ report() {
             printf '%s' "${network}" > /tmp/pulzr-network.json
             pulzr-ports identify /tmp/pulzr-network.json 2>/dev/null || true
             rm -f /tmp/pulzr-network.json
+        fi
+        # A broker password rotation asked for in Pulzr: said on every report
+        # until this gateway confirms one, so a lost answer is fetched again.
+        if [ "$(echo "${response}" | jsonfilter -e '@.brokerPassword' 2>/dev/null)" = rotate ]; then
+            broker_password || true
         fi
         # The console certificate the cloud signed for this report's request.
         # Reported once more straight away, so it is held to the certificate
@@ -1043,6 +1099,7 @@ case "${1:-status}" in
     report)   report ;;
     radios)   radios ;;
     lock)     send_lock ;;
+    broker-password) broker_password ;;
     radio-backup) radio_backup "$2" "$3" ;;
     syslog)   syslog_lines "$2" ;;
     tunnel-test) tunnel_test "$2" ;;

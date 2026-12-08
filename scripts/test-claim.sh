@@ -34,7 +34,16 @@ cat > "${STUBS}/uci" <<'EOF'
 #!/bin/sh
 # uci -q get <key>, from a key=value file.
 [ "$1" = "-q" ] && shift
-[ "$1" = "get" ] || exit 1
+case "$1" in
+    # set lines from stdin, as `uci batch` takes them; the last one wins.
+    batch) sed -n "s/^set \([^=]*\)='\(.*\)'$/\1=\2/p" | while IFS= read -r kv; do
+               grep -v "^${kv%%=*}=" "${UCI_DB}" > "${UCI_DB}.new" 2>/dev/null; echo "${kv}" >> "${UCI_DB}.new"
+               mv "${UCI_DB}.new" "${UCI_DB}"
+           done; exit 0 ;;
+    commit) exit 0 ;;
+    get) ;;
+    *) exit 1 ;;
+esac
 grep -m1 "^$2=" "${UCI_DB}" 2>/dev/null | cut -d= -f2- | grep . || exit 1
 EOF
 
@@ -96,6 +105,12 @@ cat > "${STUBS}/pulzr-adopt" <<'EOF'
 echo "$*" >> "${SANDBOX}/adopt.log"
 [ "$1" = "--from-bundle" ] && cp "$2" "${SANDBOX}/installed-bundle.json"
 exit 0
+EOF
+
+# Whether the broker takes the login: fails while ${SANDBOX}/broker-refuses exists.
+cat > "${STUBS}/pulzr-mqtt-agent" <<'EOF'
+#!/bin/sh
+[ "$1" = "--check-login" ] && [ ! -e "${SANDBOX}/broker-refuses" ]
 EOF
 
 cat > "${STUBS}/pulzr-wireguard-enroll" <<'EOF'
@@ -183,6 +198,31 @@ check "report carries the host key" \
     [ "$(field "$(last_body report)" facts.sshHostKey)" = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAITEST" ]
 check "a board without a RAK power board reports it as null" \
     python3 -c 'import json,sys; assert json.loads(sys.argv[1])["facts"]["rakPower"] is None' "$(last_body report)"
+
+# A broker password rotation: fetched when the report says so, installed,
+# confirmed once the broker takes it, and on no command line or log line.
+NEWPW='NEWpw_abcdefghijklmnopqrstuvwxyz0123'
+answer report 200 '{"state":"adopted","backhaul":"ethernet","brokerPassword":"rotate"}'
+answer broker-password 200 "{\"username\":\"0b1c2d3e-uuid\",\"password\":\"${NEWPW}\"}"
+PULZR_CLAIM_SLEEP=0 claim report
+check "a rotation is fetched" [ "$(requests broker-password)" = 2 ]
+check "the new password is installed" grep -qx "pulzr.mqtt.password=${NEWPW}" "${UCI_DB}"
+check "with its username" grep -qx "pulzr.mqtt.username=0b1c2d3e-uuid" "${UCI_DB}"
+check "and confirmed" [ "$(field "$(last_body broker-password)" confirm)" = true ]
+check "the password is on no command line" not grep -q "${NEWPW}" "${CURL_LOG}.argv"
+check "nor in the log" not grep -q "${NEWPW}" "${SANDBOX}/log"
+: > "${CURL_LOG}"; touch "${SANDBOX}/broker-refuses"; export PULZR_CLAIM_SLEEP=0
+claim report
+check "a login the broker refuses is not confirmed" [ "$(requests broker-password)" = 1 ]
+rm -f "${SANDBOX}/broker-refuses"
+answer broker-password 200 '{"username":"u","password":"x y'"'"'z"}'
+: > "${CURL_LOG}"; cp "${UCI_DB}" "${UCI_DB}.before"
+claim report
+check "an answer that is not a password installs nothing" cmp -s "${UCI_DB}" "${UCI_DB}.before"
+answer report 200 '{"state":"adopted","backhaul":"ethernet"}'
+: > "${CURL_LOG}"
+claim report
+check "no rotation asked, none fetched" [ "$(requests broker-password)" = 0 ]
 
 # The management ports listening beyond loopback, from the socket table: SSH
 # and the tunnel console on any address, never telnet on 127.0.0.1, nor a

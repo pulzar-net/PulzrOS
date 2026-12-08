@@ -6,6 +6,7 @@
 #   pulzr-mqtt-agent                  listen for requests until killed
 #   pulzr-mqtt-agent --once           answer nothing; print what `status` would say
 #   pulzr-mqtt-agent --publish-state  publish the retained state again and exit
+#   pulzr-mqtt-agent --check-login    the same, exiting non-zero if the broker refuses the login
 #   pulzr-mqtt-agent --keepalive      print the keepalive the next connection uses
 #   pulzr-mqtt-agent --push lan|uplinks|dns|wireless|ports
 #                                     publish what changed without being asked
@@ -544,6 +545,17 @@ fi
 }
 
 mkdir -p "${STATE_DIR}"
+
+# Whether the broker takes this gateway's login now, with a real connection:
+# the retained state once more, exiting with mosquitto_pub's answer. Backoff
+# or not. pulzr-claim asks before confirming a new broker password.
+if [ "$1" = "--check-login" ]; then
+    dispatch all "" > "${STATE_DIR}/state.json.$$"
+    publish "${TOPIC_ROOT}/$(eui)/mgmt/state" "${STATE_DIR}/state.json.$$" retain
+    rc=$?
+    rm -f "${STATE_DIR}/state.json.$$"
+    exit "${rc}"
+fi
 
 # A radio plugged in or pulled out (pulzr-radios): the retained state again,
 # so whoever reads it later sees what is plugged in now. Not while the broker
