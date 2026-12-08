@@ -240,6 +240,8 @@ EOF
     # the config trigger that would otherwise notice.
     /etc/init.d/pulzr-mqtt-agent restart >/dev/null 2>&1
     /etc/init.d/pulzr-claim stop >/dev/null 2>&1
+    # Off the site's mDNS: the Pulzar app's search is for unadopted gateways.
+    /usr/sbin/pulzr-claim advert off >/dev/null 2>&1
 
     # The other half of the pair: claiming stops, reporting starts. Enabled as
     # well as started, so it survives the next boot — this is the only moment

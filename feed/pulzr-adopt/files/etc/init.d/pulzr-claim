@@ -27,7 +27,15 @@ STOP=10
 USE_PROCD=1
 
 start_service() {
-    [ "$(uci -q get pulzr.adoption.state)" = "adopted" ] && return 0
+    # The Pulzar app's search on this Wi-Fi, while unadopted. pulzr-adopt
+    # takes it down on adoption; off here too in case a power cut came
+    # between the two. Not in a stop_service: every restart (each change to
+    # the pulzr config) would reload the firewall and umdns twice.
+    if [ "$(uci -q get pulzr.adoption.state)" = "adopted" ]; then
+        /usr/sbin/pulzr-claim advert off
+        return 0
+    fi
+    /usr/sbin/pulzr-claim advert on
 
     procd_open_instance claim
     procd_set_param command /usr/sbin/pulzr-claim-loop

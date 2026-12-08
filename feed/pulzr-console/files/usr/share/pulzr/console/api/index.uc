@@ -58,6 +58,7 @@ let addons = loadfile('/usr/share/pulzr/console/lib/addons.uc', { raw_mode: true
 let radios = loadfile('/usr/share/pulzr/console/lib/radios.uc', { raw_mode: true })();
 let thread = loadfile('/usr/share/pulzr/console/lib/thread.uc', { raw_mode: true })();
 let radio = loadfile('/usr/share/pulzr/console/lib/radio.uc', { raw_mode: true })();
+let setup = loadfile('/usr/share/pulzr/console/lib/setup.uc', { raw_mode: true })();
 // What changes the gateway, shared with the terminal UI; see actions.uc.
 let actions = loadfile('/usr/share/pulzr/console/lib/actions.uc', { raw_mode: true })();
 // The gateway's MCP server and its agent tokens; see mcp.uc.
@@ -124,6 +125,14 @@ const PUBLIC = {
     // local management rather than access to anything.
     'POST /api/claim/check-adoption': true,
     'GET  /api/claim/check-adoption': true,
+
+    // The Pulzar app on the setup AP (lib/setup.uc): who this is, the
+    // networks it hears, and the one to join. Open because the app has no
+    // session to give, and only while unadopted, the terms the open AP itself
+    // keeps (pulzr-ap); each also answers nobody but a client of that AP.
+    'GET  /api/setup/identity': true,
+    'GET  /api/setup/wifi/scan': true,
+    'POST /api/setup/wifi': true,
 };
 
 // The claim routes answer only while the gateway is unadopted. Once it belongs
@@ -133,6 +142,9 @@ const PROVISIONING_ONLY = {
     'GET  /api/claim/qr': true,
     'POST /api/claim/poll': true,
     'POST /api/claim/apply': true,
+    'GET  /api/setup/identity': true,
+    'GET  /api/setup/wifi/scan': true,
+    'POST /api/setup/wifi': true,
 };
 
 // Again while a claim waits to replace a revoked one, for the owner to scan
@@ -166,6 +178,13 @@ function respond(status, body, headers) {
 
 function error(status, message) {
     return respond(status, { error: message });
+}
+
+// A /api/setup route: a client of the setup AP only (lib/setup.uc).
+function setupAp(env, call) {
+    if (!setup.fromSetupAp(env.REMOTE_ADDR)) return error(403, 'Join the gateway\'s setup Wi-Fi.');
+    const result = call();
+    return result.error ? error(400, result.error) : respond(200, result);
 }
 
 function cookies(env) {
@@ -509,6 +528,9 @@ const ROUTES = {
         const result = actions.claimApply(req);
         return result.error ? error(400, result.error) : respond(200, result);
     },
+    'GET  /api/setup/identity': (env) => setupAp(env, () => setup.identity()),
+    'GET  /api/setup/wifi/scan': (env) => setupAp(env, () => setup.wifiScan()),
+    'POST /api/setup/wifi':     (env, req) => setupAp(env, () => setup.wifiSet(req)),
 
     // ── access: the setup AP, the portal, LAN DHCP ──────────────────────────
     //

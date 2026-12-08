@@ -42,9 +42,19 @@ case "$1" in
            done; exit 0 ;;
     commit) exit 0 ;;
     get) ;;
+    # set / add_list / del_list <key>=<value>; a list is its values, space-separated.
+    set|add_list|del_list)
+        k="${2%%=*}" v="${2#*=}"
+        old="$(awk -v k="${k}" 'index($0, k "=") == 1 { print substr($0, length(k) + 2); exit }' "${UCI_DB}" 2>/dev/null)"
+        case "$1" in
+            add_list) v="$(echo ${old} ${v})" ;;
+            del_list) v="$(for w in ${old}; do [ "${w}" = "${v}" ] || printf '%s ' "${w}"; done | sed 's/ $//')" ;;
+        esac
+        awk -v k="${k}" 'index($0, k "=") != 1' "${UCI_DB}" > "${UCI_DB}.new" 2>/dev/null; echo "${k}=${v}" >> "${UCI_DB}.new"
+        mv "${UCI_DB}.new" "${UCI_DB}"; exit 0 ;;
     *) exit 1 ;;
 esac
-grep -m1 "^$2=" "${UCI_DB}" 2>/dev/null | cut -d= -f2- | grep . || exit 1
+awk -v k="$2" 'index($0, k "=") == 1 { print substr($0, length(k) + 2); exit }' "${UCI_DB}" 2>/dev/null | grep . || exit 1
 EOF
 
 cat > "${STUBS}/jsonfilter" <<'EOF'
@@ -147,6 +157,7 @@ EOF
 export PATH="${STUBS}:${PATH}"
 export SANDBOX UCI_DB="${SANDBOX}/uci" CURL_DIR="${SANDBOX}/curl" CURL_LOG="${SANDBOX}/curl.log"
 export PULZR_CLAIM_DIR="${STATE}" PULZR_BOARD_CONF="${SANDBOX}/board.conf"
+export PULZR_UMDNS_DIR="${SANDBOX}"
 export PULZR_NET_URL="https://net.test"
 
 # ── helpers ─────────────────────────────────────────────────────────────────
@@ -464,6 +475,32 @@ check "status is still unadopted" [ "$(field "$(claim status)" state)" = unadopt
 # may read the gateway.
 check "curl was called" [ -s "${CURL_LOG}.argv" ]
 check "never with a secret on its command line" not grep -q '"secret"' "${CURL_LOG}.argv"
+
+# ── the Pulzar app's search on this Wi-Fi (advert) ──────────────────────────
+
+advert_file="${SANDBOX}/pulzar-setup.json"
+rm -f "${advert_file}" "${SANDBOX}/log"
+echo 'umdns.@umdns[0].network=linklocal devlan' >> "${UCI_DB}"
+claim advert on
+check "advert: unadopted, the service is written" [ -s "${advert_file}" ]
+check "advert: its TXT carries the claim, the EUI and the board" \
+    python3 -c 'import json,sys; t=json.load(open(sys.argv[1]))["pulzar-setup"]; assert t["service"]=="_pulzar-setup._tcp.local" and t["txt"]==["claim="+sys.argv[2],"eui=ac1f09fffe0a1b2c","board=rak7289cv2"], t' \
+    "${advert_file}" "$(cat "${STATE}/id")"
+check "advert: umdns serves the uplink networks too" \
+    [ "$(uci -q get 'umdns.@umdns[0].network')" = "linklocal devlan wan wwifi wwifi2" ]
+check "advert: mDNS let in from the wan zone" [ "$(uci -q get firewall.setup_mdns.enabled)" = 1 ]
+check "advert: one reload" [ "$(grep -c 'setup advert on' "${SANDBOX}/log")" = 1 ]
+claim advert on
+check "advert: on again changes nothing" [ "$(grep -c 'setup advert' "${SANDBOX}/log")" = 1 ]
+uci batch <<'EOF'
+set pulzr.adoption.state='adopted'
+EOF
+claim advert on
+check "advert: an adopted gateway is not advertised even if asked" [ ! -e "${advert_file}" ]
+check "advert: umdns back to its own networks" [ "$(uci -q get 'umdns.@umdns[0].network')" = "linklocal devlan" ]
+check "advert: mDNS from the wan zone shut" [ "$(uci -q get firewall.setup_mdns.enabled)" = 0 ]
+claim advert off
+check "advert: off again changes nothing" [ "$(grep -c 'setup advert' "${SANDBOX}/log")" = 2 ]
 
 echo "${pass} passed"
 exit "${fail}"

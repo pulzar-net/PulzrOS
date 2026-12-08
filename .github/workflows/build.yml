@@ -231,6 +231,12 @@ jobs:
       - name: WiFi uplink and roaming
         run: UCODE=/tmp/ucode/build/ucode scripts/test-wifi-uplink.sh
 
+      # What the Pulzar app reaches over Bluetooth and the setup AP while a
+      # gateway is unadopted (pulzr-setup, lib/setup.uc): refused once
+      # adopted, refusals said in state, a scan that fits its characteristic.
+      - name: Phone setup
+        run: UCODE=/tmp/ucode/build/ucode scripts/test-setup.sh
+
       # A speed test of one connection from the Backhaul page: out of that
       # uplink's own device, no route touched, and cellular only once its
       # cost is confirmed.

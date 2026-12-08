@@ -19,6 +19,8 @@
 #                               revoked one
 #   pulzr-claim backoff       seconds until the waiting claim is polled again
 #   pulzr-claim note-revoked  count an answer saying the claim is revoked
+#   pulzr-claim advert on|off   `_pulzar-setup._tcp` on the uplink networks
+#                               while unadopted (the init script's)
 #
 # ── HOW IT WORKS ───────────────────────────────────────────────────────────
 #
@@ -1085,6 +1087,64 @@ status() {
         "${online}"
 }
 
+# ── the Pulzar app's search on this Wi-Fi ─────────────────────────────────
+#
+# While unadopted, `_pulzar-setup._tcp` with the claim in its TXT, on the
+# networks the gateway's uplinks are on as well as the cable's: the phone
+# searching for gateways is on the site's Wi-Fi, not on a cable. 30-pulzr-
+# console keeps mDNS off those networks so an adopted gateway is not in every
+# service browser on a customer's LAN; an unadopted one holds nothing to lose
+# (the rule pulzr-ap keeps for its open AP), and it is off again the moment the
+# gateway is adopted. pulzr.local is answered there meanwhile too: umdns
+# cannot keep a name to one network.
+#
+# The claim id in the TXT lets anyone on that network claim the gateway into
+# their organization, as the QR on its label does anyone in front of it. The
+# app shows the EUI's last four to match against the label before it claims.
+ADVERT="${PULZR_UMDNS_DIR:-/etc/umdns}/pulzar-setup.json"
+ADVERT_NETS="wan wwifi wwifi2"
+
+advert() {
+    local want=off changed=0 n txt
+    [ "$1" = on ] && ! adopted && want=on
+    if [ "${want}" = on ]; then
+        ensure_identity
+        txt="$(printf '{\n\t"pulzar-setup": {\n\t\t"service": "_pulzar-setup._tcp.local",\n\t\t"port": 443,\n\t\t"txt": ["claim=%s", "eui=%s", "board=%s"]\n\t}\n}' \
+            "$(claim_id)" "$(uci -q get pulzr.identity.gateway_eui || true)" "${BOARD_ID}")"
+        [ "$(cat "${ADVERT}" 2>/dev/null)" = "${txt}" ] || { echo "${txt}" > "${ADVERT}"; changed=1; }
+        for n in ${ADVERT_NETS}; do
+            uci -q get "umdns.@umdns[0].network" 2>/dev/null | grep -qw "${n}" && continue
+            uci -q add_list "umdns.@umdns[0].network=${n}"; changed=1
+        done
+        if [ "$(uci -q get firewall.setup_mdns.enabled || true)" != 1 ]; then
+            uci -q batch <<EOF
+set firewall.setup_mdns=rule
+set firewall.setup_mdns.name='Allow-mDNS-setup'
+set firewall.setup_mdns.src='wan'
+set firewall.setup_mdns.proto='udp'
+set firewall.setup_mdns.dest_port='5353'
+set firewall.setup_mdns.target='ACCEPT'
+set firewall.setup_mdns.enabled='1'
+EOF
+            changed=1
+        fi
+    else
+        [ -e "${ADVERT}" ] && { rm -f "${ADVERT}"; changed=1; }
+        for n in ${ADVERT_NETS}; do
+            uci -q get "umdns.@umdns[0].network" 2>/dev/null | grep -qw "${n}" || continue
+            uci -q del_list "umdns.@umdns[0].network=${n}"; changed=1
+        done
+        if [ "$(uci -q get firewall.setup_mdns.enabled || true)" = 1 ]; then
+            uci -q set firewall.setup_mdns.enabled='0'; changed=1
+        fi
+    fi
+    [ "${changed}" = 1 ] || return 0
+    uci -q commit umdns; uci -q commit firewall
+    /etc/init.d/firewall reload >/dev/null 2>&1 || true
+    /etc/init.d/umdns restart >/dev/null 2>&1 || true
+    log "setup advert ${want}"
+}
+
 reset_claim() {
     rm -rf "${STATE}"
     mint
@@ -1108,5 +1168,6 @@ case "${1:-status}" in
     reclaiming)   reclaiming ;;
     backoff)      backoff ;;
     note-revoked) note_revoked ;;
-    *)        die "usage: pulzr-claim {status|qr|register|poll|report|radios|lock|syslog|tunnel-test|apply|reset|reclaiming|backoff|note-revoked}" ;;
+    advert)       advert "$2" ;;
+    *)        die "usage: pulzr-claim {status|qr|register|poll|report|radios|lock|syslog|tunnel-test|apply|reset|reclaiming|backoff|note-revoked|advert}" ;;
 esac
