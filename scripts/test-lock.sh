@@ -45,6 +45,9 @@ echo 1 > "${SYS}/devices/usb1/authorized_default"
 port usb1 usb1 1
 dev usb1/1-1 0424 ec00
 for n in 1 2 3 4 5; do port usb1/1-1 1-1 "${n}"; done
+# The Pi 3B's device tree names only the Ethernet under this hub, so the kernel
+# calls its four USB-A ports "not used".
+for n in 2 3 4 5; do echo "not used" > "${SYS}/devices/usb1/1-1/1-1:1.0/1-1-port${n}/connect_type"; done
 dev usb1/1-1/1-1.1 0424 ec00
 mkdir -p "${SYS}/devices/usb1/1-1/1-1.1/1-1.1:1.0/net/eth0" "${SYS}/class/net"
 ln -s "${SYS}/devices/usb1/1-1/1-1.1/1-1.1:1.0" "${SYS}/devices/usb1/1-1/1-1.1/1-1.1:1.0/net/eth0/device"
@@ -164,6 +167,7 @@ modes_of() { python3 -c 'import json,sys; d=json.loads(sys.argv[1]); print(",".j
 # ── USB ──
 st="$(lock status)"
 check "status is JSON" python3 -c 'import json,sys; json.loads(sys.argv[1])' "${st}"
+check "ports the device tree leaves out are listed" test "$(modes_of "${st}" 1-1.5)" = open,locked
 check "the Ethernet's port cannot be locked" test -z "$(modes_of "${st}" 1-1.1)"
 check "nor the hub carrying it" test -z "$(modes_of "${st}" 1-1)"
 check "a ganged hub's port is offered locked, not off" test "$(modes_of "${st}" 1-1.3)" = open,locked

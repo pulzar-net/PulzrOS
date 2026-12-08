@@ -64,14 +64,15 @@ lower() { printf '%s' "$1" | tr 'A-F' 'a-f'; }
 # ── USB ─────────────────────────────────────────────────────────────────────
 
 # Every hub port as "<port> <hub> <sysfs port dir>": a root hub's port 2 is
-# 1-2, the hub at 1-1's port 3 is 1-1.3, the name a device in it gets.
+# 1-2, the hub at 1-1's port 3 is 1-1.3, the name a device in it gets. Not
+# connect_type: a device tree that names one child of a hub (the Pi 3B's
+# Ethernet) makes the kernel call every other port of it "not used".
 usb_ports() {
     local d hub n
     for d in "${USB}"/*/*:1.0/*-port[0-9]*; do
         [ -d "${d}" ] || continue
         hub="${d%/*}"; hub="${hub%/*}"; hub="${hub##*/}"
         n="${d##*-port}"
-        case "$(cat "${d}/connect_type" 2>/dev/null)" in "not used") continue ;; esac
         case "${hub}" in
             usb*) echo "${hub#usb}-${n} ${hub} ${d}" ;;
             *) echo "${hub}.${n} ${hub} ${d}" ;;
