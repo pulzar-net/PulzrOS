@@ -31,11 +31,12 @@ enroll() {
     [ -n "${id}" ] && [ -n "${secret}" ] || { log "no claim identity to enrol with"; return 2; }
     [ -n "${key}" ] || { log "no WireGuard key yet"; return 1; }
 
-    raw="$(curl -sS --max-time 20 -w '\n%{http_code}' \
-        -H 'Content-Type: application/json' \
-        -X POST "${NET_URL}/api/v1/gateway-ops/wireguard/enroll" \
-        -d "$(printf '{"claimId":"%s","secret":"%s","publicKey":"%s"}' "${id}" "${secret}" "${key}")" \
-        2>/dev/null)" || return 1
+    # The secret on stdin, not on curl's command line (see pulzr-claim call).
+    raw="$(printf '{"claimId":"%s","secret":"%s","publicKey":"%s"}' "${id}" "${secret}" "${key}" \
+        | curl -sS --max-time 20 -w '\n%{http_code}' \
+            -H 'Content-Type: application/json' \
+            -X POST "${NET_URL}/api/v1/gateway-ops/wireguard/enroll" --data-binary @- \
+            2>/dev/null)" || return 1
     status="$(echo "${raw}" | tail -n1)"
     response="$(echo "${raw}" | sed '$d')"
 

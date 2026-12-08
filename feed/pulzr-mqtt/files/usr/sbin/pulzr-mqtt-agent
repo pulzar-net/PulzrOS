@@ -101,13 +101,32 @@ host()     { uci -q get pulzr.mqtt.host; }
 username() { uci -q get pulzr.mqtt.username; }
 password() { uci -q get pulzr.mqtt.password; }
 
+# The broker login is never on a command line: /proc/<pid>/cmdline, ps and
+# the console's process list show a command line to anyone who may read the
+# gateway, and mosquitto_sub's lives as long as the agent. mosquitto_pub and
+# mosquitto_sub read options from $XDG_CONFIG_HOME/mosquitto_pub (_sub)
+# before their arguments, so the login goes there, root-only, written again
+# before each connection so a password adoption changed is the one used.
+LOGIN_DIR="${STATE_DIR}/login"
+broker_login() {
+    local f
+    (
+        umask 077
+        mkdir -p "${LOGIN_DIR}" && chmod 700 "${LOGIN_DIR}" || exit 1
+        for f in mosquitto_pub mosquitto_sub; do
+            printf -- '-u %s\n-P %s\n' "$(username)" "$(password)" > "${LOGIN_DIR}/.${f}.$$" \
+                && mv "${LOGIN_DIR}/.${f}.$$" "${LOGIN_DIR}/${f}" || exit 1
+        done
+    )
+}
+
 # `mosquitto_pub -m` would put the payload on a command line, where a quote in
 # it is a syntax error and a backtick is worse. -f reads a file, which has no
 # such problem and no length limit either.
 publish() {
     local topic="$1" file="$2" retain="$3"
-    mosquitto_pub -h "$(host)" -p 8883 --capath /etc/ssl/certs \
-        -u "$(username)" -P "$(password)" \
+    broker_login || return 1
+    XDG_CONFIG_HOME="${LOGIN_DIR}" mosquitto_pub -h "$(host)" -p 8883 --capath /etc/ssl/certs \
         -t "${topic}" -f "${file}" -q 1 ${retain:+-r} >/dev/null 2>&1
 }
 
@@ -498,8 +517,7 @@ push_all() {
         printf '{"id":"push","ok":true,"push":"%s","at":%s,"result":%s}\n' "${kind}" "${at}" "${out}" >> "${file}"
         signature "${out}" > "${STATE_DIR}/pushing.${kind}"
     done
-    if [ -s "${file}" ] && mosquitto_pub -h "$(host)" -p 8883 --capath /etc/ssl/certs \
-        -u "$(username)" -P "$(password)" \
+    if [ -s "${file}" ] && broker_login && XDG_CONFIG_HOME="${LOGIN_DIR}" mosquitto_pub -h "$(host)" -p 8883 --capath /etc/ssl/certs \
         -t "${TOPIC_ROOT}/$(eui)/mgmt/response" -l -q 1 < "${file}" >/dev/null 2>&1; then
         for f in "${STATE_DIR}"/pushing.*; do
             [ -f "${f}" ] && mv "${f}" "${STATE_DIR}/pushed.${f##*/pushing.}"
@@ -626,8 +644,8 @@ STARTED="$(date +%s)"
 #
 # The topic prefix it was supposed to be suppressing is only printed when -v
 # is passed, which it is not.
-mosquitto_sub -h "$(host)" -p 8883 --capath /etc/ssl/certs \
-    -u "$(username)" -P "$(password)" \
+broker_login || { log "cannot write the broker login"; exit 1; }
+XDG_CONFIG_HOME="${LOGIN_DIR}" mosquitto_sub -h "$(host)" -p 8883 --capath /etc/ssl/certs \
     -t "${REQUEST}" -q 1 -k "${KEEPALIVE}" 2>/dev/null |
 while IFS= read -r line; do
     [ -n "${line}" ] || continue

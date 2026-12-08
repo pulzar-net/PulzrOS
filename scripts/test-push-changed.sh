@@ -37,6 +37,9 @@ STUB
 cat > "${STUBS}/mosquitto_pub" <<'STUB'
 #!/bin/sh
 [ -e "${SANDBOX}/offline" ] && exit 1
+echo "$*" >> "${SANDBOX}/argv"
+cat "${XDG_CONFIG_HOME:-/nonexistent}/mosquitto_pub" > "${SANDBOX}/login" 2>/dev/null
+ls -l "${XDG_CONFIG_HOME:-/nonexistent}/mosquitto_pub" > "${SANDBOX}/login.mode" 2>/dev/null
 while [ $# -gt 0 ]; do
     [ "$1" = "-f" ] && { cat "$2" >> "${SANDBOX}/pubs"; echo >> "${SANDBOX}/pubs"; }
     shift
@@ -131,6 +134,16 @@ check "the ports are sent" 6
 sed -i.bak 's/192.168.1.21/10.0.0.122/' "${SANDBOX}/ports.json"
 changed ports; settle
 check "and again when an address moves" 7
+
+# The broker login is on no command line, and reaches mosquitto_pub through
+# its root-only options file.
+if ! grep -q -- '-P' "${SANDBOX}/argv" && ! grep -qw pw "${SANDBOX}/argv" \
+    && grep -qx -- '-P pw' "${SANDBOX}/login" && grep -qx -- '-u gw' "${SANDBOX}/login" \
+    && grep -q '^-rw-------' "${SANDBOX}/login.mode"; then
+    pass=$((pass + 1)); echo "ok   the login is in a 0600 options file, not on the command line"
+else
+    fail=$((fail + 1)); echo "FAIL the login: argv $(tail -1 "${SANDBOX}/argv"), mode $(cat "${SANDBOX}/login.mode")"
+fi
 
 echo; echo "${pass} passed, ${fail} failed"
 [ "${fail}" -eq 0 ]

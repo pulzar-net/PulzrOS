@@ -607,10 +607,19 @@ let publish = (topic, body) => {
     let pass = run(['uci', '-q', 'get', 'pulzr.mqtt.password']).out;
     if (!length(host) || !length(user)) return false;
     let file = secretFile(sprintf('%J', body));
-    // The password goes on mosquitto_pub's command line as pulzr-mqtt-agent's
-    // does: it is the gateway's own broker login, already in its UCI.
-    let r = run(['mosquitto_pub', '-h', host, '-p', '8883', '--capath', '/etc/ssl/certs',
-                 '-u', user, '-P', pass, '-t', topic, '-f', file, '-q', '1']);
+    // The login is never on a command line, where the process list shows it
+    // to anyone who may read the gateway. mosquitto_pub reads options from
+    // $XDG_CONFIG_HOME/mosquitto_pub before its arguments, so it goes there,
+    // in a directory only root can read, gone before this returns.
+    let login = sprintf('%s/login.%d.%d', RUN_DIR, time(), ++secrets);
+    fs.mkdir(login, 0o700);
+    let f = fs.open(login + '/mosquitto_pub', 'w', 0o600);
+    if (f) { f.write(sprintf('-u %s\n-P %s\n', user, pass)); f.close(); }
+    let r = f ? run(['env', 'XDG_CONFIG_HOME=' + login, 'mosquitto_pub', '-h', host, '-p', '8883',
+                     '--capath', '/etc/ssl/certs', '-t', topic, '-f', file, '-q', '1'])
+              : { code: 1 };
+    fs.unlink(login + '/mosquitto_pub');
+    fs.rmdir(login);
     fs.unlink(file);
     return r.code == 0;
 };

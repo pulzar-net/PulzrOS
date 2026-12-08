@@ -270,10 +270,12 @@ revoked_answer() {
 }
 
 # POST a JSON body. Prints the response body, then the status on a line of its
-# own; non-zero only when there was no answer at all.
+# own; non-zero only when there was no answer at all. The body carries the
+# claim secret, so it goes to curl on stdin (printf is the shell's own), never
+# as an argument the process list would show.
 call() {
-    curl -sS --max-time 20 -w '\n%{http_code}' -X POST "${NET_URL}$1" \
-        -H 'Content-Type: application/json' -d "$2" 2>&1
+    printf '%s' "$2" | curl -sS --max-time 20 -w '\n%{http_code}' -X POST "${NET_URL}$1" \
+        -H 'Content-Type: application/json' --data-binary @- 2>&1
 }
 
 register_dir() {
@@ -818,9 +820,9 @@ tunnel_test() {
     case "${seconds}" in ''|*[!0-9]*) echo '{"error":"seconds"}'; return 2 ;; esac
     ensure_identity
     adopted || { echo '{"error":"not adopted"}'; return 1; }
-    curl -sS --max-time "$((seconds * 2 + 45))" -X POST "${NET_URL}/api/v1/gateway-ops/tunnel-test" \
-        -H 'Content-Type: application/json' \
-        -d "$(printf '{"claimId":"%s","secret":"%s","seconds":%d}' "$(claim_id)" "$(secret_in "${STATE}")" "${seconds}")" 2>/dev/null \
+    printf '{"claimId":"%s","secret":"%s","seconds":%d}' "$(claim_id)" "$(secret_in "${STATE}")" "${seconds}" \
+        | curl -sS --max-time "$((seconds * 2 + 45))" -X POST "${NET_URL}/api/v1/gateway-ops/tunnel-test" \
+            -H 'Content-Type: application/json' --data-binary @- 2>/dev/null \
         || echo '{"error":"Pulzr Cloud did not answer"}'
 }
 

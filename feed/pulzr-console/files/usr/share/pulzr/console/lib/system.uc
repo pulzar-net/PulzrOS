@@ -5,6 +5,7 @@ let readfile = _m_fs.readfile;; let writefile = _m_fs.writefile;; let lsdir = _m
 let _m_uci = require('uci');
 let cursor = _m_uci.cursor;
 let _m_util = loadfile('/usr/share/pulzr/console/lib/util.uc', { raw_mode: true })();
+let redact = loadfile('/usr/share/pulzr/console/lib/redact.uc', { raw_mode: true })();
 
 // ── forward declarations ────────────────────────────────────────────────────
 //
@@ -374,7 +375,8 @@ processes = function() {
         const rss = match(status, /VmRSS:\s+(\d+)/);
         // Arguments are NUL-separated. Split on the character itself: a regex
         // over the raw string stops at the first NUL and kept only argv[0].
-        const command = trim(join(' ', split(readfile(sprintf('/proc/%s/cmdline', pid)) ?? '', chr(0))));
+        // Secrets are taken out first (lib/redact.uc).
+        const command = trim(join(' ', redact(split(readfile(sprintf('/proc/%s/cmdline', pid)) ?? '', chr(0)))));
         list[length(list)] = {
             pid: int(pid),
             name: name ? name[1] : '',

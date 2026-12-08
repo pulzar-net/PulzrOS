@@ -62,10 +62,12 @@ EOF
 # the body after it. No file is no answer. Every request is logged.
 cat > "${STUBS}/curl" <<'EOF'
 #!/bin/sh
+printf '%s\n' "$*" >> "${CURL_LOG}.argv"
 url="" body="" write="" fail=""
 while [ $# -gt 0 ]; do
     case "$1" in
         -d) body="$2"; shift ;;
+        --data-binary) case "$2" in @-) body="$(cat)" ;; @*) body="$(cat "${2#@}")" ;; *) body="$2" ;; esac; shift ;;
         -w) write="$2"; shift ;;
         -X|-H|--max-time) shift ;;
         -f*) fail=1 ;;
@@ -417,6 +419,11 @@ answer poll 200 '{"state":"pending"}'
 claim poll
 check "which then registers" [ -e "${STATE}/registered" ]
 check "status is still unadopted" [ "$(field "$(claim status)" state)" = unadopted ]
+
+# No secret is ever an argument: the process list shows those to anyone who
+# may read the gateway.
+check "curl was called" [ -s "${CURL_LOG}.argv" ]
+check "never with a secret on its command line" not grep -q '"secret"' "${CURL_LOG}.argv"
 
 echo "${pass} passed"
 exit "${fail}"

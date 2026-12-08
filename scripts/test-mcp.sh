@@ -184,4 +184,16 @@ check 'skills are resources' 'pulzros://skills/device-onboarding' "$(run "$(rpc 
 check 'and read as markdown' '# Onboarding' "$(run "$(rpc "${ADMIN}" resources/read '{"uri":"pulzros://skills/device-onboarding"}')" | jq -r '.result.contents[0].text' | head -1)"
 check 'staff have the shell anywhere' yes "$(has "${staff_names}" shell)"
 
+# system_processes shows command lines to every reader: secrets come out.
+redacted() {
+    "${UCODE}" -e "print(join(' ', loadfile('${CONSOLE}/lib/redact.uc', { raw_mode: true })()(json(getenv('ARGS')))))" 2>&1
+}
+check 'a password after -P is hidden' 'mosquitto_sub -u gw -P *** -k 60' \
+    "$(ARGS='["mosquitto_sub","-u","gw","-P","hunter2","-k","60"]' redacted)"
+check 'and after --password=' 'x --password=***' "$(ARGS='["x","--password=hunter2"]' redacted)"
+check 'and in a URL' 'curl https://u:***@h/x' "$(ARGS='["curl","https://u:hunter2@h/x"]' redacted)"
+check 'and in a JSON body' 'curl -d {"claimId":"A","secret":"***"}' \
+    "$(ARGS='["curl","-d","{\"claimId\":\"A\",\"secret\":\"hunter2\"}"]' redacted)"
+check 'and nothing else' 'sh -c echo hi' "$(ARGS='["sh","-c","echo hi"]' redacted)"
+
 exit "${fail}"
