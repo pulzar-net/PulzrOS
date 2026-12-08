@@ -52,13 +52,12 @@ Versions are SemVer:
 
 | Change | Bump |
 |---|---|
-| Fixes only | Patch: `v0.21.1` |
-| New features or behavior | Minor: `v0.22.0` |
-| A config or protocol a gateway cannot upgrade across without help | Major from 1.0; minor, with a note in the release, until then |
+| A big new capability (a new radio family, a new platform), or a breaking change (a host or config a gateway moves across) | Minor: `v0.8.0`; major from 1.0 |
+| Everything else: fixes, new settings, pages, pushes and scan modes, console rework, add-on packaging | Patch: `v0.7.5` |
 
-A release candidate is a short bench step before a version ships, for a feature set that is already fixed: one or two at most, and no new feature goes into one. It is dotted (`v0.22.0-rc.1`), so its number compares as a number, and leads to that version's release (`v0.22.0`). Tags up to `v0.4.0-rc8` were undotted and still order: `rc8` reads as `rc.8`. Tags with a hyphen are pre-releases: installable by tag, never offered as the latest.
+A release candidate is a short bench step before a version ships, for a feature set that is already fixed: one or two at most, and no new feature goes into one. It is dotted (`v0.8.0-rc.1`), so its number compares as a number, and leads to that version's release (`v0.8.0`). Tags up to `v0.4.0-rc8` were undotted and still order: `rc8` reads as `rc.8`. Tags with a hyphen are pre-releases: installable by tag, never offered as the latest.
 
-Cut a release on the commit that sets `VERSION` to it, as an annotated tag whose message is the release notes: `git tag -a v0.22.0 --cleanup=whitespace -F notes.md`. Without `--cleanup=whitespace`, git drops Markdown headings as comments.
+Cut a release on the commit that sets `VERSION` to it, as an annotated tag whose message is the release notes: `git tag -a v0.8.0 --cleanup=whitespace -F notes.md`. Without `--cleanup=whitespace`, git drops Markdown headings as comments.
 
 The signed manifest beside each image names the release twice: `tag`, as tagged, and `version`, with a dotted release candidate written undotted (`v0.4.0-rc9`). Gateways up to `v0.4.0-rc8` order by `version`, and read `rc.9` as older than their own `rc8`, so they would refuse it as a downgrade. Newer gateways read both spellings as one release, and find the release's add-ons by `tag`.
 
@@ -80,21 +79,21 @@ Add-ons are signed separately, as an apk repository per release and architecture
 
 ## Earlier releases
 
-PulzrOS 0.4 shipped as 25 release candidates of `0.4.0` that each added features. They keep their tags, and a gateway running one reports the version it was built as. Their releases are titled with the version each would have had:
+PulzrOS 0.4 shipped as 25 release candidates of `0.4.0`. They keep their tags, and a gateway running one reports the version it was built as. Their releases are titled with the version each would have had:
 
 | Built as | Version | | Built as | Version |
 |---|---|---|---|---|
-| 0.4.0-rc1 (no release) | 0.4.0 | | 0.4.0-rc.14 (with rc.13) | 0.13.0 |
-| 0.4.0-rc2 | 0.4.1 | | 0.4.0-rc.15 | 0.14.0 |
-| 0.4.0-rc3 | 0.5.0 | | 0.4.0-rc.16 | 0.15.0 |
-| 0.4.0-rc4 | 0.5.1 | | 0.4.0-rc.17 | 0.15.1 |
-| 0.4.0-rc5 | 0.6.0 | | 0.4.0-rc.18 | 0.15.2 |
-| 0.4.0-rc6 | 0.7.0 | | 0.4.0-rc.19 | 0.16.0 |
-| 0.4.0-rc7 | 0.8.0 | | 0.4.0-rc.20 | 0.17.0 |
-| 0.4.0-rc8 | 0.9.0 | | 0.4.0-rc.21 | 0.18.0 |
-| 0.4.0-rc.9 (no release) | 0.10.0 | | 0.4.0-rc.22 | 0.19.0 |
-| 0.4.0-rc.10 | 0.11.0 | | 0.4.0-rc.23 | 0.19.1 |
-| 0.4.0-rc.11 | 0.12.0 | | 0.4.0-rc.24 | 0.20.0 |
-| 0.4.0-rc.12 | 0.12.1 | | 0.4.0-rc.25 | 0.20.1 |
+| 0.4.0-rc1 (no release) | 0.4.0 | | 0.4.0-rc.14 (with rc.13) | 0.5.6 |
+| 0.4.0-rc2 | 0.4.1 | | 0.4.0-rc.15 | 0.6.0 |
+| 0.4.0-rc3 | 0.4.2 | | 0.4.0-rc.16 | 0.6.1 |
+| 0.4.0-rc4 | 0.4.3 | | 0.4.0-rc.17 | 0.6.2 |
+| 0.4.0-rc5 | 0.4.4 | | 0.4.0-rc.18 | 0.6.3 |
+| 0.4.0-rc6 | 0.4.5 | | 0.4.0-rc.19 | 0.6.4 |
+| 0.4.0-rc7 | 0.5.0 | | 0.4.0-rc.20 | 0.6.5 |
+| 0.4.0-rc8 | 0.5.1 | | 0.4.0-rc.21 | 0.6.6 |
+| 0.4.0-rc.9 (no release) | 0.5.2 | | 0.4.0-rc.22 | 0.7.0 |
+| 0.4.0-rc.10 | 0.5.3 | | 0.4.0-rc.23 | 0.7.1 |
+| 0.4.0-rc.11 | 0.5.4 | | 0.4.0-rc.24 | 0.7.2 |
+| 0.4.0-rc.12 | 0.5.5 | | 0.4.0-rc.25 | 0.7.3 |
 
-`v0.21.0` follows `0.4.0-rc.25` (rc.26 was tagged and never released). Every version compare orders `0.21.0` above every `0.4.0-rc`.
+The minors: 0.4.0 the PulzrOS rename, 0.5.0 Zigbee, Z-Wave, Matter and Thread, 0.6.0 the pulzr.net hosts, 0.7.0 Bluetooth through a gateway. `v0.7.4` follows `0.4.0-rc.25` (rc.26 was tagged and never released). Every version compare orders `0.7.4` above every `0.4.0-rc`.
