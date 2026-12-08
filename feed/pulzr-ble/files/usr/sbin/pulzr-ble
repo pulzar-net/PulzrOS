@@ -99,7 +99,8 @@ MARKS="${PULZR_BLE_MARKS:-/var/run/pulzr-ble}"
 #      LAN9514, with the Ethernet on port 1) every port of the hub, in one
 #      local step that needs no network until it is done
 #
-# and after that it is failed: "replug it". The step reached is kept across
+# and after that it is failed: "replug it". Steps 2 and 3 are skipped where
+# the hub's power is one gang with another radio or a modem on it. The step reached is kept across
 # pulzr-edge-ble's respawns (a step takes its controller away) and across the
 # hotplug's remove of a device this took off its port (`.resetting`). A UART
 # chip has no `authorized` and is left alone.
@@ -149,7 +150,7 @@ watch() {
             now=failed
         fi
         if [ "${now}" != "${said}" ]; then
-            [ "${now}" = failed ] && log "$1 (USB ${port}) did not come up after a reset and a power cycle; replug it"
+            [ "${now}" = failed ] && log "$1 (USB ${port}) did not come up; replug it"
             echo "${now}" > "${mark}"
             said="${now}"
             pulzr-radios scan >/dev/null 2>&1
@@ -169,22 +170,40 @@ watch() {
 # One recovery step ($4) for the dongle at $2; false when this hardware
 # cannot take it.
 recover() {
-    local dev="$2" mark="$3" port="${2##*/}" hubport ports power
+    local dev="$2" mark="$3" port="${2##*/}" hubport status power ports d p
     echo "$4" > "${mark}.step"
+    hubport="$(readlink -f "${dev}/port")"
+    if [ "$4" -ge 2 ]; then
+        status="$(pulzr-lock status 2>/dev/null)"
+        power="$(echo "${status}" | jsonfilter -e "@.usb.ports[@.port='${port}'].power" 2>/dev/null)"
+        # Steps 2 and 3 take the port's power, and on a hub whose power is
+        # one gang that is every port's. Nothing else goes with it but a
+        # network interface, back in seconds: another radio or a modem would
+        # drop its network (the Zigbee dongle beside Bench Pi 3's did, at
+        # 0.7.6's upgrade), so the dongle is failed instead.
+        [ "${power}" = shared ] && for d in "${hubport%/*}"/*-port[0-9]*/device; do
+            [ -e "${d}" ] || continue
+            p="$(readlink -f "${d}")"; p="${p##*/}"
+            [ "${p}" = "${port}" ] && continue
+            case "$(echo "${status}" | jsonfilter -e "@.usb.ports[@.port='${p}'].reason" 2>/dev/null)" in
+                ""|*modem*)
+                    log "$1 did not come up; its hub's power is shared with USB ${p}, so it is not cut"
+                    echo 3 > "${mark}.step"
+                    return 1 ;;
+            esac
+        done
+    fi
     case "$4" in
         1)
             log "$1 has not come up in 90 s; re-probing its USB device ${port}"
             echo 0 > "${dev}/authorized"; sleep 2; echo 1 > "${dev}/authorized"
             return 0 ;;
         2)
-            hubport="$(readlink -f "${dev}/port")"
             [ -w "${hubport}/disable" ] || return 1
             log "$1 did not come up after a re-probe; resetting USB port ${port}"
             port_off "${mark}" 2 "${dev}" "${hubport}/disable"
             return 0 ;;
         3)
-            hubport="$(readlink -f "${dev}/port")"
-            power="$(pulzr-lock status 2>/dev/null | jsonfilter -e "@.usb.ports[@.port='${port}'].power" 2>/dev/null)"
             case "${power}" in
                 shared) ports="$(ls "${hubport%/*}"/*-port[0-9]*/disable 2>/dev/null)"
                         log "$1 did not come up after a USB reset; power-cycling every port of its hub (shared power) for 5 s" ;;

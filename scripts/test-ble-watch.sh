@@ -55,7 +55,21 @@ watch_run() {
     # pulzr-lock says what the hub's power is ($3: shared, port or none);
     # each port write is logged, so the off-then-on order can be checked.
     printf '#!/bin/sh\necho "{}"\n' > "${S}/bin/pulzr-lock"
-    printf '#!/bin/sh\necho "%s"\n' "${3:-shared}" > "${S}/bin/jsonfilter"
+    # Other devices on the hub ($4, N=reason: what pulzr-lock says port 1-1.N
+    # carries, empty for a plain device such as another radio).
+    for o in ${4:-}; do
+        mkdir -p "${S}/usb/1-1.${o%%=*}"
+        ln -s "${S}/usb/1-1.${o%%=*}" "${S}/usb/1-1:1.0/1-1-port${o%%=*}/device"
+        echo "${o#*=}" > "${S}/reason-1-1.${o%%=*}"
+    done
+    cat > "${S}/bin/jsonfilter" <<'EOF'
+#!/bin/sh
+case "$*" in
+    *.power*) echo "${POWER}" ;;
+    *) p="$*"; p="${p#*port=\'}"; cat "${S}/reason-${p%%\'*}" 2>/dev/null ;;
+esac
+EOF
+    echo "${3:-shared}" > "${S}/power"
     }
     /bin/sleep 300 &
     PID=$!
@@ -71,7 +85,7 @@ EOF
     printf '#!/bin/sh\necho "$*" >> "%s/radios"\n' "${S}" > "${S}/bin/pulzr-radios"
     chmod +x "${S}/bin/"*
     # The function alone: the script sources the board's config at the top.
-    PATH="${S}/bin:${PATH}" S="${S}" sh -c '
+    PATH="${S}/bin:${PATH}" S="${S}" POWER="$(cat "${S}/power")" sh -c '
         log() { echo "$*" >> "${S}/log"; }
         kill() { [ "$1" = -0 ] || echo "$*" >> "${S}/killed"; command kill "$@"; }
         edge_state_dir() { echo "${S}/state"; }
@@ -91,7 +105,7 @@ ports_on() { cat "${S}"/usb/1-1:1.0/1-1-port*/disable | tr -d '\n'; }
 # Never up, on a hub whose power is one gang: re-probed, its port reset,
 # every port of the hub off and on, then failed. 18 turns of 5 s between
 # steps, and pulzr-edge-ble restarted after each, as the next run goes on.
-watch_run "" 40 shared; for n in 1 2 3; do watch_run again 40; done
+watch_run "" 40 shared "1=eth0"; for n in 1 2 3; do watch_run again 40; done
 check "never up: failed" failed "$(said)"
 check "never up: all three steps" 3 "$(step)"
 check "never up: re-probed" 1 "$(logged 're-probing its USB device 1-1.2')"
@@ -104,6 +118,18 @@ check "never up: nothing left marked resetting" no "$([ -e "${S}/marks/usb-1-1.2
 check "never up: one scan, at failed" 1 "$(scans)"
 check "never up: restarted after each step" 3 "$(grep -c . "${S}/killed")"
 rm -rf "${S}"
+
+# Another radio on the gang (Bench Pi 3's Zigbee dongle on 1-1.4), or a
+# modem: re-probed only, then failed, and no port's power touched.
+for other in "4=" "3=modem"; do
+    watch_run "" 40 shared "1=eth0 ${other}"; for n in 1 2 3; do watch_run again 40; done
+    check "shared with ${other%%=*}: failed" failed "$(said)"
+    check "shared with ${other%%=*}: re-probed" 1 "$(logged 're-probing')"
+    check "shared with ${other%%=*}: says why" 1 "$(logged "shared with USB 1-1.${other%%=*}")"
+    check "shared with ${other%%=*}: no reset or power cycle" 0 "$(logged 'resetting\|power-cycling')"
+    check "shared with ${other%%=*}: replug asked once" 1 "$(logged 'replug it')"
+    rm -rf "${S}"
+done
 
 # A hub that switches power per port: only the dongle's port is cycled.
 watch_run "" 40 port; for n in 1 2 3; do watch_run again 40; done
