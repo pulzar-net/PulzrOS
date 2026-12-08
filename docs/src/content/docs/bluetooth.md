@@ -46,9 +46,12 @@ hub's power is one gang (the Raspberry Pi 3B's LAN9514, which also powers the
 Ethernet), the power cut takes every port of the hub in one local step, so
 the Ethernet drops for a few seconds. After the last step the dongle's radio
 is `failed` and Pulzr Net says to replug it. Bench Pi 3's RTL8761BU needs
-this after a warm reboot: powered through it, it most likely keeps the last boot's
-firmware patch and times out the next download (`download fw command failed
-(-110)`). `scripts/test-ble-watch.sh` checks the steps.
+this after a warm reboot: powered through it, it keeps the last boot's
+firmware and times out the next download (`download fw command failed
+(-110)`). Two seconds without power is enough: a 2 s replug loaded it,
+while re-authorizing it with the power on failed the same way. A device new
+on the port, replugged or reset, gets its own 90 s before any step.
+`scripts/test-ble-watch.sh` checks the steps.
 
 Bluetooth is little-endian only (bt-hci), so there is no pulzr-ble for a
 big-endian mips board.

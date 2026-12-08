@@ -27,6 +27,7 @@ watch_run() {
         "${S}/usb/1-1.2/1-1.2:1.0/bluetooth/hci0" "${S}/class" "${S}/usb/1-1:1.0"
     echo 1 > "${S}/usb/1-1.2/authorized"
     echo 2357 > "${S}/usb/1-1.2/idVendor"
+    echo 4 > "${S}/usb/1-1.2/devnum"
     for n in 1 2 3 4 5; do mkdir -p "${S}/usb/1-1:1.0/1-1-port${n}"; echo 0 > "${S}/usb/1-1:1.0/1-1-port${n}/disable"; done
     ln -s "${S}/usb/1-1:1.0/1-1-port2" "${S}/usb/1-1.2/port"
     ln -s ../.. "${S}/usb/1-1.2/1-1.2:1.0/bluetooth/hci0/device"
@@ -35,6 +36,14 @@ watch_run() {
         up) touch "${S}/state/ble/up" ;;
         failed) echo failed > "${S}/marks/usb-1-1.2"; echo 3 > "${S}/marks/usb-1-1.2.step" ;;
         step1) echo 1 > "${S}/marks/usb-1-1.2.step" ;;
+        replug)
+            # Failed for a while (100 s), then plugged in again at the 20th
+            # turn (the hotplug clears the marks, the device has a new
+            # number); up at the 23rd when $4 says so.
+            echo failed > "${S}/marks/usb-1-1.2"; echo 3 > "${S}/marks/usb-1-1.2.step"
+            printf 'rm -f "%s"/marks/usb-1-1.2 "%s"/marks/usb-1-1.2.step; echo 6 > "%s"/usb/1-1.2/devnum\n' \
+                "${S}" "${S}" "${S}" > "${S}/at-20"
+            [ "${4:-}" = up ] && echo "touch '${S}/state/ble/up'" > "${S}/at-23" ;;
     esac
     # pulzr-lock says what the hub's power is ($3: shared, port or none);
     # each port write is logged, so the off-then-on order can be checked.
@@ -47,6 +56,7 @@ watch_run() {
 #!/bin/sh
 n=\$(( \$(cat "${S}/turns" 2>/dev/null || echo 0) + 1 ))
 echo "\${n}" > "${S}/turns"
+[ -f "${S}/at-\${n}" ] && . "${S}/at-\${n}"
 [ "\${n}" -ge $2 ] && kill ${PID} 2>/dev/null
 exit 0
 EOF
@@ -115,6 +125,16 @@ rm -rf "${S}"
 watch_run step1 30
 check "resumed: port reset next" 1 "$(logged 'resetting USB port')"
 check "resumed: not re-probed again" 0 "$(logged 're-probing')"
+rm -rf "${S}"
+
+# Replugged after failing: its own 90 s, no step at once. A replug that
+# loads the firmware is said up.
+watch_run replug 36
+check "replug: no step within 90 s of it" 0 "$(logged 're-probing\|resetting\|power-cycling')"
+rm -rf "${S}"
+watch_run replug 30 shared up
+check "replug: up" up "$(said)"
+check "replug: no step" 0 "$(logged 're-probing\|resetting\|power-cycling')"
 rm -rf "${S}"
 
 exit "${FAIL}"
