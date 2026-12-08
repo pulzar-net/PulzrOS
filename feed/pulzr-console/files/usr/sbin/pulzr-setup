@@ -11,9 +11,12 @@
 //                                 first, at most <max> bytes
 //   pulzr-setup wifi-set < json   a network (setup.uc's wifiSet), on stdin,
 //                                 never the command line
-//   pulzr-setup hello <nonce>     {eui, nonce, certSha256: "", registered,
+//   pulzr-setup hello <nonce> [binding]
+//                                 {eui, nonce, certSha256: binding, registered,
 //                                 sig, sigQr}: pulzr-claim's proof over the
-//                                 app's nonce
+//                                 app's nonce and the setup service's binding
+//                                 of both key-agreement keys
+//   pulzr-setup refuse <why>      the next state.error
 //
 // A refused bundle or network comes back in the next status's state.error,
 // which is what the phone sees; the exit status says it too.
@@ -40,16 +43,18 @@ case 'wifi-scan':
     print(sprintf('%J', list));
     exit(0);
 case 'hello':
-    // Over Bluetooth there is no certificate to vouch for.
-    r = setup.hello(ARGV[1], false);
+    r = setup.hello(ARGV[1], ARGV[2]);
     break;
+case 'refuse':
+    setup.refuse(ARGV[1]);
+    exit(0);
 case 'wifi-set':
     let req = null;
     try { req = json(fs.stdin.read(4096) ?? ''); } catch (e) {}
     r = setup.wifiSet(req);
     break;
 default:
-    warn('usage: pulzr-setup status|bundle <file>|wifi-scan <max>|wifi-set|hello <nonce>\n');
+    warn('usage: pulzr-setup status|bundle <file>|wifi-scan <max>|wifi-set|hello <nonce> [binding]|refuse <why>\n');
     exit(2);
 }
 print(sprintf('%J\n', r));

@@ -536,7 +536,7 @@ const ROUTES = {
     'GET  /api/setup/state':    (env) => setupAp(env, () => setup.state()),
     // On the setup Wi-Fi the hello also vouches for this console's
     // certificate, which the app pins for the rest of the session.
-    'POST /api/setup/hello':    (env, req) => setupAp(env, () => setup.hello(req?.nonce, true)),
+    'POST /api/setup/hello':    (env, req) => setupAp(env, () => setup.hello(req?.nonce, setup.certSha256())),
     'GET  /api/setup/wifi/scan': (env) => setupAp(env, () => setup.wifiScan()),
     'POST /api/setup/wifi':     (env, req) => setupAp(env, () => setup.wifiSet(req)),
 

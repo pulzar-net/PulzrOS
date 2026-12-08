@@ -25,7 +25,7 @@ let access = loadfile('/usr/share/pulzr/console/lib/access.uc', { raw_mode: true
 let ports = loadfile('/usr/share/pulzr/console/lib/ports.uc', { raw_mode: true })();
 let wififail = loadfile('/usr/share/pulzr/console/lib/wififail.uc', { raw_mode: true })();
 
-let identity, hello, state, status, bundle, wifiScan, wifiSet, fromSetupAp, board, noted, macs, uplink, probe, ethernet, certSha256;
+let identity, hello, refuse, state, status, bundle, wifiScan, wifiSet, fromSetupAp, board, noted, macs, uplink, probe, ethernet, certSha256;
 
 let run = _m_util.run;; let runJson = _m_util.runJson;; let readfile = _m_fs.readfile;
 
@@ -85,13 +85,22 @@ certSha256 = function() {
 };
 
 // pulzr-claim's proof that the app is talking to this gateway, over the app's
-// nonce (and on the setup Wi-Fi, the certificate it is about to pin).
-hello = function(nonce, withCert) {
+// nonce and what binds the hello to this channel: on the setup Wi-Fi the
+// certificate the app is about to pin, over Bluetooth the hash of both sides'
+// key-agreement keys (pulzr-edge's setup service), empty for neither.
+hello = function(nonce, binding) {
     if (claim.isAdopted()) return ADOPTED;
-    if (type(nonce) != 'string' || !match(nonce, /^[A-Za-z0-9._-]{1,64}$/))
+    if (type(nonce) != 'string' || !match(nonce, /^[A-Za-z0-9._][A-Za-z0-9._-]{0,63}$/))
         return { error: 'That is not a nonce.' };
-    return runJson(sprintf("/usr/sbin/pulzr-claim hello '%s' '%s'", nonce, withCert ? certSha256() : ''))
+    if (binding && !match(binding, /^[0-9a-f]{64}$/)) return { error: 'That is not a binding.' };
+    return runJson(sprintf("/usr/sbin/pulzr-claim hello '%s' '%s'", nonce, binding ?? ''))
         ?? { error: 'Claim subsystem is not responding.' };
+};
+
+// A write pulzr-edge's setup service could not use (a bundle not sealed for
+// this connection), said where the phone will look: state.error.
+refuse = function(why) {
+    return noted({ error: substr(why ?? 'That was refused.', 0, 200) });
 };
 
 // Which hop stands between this gateway and Pulzr Cloud, on the uplink that
@@ -238,4 +247,4 @@ fromSetupAp = function(addr) {
     return net(ip) == net(addr) && addr != ip;
 };
 
-return { bundle, fromSetupAp, hello, identity, state, status, wifiScan, wifiSet };
+return { bundle, certSha256, fromSetupAp, hello, identity, refuse, state, status, wifiScan, wifiSet };

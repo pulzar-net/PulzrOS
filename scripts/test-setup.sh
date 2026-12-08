@@ -119,9 +119,17 @@ check "hello: over Bluetooth, no certificate" '{"nonce":"1765100000.Ab3_x","cert
     "$(setup hello 1765100000.Ab3_x | jq -c .)"
 setup hello "a'b" >/dev/null && rc=0 || rc=$?
 check "hello: a nonce that is not one refused" 1 "${rc}"
+binding="$(printf 'ab%.0s' $(seq 32))"
+check "hello: over Bluetooth, the setup service's binding of both keys is signed" "${binding}" \
+    "$(setup hello n2 "${binding}" | jq -r .certSha256)"
+setup hello n3 "not-a-binding" >/dev/null && rc=0 || rc=$?
+check "hello: a binding that is not one refused" 1 "${rc}"
+setup refuse "Send the bundle again: it was not sealed for this gateway."
+check "refuse: the phone hears it in state" "Send the bundle again: it was not sealed for this gateway." \
+    "$(setup status | jq -r .state.error)"
 cat > "${T}/hello.uc" <<EOF
 let setup = loadfile('${T}/lib/setup.uc', { raw_mode: true })();
-print(setup.hello('n1', true).certSha256);
+print(setup.hello('n1', setup.certSha256()).certSha256);
 EOF
 check "hello: on the setup Wi-Fi, the console certificate's DER hash" "${CERT_SHA}" \
     "$("${UCODE}" -R -L "${ROOT}/scripts/router-fixture/*.uc" -L "${MODULES}" "${T}/hello.uc")"
