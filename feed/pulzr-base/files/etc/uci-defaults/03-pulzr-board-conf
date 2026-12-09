@@ -1,0 +1,31 @@
+#!/bin/sh
+#
+# board.conf comes from the image. keep.d leaves it out for that reason, but a
+# bench gateway made a development one by hand (PULZR_DEV='1' added on the
+# device, the file listed in /etc/sysupgrade.conf so it survives) carries the
+# old image's copy into the new one. That gateway then reports the version it
+# came from forever: the install never finishes, and the add-ons it restores
+# are the old release's and refused. Bench Opal did this at 0.7.6 and 0.7.7.
+#
+# So after an upgrade the image's own copy wins, and PULZR_DEV, the one value
+# a device legitimately adds, is carried over. Numbered 03: after the ParkezeOS
+# migration, which leaves board.conf to the image, and before anything that
+# sources it.
+
+[ -n "${IPKG_INSTROOT}" ] && exit 0
+
+image="${PULZR_ROOT:-}/rom/etc/pulzr/board.conf"
+conf="${PULZR_ROOT:-}/etc/pulzr/board.conf"
+
+# No /rom (an image without an overlay) or no kept copy: nothing to undo.
+[ -f "${image}" ] || exit 0
+cmp -s "${image}" "${conf}" && exit 0
+
+dev=
+grep -qx "PULZR_DEV='1'" "${conf}" 2>/dev/null &&
+    ! grep -qx "PULZR_DEV='1'" "${image}" && dev=1
+
+{ cat "${image}" && if [ -n "${dev}" ]; then echo "PULZR_DEV='1'"; fi; } > "${conf}.new" &&
+    mv "${conf}.new" "${conf}" || exit 1
+
+exit 0
