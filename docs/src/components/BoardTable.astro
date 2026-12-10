@@ -2,7 +2,7 @@
 // The boards of one family, for the Hardware page; from the same facts as
 // each board's page (../boards.mjs).
 import { StatusBadge } from '@pulzr/docs-theme/components';
-import { BASE, boards, built, family, features, radio } from '../boards.mjs';
+import { BASE, boards, built, family, radios } from '../boards.mjs';
 interface Props {
 	family: string;
 }
@@ -11,15 +11,14 @@ const rows = boards().filter((b) => family(b) === Astro.props.family);
 
 <table class="pz-boards">
 	<thead>
-		<tr><th>Board</th><th>ID</th><th>LoRa radio</th><th>Features</th><th>Image</th></tr>
+		<tr><th>Board</th><th>ID</th><th>Built-in radios</th><th>Image</th></tr>
 	</thead>
 	<tbody>
 		{rows.map((b) => (
 			<tr>
 				<td class="name"><a href={`${BASE}/hardware/${b.id}.html`}>{b.name}</a></td>
 				<td class="id"><code>{b.id}</code></td>
-				<td data-label="LoRa radio">{radio(b)}</td>
-				<td data-label="Features">{features(b)}</td>
+				<td data-label="Built-in radios">{radios(b)}</td>
 				<td class="image">
 					<StatusBadge
 						label={built(b) ? 'CI' : 'Needs device support'}
@@ -32,8 +31,8 @@ const rows = boards().filter((b) => family(b) === Astro.props.family);
 </table>
 
 <style>
-	/* On a phone each board is a card: name and image state, then the radio
-	   and features, labelled. */
+	/* On a phone each board is a card: name and image state, then the radios,
+	   labelled. */
 	@media (max-width: 40rem) {
 		:global(.sl-markdown-content) table.pz-boards {
 			display: block;

@@ -32,32 +32,24 @@ export function family(b) {
 
 export const FAMILIES = ['Raspberry Pi', 'RAKwireless', 'Other'];
 
-export const FEATURES = {
-	lorawan: 'LoRaWAN',
-	gnss: 'GNSS',
-	bluetooth: 'Bluetooth LE',
-	cellular: 'Cellular',
-	wifi: 'WiFi',
-	lan: 'LAN ports',
-	dns: 'DNS',
-	failover: 'Uplink failover',
-	speedtest: 'Speed test',
-};
-
 export const built = (b) => b.status === 'supported';
 
 export function statusText(b) {
 	return built(b) ? 'Image built by CI' : 'No image yet: needs device support';
 }
 
-export const features = (b) => b.features.map((f) => FEATURES[f] ?? f).join(', ');
-
-export function radio(b) {
-	if (!b.features.includes('lorawan')) return 'None';
-	if (b.slots.length === 1 && b.slots[0] === 'auto') return 'Probed: SPI, USB or UART';
-	const n = b.slots.length;
-	const bus = [...new Set(b.slots.map((s) => s.split(':')[0].toUpperCase()))].join(', ');
-	return `${n * 8} channels, ${n === 1 ? 'one' : n} concentrator${n === 1 ? '' : 's'} on ${bus}`;
+// The radios the board has on it, not ones a kit or a USB port can take.
+export function radios(b) {
+	const out = [];
+	if (b.builtinAddons.includes('pulzr-lorawan')) {
+		const probed = b.slots.length === 1 && b.slots[0] === 'auto';
+		out.push(probed ? 'LoRaWAN' : `LoRaWAN (${b.slots.length * 8} channels)`);
+	}
+	if (b.features.includes('wifi')) out.push('WiFi');
+	if (b.bluetooth) out.push('Bluetooth LE');
+	if (b.builtinAddons.includes('pulzr-cellular')) out.push('LTE');
+	if (b.gps === 'fixed') out.push('GNSS');
+	return out.length ? out.join(', ') : 'None';
 }
 
 // Text from board.conf is plain text written for a terminal: it is escaped,
@@ -89,10 +81,9 @@ export function facts(b) {
 		['Image', statusText(b)],
 		['Install', b.install === 'sdcard' ? `<a href="${BASE}/flashing.html">SD card</a>` : 'From the running system or the bootloader'],
 		['OpenWrt', `${esc(b.openwrt)}, ${code(`${b.target}/${b.subtarget}`)}, ${code(b.arch)}`],
-		['Features', esc(features(b))],
-		['LoRa radio', esc(radio(b))],
+		['Built-in radios', esc(radios(b))],
 	];
-	if (b.features.includes('lorawan')) {
+	if (b.builtinAddons.includes('pulzr-lorawan')) {
 		if (b.part) rows.push(['Concentrator part', `${code(b.part)}${b.model ? `, ${code(b.model)}` : ''}`]);
 		b.slots.forEach((s, i) => rows.push([`Slot ${i}`, slot(s)]));
 	}
