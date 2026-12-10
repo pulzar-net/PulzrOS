@@ -39,6 +39,10 @@ nrf5sdk-tools`), then:
 BU840XE_KEY=fanstel.pem ./flash.sh # a secure bootloader: it says when one refuses
 ```
 
+If no port turns up, the dongle isn't in its bootloader (USB 1915:521f): hold
+its button while plugging it in. That is the usual Nordic USB DFU entry, not
+yet confirmed on this model.
+
 What it does: the image starts at 0x1000, after the MBR, as the Nordic USB
 bootloader loads it. The dongle enumerates as the bootloader's serial port
 (Nordic `1915:521f`), and the package goes over it:
