@@ -31,9 +31,17 @@ Needs a west workspace at s7-counter's Zephyr revision with its SDK
 
 ## Flash
 
-The image starts at 0x1000, after the MBR, as the Nordic USB bootloader
-loads it. Plug the dongle into a computer; it enumerates as the bootloader's
-serial port (Nordic `1915:521f`). Package and send it with nrfutil:
+Plug the dongle into a computer with nrfutil (and `nrfutil install
+nrf5sdk-tools`), then:
+
+```sh
+./flash.sh                         # builds if needed, flashes, checks it is back as 2fe3:000b
+BU840XE_KEY=fanstel.pem ./flash.sh # a secure bootloader: it says when one refuses
+```
+
+What it does: the image starts at 0x1000, after the MBR, as the Nordic USB
+bootloader loads it. The dongle enumerates as the bootloader's serial port
+(Nordic `1915:521f`), and the package goes over it:
 
 ```sh
 nrfutil pkg generate --hw-version 52 --sd-req 0x00 --application-version 1 \
@@ -41,6 +49,6 @@ nrfutil pkg generate --hw-version 52 --sd-req 0x00 --application-version 1 \
 nrfutil dfu usb-serial -pkg bu840xe-dfu.zip -p <port>
 ```
 
-Fanstel's dongles ship a secure bootloader that takes only packages signed
-with their published bootloader key (`--key-file`); an open bootloader takes
-an unsigned package. Afterwards it re-enumerates as `2fe3:000b`.
+Fanstel's dongles may ship a secure bootloader that takes only packages
+signed with their published bootloader key (`--key-file`); an open bootloader
+takes an unsigned package. Afterwards it re-enumerates as `2fe3:000b`.
