@@ -52,6 +52,8 @@ sed -e "s#/lib/functions/network.sh#${FIX}/network.sh#" \
     -e "s#/var/run/pulzr/#${T}/run/#g" \
     -e "s#/usr/sbin/pulzr-wifi-resolve#pulzr-wifi-resolve#" \
     -e "s#/usr/libexec/pulzr/wifi-diag#${T}/wifi-diag#" \
+    -e "s#/etc/pulzr/uplink-evidence#${T}/evidence#" \
+    -e "s#/proc/uptime#${T}/uptime#g" \
     "${ROOT}/feed/pulzr-base/files/usr/sbin/pulzr-wifi-uplink" > "${T}/uplink.sh"
 
 G=connectivitycheck_gstatic_com C=cp_cloudflare_com
@@ -175,6 +177,7 @@ dead() {
     reset; export "CURL_http_${G}=28 000 0 0" "CURL_http_${C}=28 000 0 0" "CURL_https_${C}=28 000 0 0"
     echo "{\"state\":\"offline\",\"ssid\":\"eduroam\",\"step\":\"connect_timeout\",\"since\":$(( $(date +%s) - $1 )),\"checkedAt\":1}" \
         > "${T}/run/wifi-uplink.json"
+    rm -f "${T}/run/wifi-uplink.outage"
     : > "${T}/events"; : > "${T}/log"
 }
 rm -f "${T}/run/wifi-uplink.bounced"
@@ -206,8 +209,103 @@ dead 400; export "CURL_http_${G}=0 302 0.01 0 https://portal.example/login"; up 
 check "a portal: left alone" "portal " "$(field state) $(grep wireless "${T}/events" || true)"
 rm -f "${T}/run/wifi-uplink.bounced"
 
+# Restarts that did not end it, and nothing else out: the gateway reboots,
+# keeping what it knew on flash first.
+echo "30000.00 1000.00" > "${T}/uptime"
+export DEFAULT_ROUTES="default via 10.30.0.1 dev phy0-sta0 proto static metric 30"
+long() {    # an outage $1 s old with $2 restarts, the last one long enough ago
+    dead "$1"; echo "$(( $(date +%s) - $1 )) $2" > "${T}/run/wifi-uplink.outage"
+    rm -f "${T}/run/wifi-uplink.bounced" "${T}"/evidence/*
+}
+long 2500 2; up check
+check "the only way out, 2 restarts, 2500 s: reboot" "reboot" "$(cat "${T}/events")"
+check "the reboot logged" \
+    "WiFi uplink eduroam: offline for 2500 s while associated, 2 restarts did not end it and nothing else reaches out, rebooting" \
+    "$(grep rebooting "${T}/log")"
+check "the reboot's evidence kept" "$(date +%s)-wwifi-reboot.log" "$(ls "${T}/evidence")"
+long 2500 1; up check
+check "one restart so far: another restart, not a reboot" \
+    "network.wireless down|network.wireless up" "$(paste -sd'|' - < "${T}/events")"
+check "the outage counts it" "$(( $(date +%s) - 2500 )) 2" "$(cat "${T}/run/wifi-uplink.outage")"
+long 1200 2; up check
+check "not long enough yet: a restart" "network.wireless down|network.wireless up" "$(paste -sd'|' - < "${T}/events")"
+echo "3000.00 100.00" > "${T}/uptime"
+long 2500 2; up check
+check "booted under six hours ago: no reboot" "network.wireless down|network.wireless up" "$(paste -sd'|' - < "${T}/events")"
+echo "30000.00 1000.00" > "${T}/uptime"
+DEFAULT_ROUTES="default via 192.168.8.1 dev eth0 proto static metric 10
+default via 10.30.0.1 dev phy0-sta0 proto static metric 30"
+long 2500 2; up check
+check "a cable with a route: no reboot" "network.wireless down|network.wireless up" "$(paste -sd'|' - < "${T}/events")"
+DEFAULT_ROUTES="default via 10.31.0.1 dev phy1-sta0 proto static metric 30
+default via 10.30.0.1 dev phy0-sta0 proto static metric 30"
+echo '{"state":"offline","ssid":"Other","since":1,"checkedAt":1}' > "${T}/run/wifi-uplink-wwifi2.json"
+long 2500 2; WIFI_DEV_wwifi2=phy1-sta0 up check
+check "the other WiFi, offline too: reboot" "reboot" "$(cat "${T}/events")"
+echo '{"state":"open","ssid":"Other","since":1,"checkedAt":1}' > "${T}/run/wifi-uplink-wwifi2.json"
+long 2500 2; WIFI_DEV_wwifi2=phy1-sta0 up check
+check "the other WiFi, open: no reboot" "network.wireless down|network.wireless up" "$(paste -sd'|' - < "${T}/events")"
+rm -f "${T}/run/wifi-uplink-wwifi2.json"
+export DEFAULT_ROUTES="default via 10.30.0.1 dev phy0-sta0 proto static metric 30"
+long 2500 2; WIFI_AP_RADIO=radio0 up check
+check "the setup AP on that radio: no reboot either" "" "$(cat "${T}/events")"
+
+# The first restart of an outage keeps its evidence; later ones do not.
+rm -f "${T}"/evidence/* "${T}/run/wifi-uplink.bounced"
+dead 200; up check
+check "first restart: evidence kept" "$(date +%s)-wwifi-restart.log" "$(ls "${T}/evidence")"
+check "what it was about, first" "WiFi uplink eduroam: offline for 200 s while associated" \
+    "$(head -n1 "${T}/evidence/$(date +%s)-wwifi-restart.log")"
+rm -f "${T}/run/wifi-uplink.bounced"
+dead 2000; echo "$(( $(date +%s) - 2000 )) 1" > "${T}/run/wifi-uplink.outage"; up check
+check "second restart: no more evidence" "1" "$(ls "${T}/evidence" | wc -l | tr -d ' ')"
+for n in 1 2 3 4; do : > "${T}/evidence/100${n}-wwifi-restart.told"; touch -t "20260101000${n}" "${T}/evidence/100${n}-wwifi-restart.told"; done
+rm -f "${T}/run/wifi-uplink.bounced"
+dead 200; mv "${T}/evidence/$(date +%s)-wwifi-restart.log" "${T}/old.log"; up check
+check "three files kept, the newest" "3 $(date +%s)-wwifi-restart.log" \
+    "$(ls "${T}/evidence" | wc -l | tr -d ' ') $(ls -1t "${T}/evidence" | head -n1)"
+
+# Once it answers open again: the evidence told to the log, once, and the
+# outage over.
+rm -f "${T}"/evidence/*; printf 'WiFi uplink eduroam: offline for 200 s\nline two\n' > "${T}/evidence/1-wwifi-restart.log"
+echo "1 1" > "${T}/run/wifi-uplink.outage"
+reset; : > "${T}/log"; up check
+check "open: the evidence into the log" \
+    "kept from an outage (all of it in ${T}/evidence/1-wwifi-restart.told):|  WiFi uplink eduroam: offline for 200 s|  line two" \
+    "$(grep -A2 'kept from an outage' "${T}/log" | paste -sd'|' -)"
+check "told once" "1-wwifi-restart.told" "$(ls "${T}/evidence")"
+# What pulzr-logship can send at once: the newest two files, each its head
+# and the last 18 notices of its log.
+rm -f "${T}"/evidence/*
+for n in 1 2 3; do
+    { echo "head $n"; echo "-- log"
+      i=0; while [ $i -lt 30 ]; do i=$((i + 1)); echo "Dec 10 0$n:00:$i daemon.info x: chatter $i"; echo "Dec 10 0$n:00:$i daemon.notice x: said $i"; done
+    } > "${T}/evidence/$n-wwifi-restart.log"
+    touch -t "20261210000$n" "${T}/evidence/$n-wwifi-restart.log"
+done
+echo "1 1" > "${T}/run/wifi-uplink.outage"
+reset; : > "${T}/log"; up check
+check "two files told, each 1 + 1 + 18 lines" "40" "$(grep -c 'kept from an outage\|^  ' "${T}/log")"
+check "the newest first, no chatter" "  head 3|  Dec 10 03:00:13 daemon.notice x: said 13" \
+    "$(grep -A2 'kept from an outage' "${T}/log" | sed -n '2,3p' | paste -sd'|' -)"
+check "the oldest only marked told" "1-wwifi-restart.told 2-wwifi-restart.told 3-wwifi-restart.told" "$(ls "${T}/evidence" | paste -sd' ' -)"
+check "open: the outage over" "gone" "$([ -f "${T}/run/wifi-uplink.outage" ] && echo kept || echo gone)"
+
 reset; WIFI_DEV='' up check
 check "not associated: no answer kept" "gone" "$([ -f "${T}/run/wifi-uplink.json" ] && echo kept || echo gone)"
+check "not associated: an outage begins" "$(date +%s) 0" "$(cat "${T}/run/wifi-uplink.outage")"
+rm -f "${T}/run/wifi-uplink.bounced" "${T}"/evidence/*; : > "${T}/events"; : > "${T}/log"
+echo "$(( $(date +%s) - 400 )) 0" > "${T}/run/wifi-uplink.outage"
+WIFI_DEV='' up check
+check "not associated five minutes: the radio restarted" \
+    "network.wireless down|network.wireless up" "$(paste -sd'|' - < "${T}/events")"
+check "and said so" "WiFi uplink eduroam: not associated for 400 s, restarting radio0" "$(grep restarting "${T}/log")"
+: > "${T}/events"; rm -f "${T}/run/wifi-uplink.bounced"
+echo "$(( $(date +%s) - 400 )) 0" > "${T}/run/wifi-uplink.outage"
+WIFI_DEV='' WIFI_STA_DISABLED=1 up check
+check "station switched off: left alone, no outage" "gone" \
+    "$(cat "${T}/events")$([ -f "${T}/run/wifi-uplink.outage" ] && echo kept || echo gone)"
+unset DEFAULT_ROUTES
 
 unset FAKE_NOW
 

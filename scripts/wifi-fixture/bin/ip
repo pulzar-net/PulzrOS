@@ -1,0 +1,4 @@
+#!/bin/sh
+# The default routes, one a line, from $DEFAULT_ROUTES.
+[ "$*" = "-4 route show default" ] && [ -n "${DEFAULT_ROUTES:-}" ] && printf '%s\n' "${DEFAULT_ROUTES}"
+exit 0

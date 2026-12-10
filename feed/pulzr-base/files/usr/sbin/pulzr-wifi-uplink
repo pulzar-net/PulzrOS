@@ -110,19 +110,62 @@
 # access points one restart every half hour, not one a minute. Not on a radio
 # carrying the setup AP: whoever is on it is fixing this already, and a
 # portal is not this (it answers; signing in is what it needs).
+#
+# A station that is configured and has dropped off its network altogether
+# (no device in netifd) is restarted the same way, after DOWN_AFTER: there is
+# no answer to keep for it, and before this there was nothing at all.
+#
+# ── WHEN RESTARTING THE RADIO IS NOT ENOUGH ────────────────────────────────
+#
+# Cigar Curer again (rc.23, 10 Dec 2026): on its 5 GHz station with nothing
+# on its WAN port, at 07:00 new connections stopped, one MQTT session limped
+# on for an hour, and then nothing for over seven hours, with nobody on site
+# to power-cycle it. A radio restart does not restart the driver or its firmware, and
+# every half hour it would only have done the same thing again. The hardware
+# watchdog is armed, but a kernel that is still running with a link that
+# carries nothing never trips it.
+#
+# So once one outage has lasted REBOOT_AFTER and REBOOT_BOUNCES restarts have
+# not ended it, and this WiFi is the gateway's only way out (no default route
+# through anything else, or only through another WiFi whose answer is not
+# "open"), the gateway reboots. A cable that is up but goes nowhere still
+# counts as a way out: this cannot tell that from a cable that works, and a
+# reboot that loses a working path is worse than none. Never within
+# REBOOT_UPTIME of the last boot, which is what keeps a network whose
+# internet is really gone from rebooting the gateway every forty minutes:
+# once every six hours at most, with nothing written to flash to remember it.
+#
+# ── WHAT IS KEPT FOR AFTERWARDS ────────────────────────────────────────────
+#
+# The log is in RAM, and pulzr-logship's queue with it, so a power cycle took
+# all of the evidence with it; and these lines were at info, below what is
+# sent at all. Changes of answer, restarts and the reboot are now notices.
+# Before the first restart of an outage and before a reboot, the last of the
+# log, the memory and the driver's view of the link go to a file in
+# EVIDENCE, on flash: at most two writes an outage, the newest three files
+# kept. The first time any uplink works afterwards, the files not yet told
+# are put into the log as notices, which pulzr-logship sends to Pulzr Cloud.
 
 . /lib/functions/network.sh
 . /usr/share/libubox/jshn.sh
 
 # Which station and answer file an interface has. wwifi keeps the file it
 # always had: signin.uc, access.uc and the report read it by that name.
+state_of() {
+    case "$1" in
+        wwifi)  echo /var/run/pulzr/wifi-uplink.json ;;
+        wwifi2) echo /var/run/pulzr/wifi-uplink-wwifi2.json ;;
+    esac
+}
 use() {
     IFACE="$1"
     case "${IFACE}" in
-        wwifi)  SECTION=pulzr_sta; STATE=/var/run/pulzr/wifi-uplink.json; LABEL='WiFi uplink' ;;
-        wwifi2) SECTION=pulzr_sta2; STATE=/var/run/pulzr/wifi-uplink-wwifi2.json; LABEL='Second WiFi uplink' ;;
+        wwifi)  SECTION=pulzr_sta; LABEL='WiFi uplink' ;;
+        wwifi2) SECTION=pulzr_sta2; LABEL='Second WiFi uplink' ;;
         *) echo "not a WiFi uplink: ${IFACE}" >&2; exit 2 ;;
     esac
+    STATE="$(state_of "${IFACE}")"
+    OUTAGE="${STATE%.json}.outage"
     # Per process: the hotplug and the radios page's handover can ask about
     # the same station at once.
     BODY="${STATE%.json}.$$.body"
@@ -133,12 +176,18 @@ TLS_URL="${PULZR_WIFI_TLS_URL:-https://cp.cloudflare.com/generate_204}"
 OPEN_METRIC=15
 BOUNCE_AFTER="${PULZR_WIFI_BOUNCE_AFTER:-180}"
 BOUNCE_EVERY="${PULZR_WIFI_BOUNCE_EVERY:-1800}"
+DOWN_AFTER="${PULZR_WIFI_DOWN_AFTER:-300}"
+REBOOT_AFTER="${PULZR_WIFI_REBOOT_AFTER:-2400}"
+REBOOT_BOUNCES=2
+REBOOT_UPTIME="${PULZR_WIFI_REBOOT_UPTIME:-21600}"
+EVIDENCE=/etc/pulzr/uplink-evidence
 # A board whose Wi-Fi driver can say why a link went dead ships this: given
 # the station device, it prints what the driver knows of the link.
 WIFI_DIAG=/usr/libexec/pulzr/wifi-diag
 HELD_METRIC=30
 
 log() { logger -t wifi-uplink -p daemon.info "$*"; }
+note() { logger -t wifi-uplink -p daemon.notice "$*"; }
 
 last() { [ -f "${STATE}" ] && jsonfilter -i "${STATE}" -e "@.$1" 2>/dev/null; }
 
@@ -269,11 +318,9 @@ bounce() {
     local radio
     radio="$(uci -q get "wireless.${SECTION}.device")"
     case "${radio}" in ''|*[!A-Za-z0-9_]*) return 0 ;; esac
-    log "${LABEL} ${net}: offline for $((now - since)) s while associated, restarting ${radio}"
-    # Before the restart clears it: what the driver knew of the dead link.
-    [ -x "${WIFI_DIAG}" ] && "${WIFI_DIAG}" "${dev}" 2>&1 | head -n 40 | while IFS= read -r line; do
-        log "${radio} before restart: ${line}"
-    done
+    note "${LABEL} ${net}: $1, restarting ${radio}"
+    diag "${radio} before restart"
+    [ -n "$2" ] && evidence restart "$1"
     ubus call network.wireless down "{\"device\":\"${radio}\"}" >/dev/null 2>&1
     for _ in 1 2 3 4 5 6 7 8 9 10; do
         sleep 1
@@ -282,14 +329,132 @@ bounce() {
     ubus call network.wireless up "{\"device\":\"${radio}\"}" >/dev/null 2>&1
 }
 
+# Before a restart or reboot clears it: what the driver knew of the dead
+# link, into the log, where the evidence file finds it too.
+diag() {
+    [ -n "${dev}" ] && [ -x "${WIFI_DIAG}" ] && "${WIFI_DIAG}" "${dev}" 2>&1 | head -n 40 | while IFS= read -r line; do
+        note "$1: ${line}"
+    done
+}
+
+# The station is set up and switched on, on a radio that is switched on.
+configured() {
+    local radio
+    [ "$(uci -q get "wireless.${SECTION}")" = wifi-iface ] || return 1
+    [ "$(uci -q get "wireless.${SECTION}.disabled")" = 1 ] && return 1
+    radio="$(uci -q get "wireless.${SECTION}.device")"
+    [ -n "${radio}" ] && [ "$(uci -q get "wireless.${radio}.disabled")" != 1 ]
+}
+
+# This outage, offline or dropped, across its restarts: o_start when it
+# began (the file's, or $1 for a new one) and o_bounces, the restarts so far.
+outage() {
+    o_start='' o_bounces=''
+    [ -f "${OUTAGE}" ] && read -r o_start o_bounces < "${OUTAGE}"
+    case "${o_start}" in ''|*[!0-9]*) o_start="$1" o_bounces=0
+        echo "${o_start} 0" > "${OUTAGE}" ;; esac
+    case "${o_bounces}" in ''|*[!0-9]*) o_bounces=0 ;; esac
+}
+
+# Anything but this station with a default route: a cable, cellular, or the
+# other WiFi station once its own answer is "open".
+other_uplink() {
+    local d o od
+    for d in $(ip -4 route show default 2>/dev/null | sed -n 's/.* dev \([^ ]*\).*/\1/p'); do
+        [ "${d}" = "${dev}" ] && continue
+        for o in wwifi wwifi2; do
+            [ "${o}" = "${IFACE}" ] && continue
+            network_get_device od "${o}" && [ "${od}" = "${d}" ] || continue
+            [ "$(jsonfilter -i "$(state_of "${o}")" -e '@.state' 2>/dev/null)" = open ] || continue 2
+        done
+        return 0
+    done
+    return 1
+}
+
+# Restart the radio once the outage is $2 seconds old, again every
+# BOUNCE_EVERY, and past REBOOT_AFTER and REBOOT_BOUNCES with no other way
+# out, reboot. $1 says what is wrong, for the log.
+recover() {
+    local bounced
+    [ "$(uci -q get wireless.pulzr_setup_ap.device)" = "$(uci -q get "wireless.${SECTION}.device")" ] && return 0
+    if [ "${o_bounces}" -ge "${REBOOT_BOUNCES}" ] && [ $((now - o_start)) -ge "${REBOOT_AFTER}" ] \
+            && [ "$(cut -d. -f1 /proc/uptime)" -ge "${REBOOT_UPTIME}" ] && ! other_uplink; then
+        note "${LABEL} ${net}: $1, ${o_bounces} restarts did not end it and nothing else reaches out, rebooting"
+        diag "before reboot"
+        evidence reboot "$1, ${o_bounces} restarts"
+        sync
+        reboot
+        return 0
+    fi
+    [ $((now - o_start)) -ge "$2" ] || return 0
+    bounced="$(cat "${STATE%.json}.bounced" 2>/dev/null)"
+    case "${bounced}" in ''|*[!0-9]*) bounced=0 ;; esac
+    [ $((now - bounced)) -ge "${BOUNCE_EVERY}" ] || return 0
+    echo "${now}" > "${STATE%.json}.bounced"
+    echo "${o_start} $((o_bounces + 1))" > "${OUTAGE}"
+    bounce "$1" "$([ "${o_bounces}" = 0 ] && echo first)"
+}
+
+# The last of the log (the driver's view of the link with it), the memory and
+# the routes, on flash, before the first restart of an outage and before a
+# reboot.
+evidence() {
+    local f old
+    mkdir -p "${EVIDENCE}" 2>/dev/null || return 0
+    f="${EVIDENCE}/${now}-${IFACE}-$1"
+    {
+        echo "${LABEL} ${net}: $2"
+        echo "up $(cut -d' ' -f1 /proc/uptime) s"
+        free
+        ip -4 route show default
+        echo "-- log"
+        logread | tail -n 150
+    } 2>/dev/null | head -c 24576 > "${f}.new" && mv "${f}.new" "${f}.log"
+    ls -1t "${EVIDENCE}" 2>/dev/null | sed 1,3d | while IFS= read -r old; do
+        rm -f "${EVIDENCE}/${old}"
+    done
+}
+
+# Each evidence file not yet told, into the log as notices, now that an
+# uplink works and pulzr-logship can send them; then marked told. Only what
+# fits the 60 lines pulzr-logship sends at once, past which it drops lines
+# (all 312 of two files, on the bench): the newest two files, each its head
+# (what it was, uptime, memory, routes) and the last 18 lines of its log at
+# notice and worse. The whole file stays on the gateway.
+replay() {
+    local f line n=0
+    for f in $(ls -1t "${EVIDENCE}"/*.log 2>/dev/null); do
+        n=$((n + 1))
+        if [ "${n}" -le 2 ]; then
+            note "kept from an outage (all of it in ${f%.log}.told):"
+            {
+                sed -n '1,/^-- log$/p' "${f}" | grep -v '^-- log$'
+                sed '1,/^-- log$/d' "${f}" | grep -vE '\.(info|debug) ' | tail -n 18
+            } | while IFS= read -r line; do note "  ${line}"; done
+        fi
+        mv "${f}" "${f%.log}.told"
+    done
+}
+
 check() {
     local dev gw servers verdict step host detail url hijack now previous since net reason \
-          f_verdict f_step f_host f_detail f_url target unchanged bounced restart
+          f_verdict f_step f_host f_detail f_url target unchanged
 
     # No WiFi uplink, or not associated: nothing to ask, and no answer to keep.
-    # The next one belongs to whatever network comes up next.
+    # The next one belongs to whatever network comes up next. A station that
+    # should be on a network and is not is still an outage of its own.
     if ! network_get_device dev "${IFACE}" || [ -z "${dev}" ]; then
+        dev=''
         rm -f "${STATE}"
+        if configured; then
+            now="$(date +%s)" net="$(ssid)"
+            outage "${now}"
+            recover "not associated for $((now - o_start)) s" "${DOWN_AFTER}"
+            other_uplink && replay
+        else
+            rm -f "${OUTAGE}"
+        fi
         return 0
     fi
     net="$(ssid)"
@@ -342,29 +507,27 @@ check() {
     reason="${step}${host:+ ${host}}${detail:+: ${detail}}"
     since="$(last since)"
     [ "${verdict}" = "${previous}" ] && [ -n "${since}" ] || since="${now}"
-    bounced="$(cat "${STATE%.json}.bounced" 2>/dev/null)"
-    case "${bounced}" in ''|*[!0-9]*) bounced=0 ;; esac
-    restart=''
-    if [ "${verdict}" = offline ] && [ $((now - since)) -ge "${BOUNCE_AFTER}" ] \
-            && [ $((now - bounced)) -ge "${BOUNCE_EVERY}" ] \
-            && [ "$(uci -q get wireless.pulzr_setup_ap.device)" != "$(uci -q get "wireless.${SECTION}.device")" ]; then
-        restart=1
-        echo "${now}" > "${STATE%.json}.bounced"
-    fi
     [ "${previous}" = "${verdict}" ] && [ "$(last step)$(last host)$(last detail)" = "${step}${host}${detail}" ] \
         && unchanged=1 || unchanged=''
     write
 
     if [ "${verdict}" = open ]; then set_metric "${OPEN_METRIC}"
     else set_metric "${HELD_METRIC}"; fi
-    [ -n "${restart}" ] && bounce
+    if [ "${verdict}" = offline ]; then
+        outage "${since}"
+        recover "offline for $((now - o_start)) s while associated" "${BOUNCE_AFTER}"
+        other_uplink && replay
+    else
+        rm -f "${OUTAGE}"
+        [ "${verdict}" = open ] && replay
+    fi
 
     [ -n "${unchanged}" ] && return 0
     if [ "${verdict}" = "${previous}" ]; then
         log "${LABEL} ${net}: ${verdict}${reason:+ (${reason})}${url:+ ${url}}"
         return 0
     fi
-    log "${LABEL} ${net}: ${previous:-unchecked} -> ${verdict}${reason:+ (${reason})}${url:+ ${url}}"
+    note "${LABEL} ${net}: ${previous:-unchecked} -> ${verdict}${reason:+ (${reason})}${url:+ ${url}}"
     [ -x /usr/sbin/pulzr-wireguard-route ] && /usr/sbin/pulzr-wireguard-route apply >/dev/null 2>&1
     [ -x /usr/sbin/pulzr-lora-route ] && /usr/sbin/pulzr-lora-route apply >/dev/null 2>&1
     # Pulzr Cloud shows the answer beside the gateway. No-ops when unadopted.

@@ -268,7 +268,31 @@ once every 30 minutes and never on a radio carrying the setup AP; the log
 says `offline for N s while associated, restarting radio0`. A site with one
 network has nowhere to roam to, and an associated station with an address
 is one netifd leaves alone: a GL-SFT1200 sat that way, its router's DNS not
-answering it, while a laptop on the same router was fine.
+answering it, while a laptop on the same router was fine. A station that is
+set up but has dropped off its network altogether (no device in netifd) gets
+the same restart after five minutes: `not associated for N s, restarting
+radio0`.
+
+A restart does not restart the Wi-Fi driver or its firmware. When one outage
+has lasted 40 minutes, two restarts have not ended it, and nothing else has
+a default route (no cable, no cellular, no other WiFi station whose answer
+is `open`), the gateway reboots, but never within six hours of its last
+boot, so a network whose internet is really gone costs one reboot every six
+hours at most. A cable that is up but reaches nothing still counts as a way
+out. The hardware watchdog does not cover this: a kernel that is still
+running with a link that carries nothing keeps petting it.
+
+These lines are notices, so `pulzr-logship` sends them. Before the first
+restart of an outage and before the reboot, the last 150 lines of the log,
+`free` and the default routes go to `/etc/pulzr/uplink-evidence/` on flash
+(the newest three files are kept). The first time the WiFi answers `open`
+again, or anything else has a default route, the newest two files not yet
+told go into the log as notices headed `kept from an outage`: each its head
+(what happened, uptime, memory, routes) and the last 18 lines of its log at
+notice and worse, which is what fits the 60 lines `pulzr-logship` sends at
+once. Every file is then renamed `.told`, the whole of it still on the
+gateway. A power cycle loses the log and the queue of lines not yet sent;
+this is what survives it.
 
 ### Cellular comes back on its own
 
