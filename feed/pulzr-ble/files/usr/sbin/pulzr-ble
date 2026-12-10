@@ -246,6 +246,9 @@ run() {
     top="$(edge_common)" || { log "not adopted yet"; exit 1; }
     attach || exit 1
     hci="$(edge_ble_controller)"
+    # Which one, for the bluetooth hotplug: a dongle plugged in later takes
+    # over from the board's chip.
+    mkdir -p "${MARKS}"; echo "${hci}" > "${MARKS}/controller"
     # The user channel needs the controller down; hciattach leaves it up.
     # Without hciconfig (no bluez-utils), pulzr-edge-ble waits for the
     # kernel's own power-off after setup.

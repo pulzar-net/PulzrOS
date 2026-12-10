@@ -138,6 +138,20 @@ check "a dongle btusb re-registered as hci1" "hci1" "$(controller hci1)"
 check "the lowest index of several, numerically" "hci2" "$(controller hci10 hci2)"
 check "a connection entry is not a controller" "hci0" "$(controller hci0 hci0:12)"
 check "no controller: nothing" "" "$(controller)"
+# hciN's device link: a UART chip's is under the SoC, a dongle's under a USB bus.
+controller_on() {
+    rm -rf "${SANDBOX}/bt" "${SANDBOX}/dev"; mkdir -p "${SANDBOX}/bt"
+    for e in "$@"; do
+        mkdir -p "${SANDBOX}/dev/${e#*=}" "${SANDBOX}/bt/${e%%=*}"
+        ln -s "${SANDBOX}/dev/${e#*=}" "${SANDBOX}/bt/${e%%=*}/device"
+    done
+    EDGE_BT_CLASS="${SANDBOX}/bt" sh -c '. "$1"; edge_ble_controller' sh "${LIB}"
+}
+check "a dongle plugged in after the board's chip wins" "hci1" \
+    "$(controller_on hci0=soc/3f215040.serial/serial0 hci1=soc/usb1/1-1/1-1.2/1-1.2:1.0)"
+check "the board's chip alone" "hci0" "$(controller_on hci0=soc/3f215040.serial/serial0)"
+check "the lowest of two dongles" "hci1" \
+    "$(controller_on hci0=soc/serial0 hci2=soc/usb1/1-1.3/1-1.3:1.0 hci1=soc/usb1/1-1.2/1-1.2:1.0)"
 
 # --- registered devices and active scanning ----------------------------------
 clear_uci; adopted

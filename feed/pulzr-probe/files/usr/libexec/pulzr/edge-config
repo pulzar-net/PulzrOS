@@ -96,14 +96,22 @@ edge_firmware() {
 # came up as hci1 on 30 Nov 2026), and a Pi with a dongle has two.
 EDGE_BT_CLASS="${EDGE_BT_CLASS:-/sys/class/bluetooth}"
 edge_ble_controller() {
-    local h n best=""
+    local h n best="" usb=""
     for h in "${EDGE_BT_CLASS}"/hci*; do
         [ -e "${h}" ] || continue
         n="${h##*/hci}"
         # hciN:handle entries are connections, not controllers.
         case "${n}" in '' | *[!0-9]*) continue ;; esac
         if [ -z "${best}" ] || [ "${n}" -lt "${best}" ]; then best="${n}"; fi
+        # A dongle over the board's own chip: it was plugged in for a reason
+        # (a Pi's BCM43430 is Bluetooth 4.1, no Coded PHY, and its antenna is
+        # a trace inside the case; a BU840XE is +20 dBm on an external one).
+        # Plugged in after the chip was attached, it is hci1, not hci0.
+        case "$(readlink -f "${h}/device")" in
+            */usb[0-9]*) if [ -z "${usb}" ] || [ "${n}" -lt "${usb}" ]; then usb="${n}"; fi ;;
+        esac
     done
+    [ -n "${usb}" ] && best="${usb}"
     [ -n "${best}" ] && echo "hci${best}"
 }
 

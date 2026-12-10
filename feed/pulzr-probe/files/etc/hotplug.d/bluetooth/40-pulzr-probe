@@ -2,4 +2,21 @@
 #
 # A USB Bluetooth controller appeared or went (hciN, once btusb has bound it).
 case "${ACTION}" in add|remove) /usr/sbin/pulzr-radios hotplug ;; esac
+
+# A dongle plugged in while pulzr-edge-ble runs on the board's own chip (a
+# Pi's) takes over from it: edge_ble_controller prefers USB, but only at the
+# next start. A dongle replacing a dongle is pulzr-ble's own watch's.
+was="$(cat /var/run/pulzr-ble/controller 2>/dev/null)"
+if [ "${ACTION}" = add ] && [ -n "${was}" ]; then
+    case "$(readlink -f "/sys/class/bluetooth/${was}/device")" in
+        */usb[0-9]*) ;;
+        *)
+            . /usr/libexec/pulzr/edge-config
+            if [ "$(edge_ble_controller)" != "${was}" ]; then
+                logger -t pulzr-ble -p daemon.info "a USB Bluetooth adapter was plugged in; moving from ${was} to it"
+                /etc/init.d/pulzr-ble restart
+            fi
+            ;;
+    esac
+fi
 exit 0
