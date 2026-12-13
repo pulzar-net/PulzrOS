@@ -79,7 +79,8 @@ what brings it:
 4. pulzr-addon installs it from the release's add-on repository, about
    4 MB to download (11-16 MB installed): ModemManager with glib, libqmi and libmbim,
    usb-modeswitch, usbmuxd, and the kmods built for exactly this release's
-   kernel. On a gateway whose only uplink is that modem's SIM nothing can be
+   kernel. CDC-ECM's driver is the image's own on every board, so a stick in
+   its router mode already has an Ethernet port before the add-on. On a gateway whose only uplink is that modem's SIM nothing can be
    downloaded until a cable or WiFi is there: cellular is the add-on.
 5. Its uci-defaults define `wwan` and `usbwan`, load the kmods and replay the
    USB add events, so the modem already plugged in is bound (and switched out

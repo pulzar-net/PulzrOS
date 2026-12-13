@@ -22,8 +22,8 @@ PULZR_FEATURES="${PULZR_FEATURES} lan"
 
 A USB adapter also needs its driver in `PACKAGES_BOARD`:
 `kmod-usb-net-rtl8152` for the common Realtek ones, `kmod-usb-net-asix-ax88179`
-for ASIX, `kmod-usb-net-cdc-ether` for adapters that follow the standard. On a
-Pi the adapter is `eth1`.
+for ASIX. One that follows the standard (CDC-ECM) needs nothing: every image
+has `kmod-usb-net-cdc-ether`. On a Pi the adapter is `eth1`.
 
 `PULZR_DEVLAN_IPADDR` is the gateway's address on it, `192.168.64.1` unless
 the board says otherwise. The first boot builds the rest
