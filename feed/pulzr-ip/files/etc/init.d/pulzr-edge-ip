@@ -10,6 +10,14 @@
 # pulzr-lan's devlan_extra). A request goes only to a device on one of them,
 # so a subnet added or removed restarts this.
 #
+# [ip] accessory is the router of a USB Ethernet uplink (usbwan, the cellular
+# add-on's): a cellular stick in its router mode is managed at that one
+# address, not its subnet, which is the stick's and holds nothing else of
+# ours. [ip] wifi_join, where the board has a radio and wpa_supplicant, lets
+# a codec join a stick's own Wi-Fi for one round, which is how a stick in its
+# modem mode is reached at all (wifi-join). A gateway with any of the three
+# runs this; one with none does not.
+#
 # START=97, after the management agent (96), which wants the same credentials.
 
 START=97
@@ -25,20 +33,42 @@ lan_subnets() {
 	ip -4 -o addr show dev br-devlan 2>/dev/null | awk '{ for (i = 1; i < NF; i++) if ($i == "inet") print $(i + 1) }'
 }
 
-write_config() {
-	local top list="" a
-	top="$(edge_common)" || return 1
-	for a in $(lan_subnets); do
-		case "${a}" in *[!0-9./]*) continue ;; esac
+# The next hop of usbwan's default route, while it is up.
+accessories() {
+	ifstatus usbwan 2>/dev/null | jsonfilter -e '@.route[@.target="0.0.0.0"].nexthop' 2>/dev/null
+}
+
+can_join() {
+	[ -x /usr/libexec/pulzr/wifi-join ] && [ -x /usr/sbin/wpa_supplicant ] \
+		&& [ -n "$(ls /sys/class/ieee80211 2>/dev/null)" ]
+}
+
+quoted() {
+	local list="" a
+	for a in "$@"; do
+		case "${a}" in ''|*[!0-9./]*) continue ;; esac
 		list="${list}${list:+, }\"${a}\""
 	done
-	[ -n "${list}" ] || return 1
+	echo "${list}"
+}
+
+write_config() {
+	local top lan acc join=""
+	top="$(edge_common)" || return 1
+	lan="$(quoted $(lan_subnets))"
+	acc="$(quoted $(accessories))"
+	can_join && join=/usr/libexec/pulzr/wifi-join
+	[ -n "${lan}${acc}${join}" ] || return 1
 	umask 077
-	printf '%s\n[ip]\nlan = [%s]\n' "${top}" "${list}" > "${CONFIG}"
+	{
+		printf '%s\n[ip]\nlan = [%s]\naccessory = [%s]\n' "${top}" "${lan}" "${acc}"
+		[ -n "${join}" ] && printf 'wifi_join = "%s"\n' "${join}"
+	} > "${CONFIG}"
 }
 
 start_service() {
-	# Not started without a LAN to serve or credentials to publish with.
+	# Not started without a LAN, an accessory or a radio to serve, or
+	# credentials to publish with.
 	write_config || return 0
 
 	procd_open_instance
@@ -53,4 +83,10 @@ service_triggers() {
 	procd_add_config_trigger "config.change" "pulzr" /etc/init.d/pulzr-edge-ip restart
 	procd_add_interface_trigger "interface.*" devlan /etc/init.d/pulzr-edge-ip restart
 	procd_add_interface_trigger "interface.*" devlan_extra /etc/init.d/pulzr-edge-ip restart
+	procd_add_interface_trigger "interface.*" usbwan /etc/init.d/pulzr-edge-ip restart
+}
+
+stop_service() {
+	# A round cut short leaves the network now, not at the end of its window.
+	[ -x /usr/libexec/pulzr/wifi-join ] && /usr/libexec/pulzr/wifi-join stop
 }

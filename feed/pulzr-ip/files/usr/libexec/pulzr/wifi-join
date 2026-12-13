@@ -1,0 +1,202 @@
+#!/bin/sh
+#
+# Join a Wi-Fi network for one round of an accessory's requests, and leave it.
+#
+#   wifi-join start     stdin: {ssid, key, hidden, security, window_s}
+#                       prints {"iface": "pzjoin0", "address": "a.b.c.d/nn"}
+#   wifi-join stop      leave, whatever state it is in
+#   wifi-join status    {"joined": true|false, ...}
+#
+# pulzr-edge-ip runs it for `ip.wifi.join` and `ip.wifi.leave` (pulzr-protocol
+# README, "IP requests"): an accessory whose only way in is its own Wi-Fi, a
+# cellular stick in its modem mode, is reached by joining that network for
+# the length of a round. The codec in Pulzr says what to set; this only joins.
+#
+# ── NEVER THE GATEWAY'S OWN NETWORK ────────────────────────────────────────
+#
+# The join is a station interface of its own (pzjoin0), made with iw next to
+# whatever the radio already does, with its own wpa_supplicant and DHCP
+# client, held in RAM under /var/run: nothing in /etc/config changes, so a
+# reboot leaves nothing behind. The address is added without its prefix
+# route, and the subnet's route goes in at metric 900, so a stick also on USB
+# keeps answering there and only a request bound to pzjoin0 (`via: "wifi"`)
+# goes out the Wi-Fi. No route beyond the subnet, no DNS, and no firewall
+# zone: nothing from the LAN is forwarded to it, and nothing from it reaches
+# the gateway but answers.
+#
+# The window is this program's, not its caller's: `start` leaves a watchdog
+# that runs `stop` when it ends, so a pulzr-edge-ip that dies, hangs or is
+# restarted mid-round still leaves the network on time.
+#
+# ── A RADIO WITH NO ROOM ───────────────────────────────────────────────────
+#
+# A radio whose combinations allow no second station (one carrying the WiFi
+# uplink on a board that takes only one) is freed for the window instead: the
+# configuration is armed with pulzr-apply first, the radio's own interfaces
+# are switched off, and `stop` reverts it. pulzr-apply's own timer and its
+# boot hook undo it if this never comes back, so the uplink returns either way.
+
+RUN=/var/run/pulzr-wifi-join
+IFACE=pzjoin0
+METRIC=900
+ASSOC_S=30
+
+die() { echo "$1" >&2; exit "${2:-1}"; }
+log() { logger -t wifi-join -p daemon.notice "$1"; }
+# The input is read from a file, never passed as an argument: it holds the key.
+json() { jsonfilter -i "${RUN}.in" -e "$1" 2>/dev/null; }
+NL='
+'
+
+hex() { printf '%s' "$1" | hexdump -v -e '/1 "%02x"'; }
+
+kill_pidfile() {
+	[ -f "$1" ] || return 0
+	local pid
+	pid="$(cat "$1" 2>/dev/null)"
+	# The watchdog's own `stop` runs as the watchdog's pid.
+	case "${pid}" in ''|*[!0-9]*|"$$") ;; *) kill "${pid}" 2>/dev/null ;; esac
+	rm -f "$1"
+}
+
+stop() {
+	kill_pidfile "${RUN}/watchdog.pid"
+	kill_pidfile "${RUN}/udhcpc.pid"
+	kill_pidfile "${RUN}/wpa.pid"
+	iw dev "${IFACE}" del 2>/dev/null
+	if [ -f "${RUN}/freed" ]; then
+		pulzr-apply revert >/dev/null 2>&1 || log "pulzr-apply revert failed; its timer will undo it"
+	fi
+	[ -d "${RUN}" ] && log "left the network"
+	rm -rf "${RUN}"
+	return 0
+}
+
+status() {
+	if [ -f "${RUN}/address" ] && iw dev "${IFACE}" link 2>/dev/null | grep -q '^Connected'; then
+		printf '{"joined":true,"iface":"%s","address":"%s","until":%s}\n' \
+			"${IFACE}" "$(cat "${RUN}/address")" "$(cat "${RUN}/until" 2>/dev/null || echo 0)"
+	else
+		echo '{"joined":false}'
+	fi
+}
+
+# The radios, those with the fewest interfaces first: an idle one is best.
+phys() {
+	local p n
+	for p in /sys/class/ieee80211/*; do
+		[ -d "${p}" ] || continue
+		n="$(ls -d "${p}"/device/net/* 2>/dev/null | wc -l)"
+		echo "${n} ${p##*/}"
+	done | sort -n | cut -d' ' -f2
+}
+
+add_iface() {
+	local phy
+	for phy in $(phys); do
+		iw phy "${phy}" interface add "${IFACE}" type managed 2>/dev/null && { echo "${phy}"; return 0; }
+	done
+	return 1
+}
+
+# Switch off the radio's own interfaces for the window, armed so that it
+# comes back whatever happens.
+free_radio() {
+	local window="$1" sec dev phy
+	phy="$(phys | tail -n 1)"
+	[ -n "${phy}" ] || return 1
+	pulzr-apply arm -w "${window}" -d "joining an accessory's Wi-Fi" wifi-join >/dev/null 2>&1 || return 1
+	touch "${RUN}/freed"
+	for sec in $(uci -q show wireless | sed -n "s/^wireless\.\([^.=]*\)=wifi-iface$/\1/p"); do
+		uci -q set "wireless.${sec}.disabled=1"
+	done
+	uci -q commit wireless
+	wifi reload >/dev/null 2>&1
+	sleep 3
+	add_iface
+}
+
+start() {
+	(umask 077; cat > "${RUN}.in")
+	local ssid key hidden security window phy i lease addr prefix net
+	ssid="$(json '@.ssid')"
+	key="$(json '@.key')"
+	hidden="$(json '@.hidden')"
+	security="$(json '@.security')"
+	window="$(json '@.window_s')"
+	rm -f "${RUN}.in"
+	[ -n "${ssid}" ] || die "no ssid"
+	[ "${#ssid}" -le 32 ] || die "ssid is at most 32 bytes"
+	case "${window}" in ''|*[!0-9]*) window=120 ;; esac
+	[ "${window}" -lt 15 ] && window=15
+	[ "${window}" -gt 600 ] && window=600
+	case "${security:-psk2}" in
+		none) key="" ;;
+		psk2|sae|sae-mixed)
+			[ "${#key}" -ge 8 ] && [ "${#key}" -le 63 ] || die "key is 8 to 63 characters"
+			case "${key}" in *'"'*|*"${NL}"*) die "key has a quote or a line break" ;; esac
+			;;
+		*) die "security: none, psk2, sae or sae-mixed" ;;
+	esac
+
+	stop
+	mkdir -p "${RUN}" && chmod 700 "${RUN}"
+	umask 077
+
+	phy="$(add_iface)" || phy="$(free_radio "${window}")" || { stop; die "no radio is free to join on"; }
+	ip link set "${IFACE}" up || { stop; die "${IFACE} did not come up"; }
+
+	{
+		echo "ctrl_interface=${RUN}/ctrl"
+		echo "ap_scan=1"
+		echo "network={"
+		echo "	ssid=$(hex "${ssid}")"
+		[ "${hidden}" = "true" ] && echo "	scan_ssid=1"
+		case "${security:-psk2}" in
+			none) echo "	key_mgmt=NONE" ;;
+			psk2) echo "	key_mgmt=WPA-PSK"; echo "	psk=\"${key}\"" ;;
+			sae) echo "	key_mgmt=SAE"; echo "	sae_password=\"${key}\""; echo "	ieee80211w=2" ;;
+			sae-mixed) echo "	key_mgmt=WPA-PSK SAE"; echo "	psk=\"${key}\""; echo "	ieee80211w=1" ;;
+		esac
+		echo "}"
+	} > "${RUN}/wpa.conf"
+
+	wpa_supplicant -B -i "${IFACE}" -D nl80211 -c "${RUN}/wpa.conf" -P "${RUN}/wpa.pid" >/dev/null 2>&1 \
+		|| { stop; die "wpa_supplicant did not start"; }
+
+	i=0
+	while ! iw dev "${IFACE}" link 2>/dev/null | grep -q '^Connected'; do
+		i=$((i + 1))
+		[ "${i}" -gt "${ASSOC_S}" ] && { stop; die "the network was not found or refused the key"; }
+		sleep 1
+	done
+
+	# The address only: no routes, no DNS (the script below).
+	cat > "${RUN}/dhcp" <<-EOF
+	#!/bin/sh
+	[ "\$1" = bound ] || [ "\$1" = renew ] || exit 0
+	echo "\${ip} \${subnet}" > ${RUN}/lease
+	EOF
+	chmod 700 "${RUN}/dhcp"
+	udhcpc -i "${IFACE}" -n -q -t 6 -T 2 -s "${RUN}/dhcp" >/dev/null 2>&1 || { stop; die "no address from the network"; }
+	lease="$(cat "${RUN}/lease" 2>/dev/null)"
+	addr="${lease% *}"
+	eval "$(ipcalc.sh "${addr}" "${lease#* }")"
+	[ -n "${PREFIX}" ] && [ -n "${NETWORK}" ] || { stop; die "the lease was not understood"; }
+	ip addr add "${addr}/${PREFIX}" dev "${IFACE}" noprefixroute || { stop; die "the address did not stick"; }
+	ip route add "${NETWORK}/${PREFIX}" dev "${IFACE}" src "${addr}" metric "${METRIC}" 2>/dev/null
+
+	echo "${addr}/${PREFIX}" > "${RUN}/address"
+	echo $(( $(date +%s) + window )) > "${RUN}/until"
+	setsid sh -c "sleep ${window}; exec $0 stop" </dev/null >/dev/null 2>&1 &
+	echo $! > "${RUN}/watchdog.pid"
+	log "joined a network on ${phy} for ${window}s"
+	printf '{"iface":"%s","address":"%s"}\n' "${IFACE}" "${addr}/${PREFIX}"
+}
+
+case "$1" in
+	start) start ;;
+	stop) stop ;;
+	status) status ;;
+	*) die "usage: wifi-join start|stop|status" 2 ;;
+esac

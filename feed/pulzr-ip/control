@@ -8,6 +8,8 @@ Description: Requests to devices on the gateway's LAN for their codecs.
  is driven by its device type's codec in Pulzr, which turns each command into
  HTTP, TCP or UDP requests; pulzr-edge-ip makes them, against that device's
  address on the LAN and nothing else. Nothing device-specific is on the
- gateway. In every image with LAN ports (PACKAGES_LAN). Built from
+ gateway. An accessory with no LAN of its own (a cellular stick) is reached
+ as a USB uplink's router or over its own Wi-Fi for a round (wifi-join).
+ In every image with LAN ports or Wi-Fi (PACKAGES_LAN, PACKAGES_WIFI). Built from
  github.com/pulzar-net/pulzr-edge with the OpenWrt SDK, with its ip feature
  alone; see sdk/packages/pulzr-edge.

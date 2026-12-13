@@ -367,12 +367,13 @@ A device that speaks its own protocol over IP instead of Pulzr's (an IP
 camera's settings API) is driven by its device type's codec, which runs in
 Pulzr, not here: it turns each command into `ip.http`, `ip.tcp` or `ip.udp`
 requests (pulzr-protocol, "IP requests"), and pulzr-edge-ip, in every image
-with LAN ports, makes them. Nothing on the gateway knows the device.
+with LAN ports or Wi-Fi, makes them. Nothing on the gateway knows the device.
 
 | | |
 |---|---|
-| Where | Only an address on a subnet `br-devlan` holds (the LAN, and any added for a device with a static address), never the gateway's own, the network or the broadcast address; the address is Pulzr's record of the device, never the codec's |
-| Config | `/var/run/pulzr-edge/ip.toml`, generated at every start from `br-devlan`'s addresses; a change to `devlan` or `devlan_extra` restarts it |
+| Where | Only an address on a subnet `br-devlan` holds (the LAN, and any added for a device with a static address), never the gateway's own, the network or the broadcast address; the router of a USB uplink (`usbwan`, a cellular stick in its router mode) at its one address; and, while joined, a device on the network `ip.wifi.join` joined. The address is Pulzr's record of the device, never the codec's |
+| Joins | `ip.wifi.join` runs `/usr/libexec/pulzr/wifi-join`: a station of its own (`pzjoin0`) beside whatever the radio does, with its own wpa_supplicant and DHCP client, all under `/var/run`, nothing in `/etc/config`. The address goes in without its prefix route and the subnet at metric 900, so the same stick on USB still answers there and only a request with `via: "wifi"` goes out the Wi-Fi; no default route, no DNS, no firewall zone. The window (120 s, 15 to 600) is the program's: it leaves when it ends whatever pulzr-edge-ip does. A radio that takes no second station is freed for the window under `pulzr-apply`, whose timer and boot hook bring the uplink back if nothing else does |
+| Config | `/var/run/pulzr-edge/ip.toml`, generated at every start from `br-devlan`'s addresses, `usbwan`'s router and whether the board has a radio; a change to `devlan`, `devlan_extra` or `usbwan` restarts it |
 | Limits | 30 s and 48 KiB a request; no redirects, no proxy; one device's requests in order |
 | Log | The device and the request's name, never its contents: a device's login rides in them |
 

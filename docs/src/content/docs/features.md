@@ -24,8 +24,8 @@ plugged in.
 | Word | Packages | Console | API | Needs |
 |---|---|---|---|---|
 | `gnss` | none (pulzr-gps is in pulzr-lorawan, on while it is installed) | GNSS | `/api/gnss` | `PULZR_GPS` not `none`; pulzr-lorawan built in or offered |
-| `wifi` | `PACKAGES_WIFI`: pulzr-ap, wpad-openssl | Network > WiFi and its setup access point | `/api/access/wifi`, `scan`, `ap`, `key` | |
-| `lan` | `PACKAGES_LAN`: pulzr-lan | Network's clients, Tunnels, Port Forwarding | `/api/lan/` | `PULZR_LAN_PORTS` |
+| `wifi` | `PACKAGES_WIFI`: pulzr-ap, wpad-openssl, pulzr-ip | Network > WiFi and its setup access point | `/api/access/wifi`, `scan`, `ap`, `key` | |
+| `lan` | `PACKAGES_LAN`: pulzr-lan, pulzr-ip | Network's clients, Tunnels, Port Forwarding | `/api/lan/` | `PULZR_LAN_PORTS` |
 | `dns` | `PACKAGES_DNS`: pulzr-dns | Network > DNS | `/api/dns/` | |
 | `failover` | `PACKAGES_FAILOVER`: pulzr-uplinks | Backhaul's order and Tracking; Overview's Uplink row follows its order | `/api/uplinks/` | cellular (built in or the add-on) or `wifi` |
 | `speedtest` | `PACKAGES_SPEEDTEST`: pulzr-speedtest, librespeed-cli | Network > Speed Test ([speedtest.md](/PulzrOS/speedtest.html)) | `/api/speedtest/` | not `PULZR_FLASH_CONSTRAINED` |
