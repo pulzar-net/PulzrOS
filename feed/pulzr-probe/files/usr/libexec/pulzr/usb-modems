@@ -4,6 +4,8 @@
 # whether or not anything on the gateway can drive them yet.
 #
 #   usb-modems                 [{"id","port","label","kind","driver","usb":{...}}]
+#   usb-modems --all           the same for every USB device but hubs, kind
+#                              null on one that is not a modem
 #
 # This is what makes cellular an add-on on a board whose modem is whatever is
 # plugged in (pulzr-cellular, boards/common/board.conf): pulzr-radios reports
@@ -30,6 +32,11 @@
 # ModemManager's probing and usb-modeswitch's device list arrive with the
 # add-on. A modem this misses is still one somebody can install the add-on
 # for by hand; one it lists wrongly only offers an install nobody needs.
+#
+# --all is the gateway's whole USB list (pulzr-radios `usb`): what Pulzr Net
+# matches a gateway accessory's type against (a cellular stick in its router
+# mode is CDC-ECM from a maker this table does not have, and still has to be
+# offered).
 #
 # driver: the first driver bound to one of its interfaces, which is null on a
 # gateway without the add-on, and how the console tells a modem waiting for
@@ -106,6 +113,9 @@ driver_of() {
     return 1
 }
 
+ALL=0
+[ "${1:-}" = --all ] && ALL=1
+
 sep=''
 printf '['
 for dev in "${SYS}"/*; do
@@ -116,14 +126,23 @@ for dev in "${SYS}"/*; do
     vid="$(tr 'A-F' 'a-f' < "${dev}/idVendor")"
     pid="$(tr 'A-F' 'a-f' < "${dev}/idProduct")"
     case "${vid}${pid}" in *[!0-9a-f]*|'') continue ;; esac
-    kind="$(kind_of "${dev}" "${vid}" "${pid}")" || continue
+    if kind="$(kind_of "${dev}" "${vid}" "${pid}")"; then
+        kind="\"${kind}\""
+    else
+        [ "${ALL}" = 1 ] || continue
+        # A hub is the board's or a person's, never an accessory.
+        [ "$(cat "${dev}/bDeviceClass" 2>/dev/null)" = 09 ] && continue
+        kind=null
+    fi
     manufacturer="$(usb_string "${dev}/manufacturer")"
     product="$(usb_string "${dev}/product")"
     serial="$(usb_string "${dev}/serial" | tr -cd 'A-Za-z0-9._-' | tr 'A-Z' 'a-z' | cut -c1-40)"
     label="$(echo "${manufacturer} ${product}" | sed 's/^ *//; s/ *$//')"
-    [ -n "${label}" ] || label="USB modem ${vid}:${pid}"
+    if [ -z "${label}" ]; then
+        [ "${kind}" = null ] && label="USB device ${vid}:${pid}" || label="USB modem ${vid}:${pid}"
+    fi
     driver="$(driver_of "${dev}")" && driver="\"${driver}\"" || driver=null
-    printf '%s{"id":"usb-%s_%s-%s","port":"%s","label":"%s","kind":"%s","driver":%s,"usb":{"vid":"%s","pid":"%s","manufacturer":"%s","product":"%s","serial":"%s"}}' \
+    printf '%s{"id":"usb-%s_%s-%s","port":"%s","label":"%s","kind":%s,"driver":%s,"usb":{"vid":"%s","pid":"%s","manufacturer":"%s","product":"%s","serial":"%s"}}' \
         "${sep}" "${vid}" "${pid}" "${serial:-$(echo "${name}" | tr -cd '0-9.-')}" "${name}" "${label}" "${kind}" "${driver}" \
         "${vid}" "${pid}" "${manufacturer}" "${product}" "${serial}"
     sep=','

@@ -8,10 +8,10 @@
 #                                     also reads the board's SPI concentrator
 #                                     slot
 #   pulzr-radios hotplug              scan once hotplug has settled (background)
-#   pulzr-radios facts                {"detected":[...],"modems":[...],"networks":[...]}
+#   pulzr-radios facts                {"detected":[...],"modems":[...],"usb":[...],"networks":[...]}
 #                                     for the claim report, or null when there
 #                                     is nothing to say
-#   pulzr-radios list                 {"detected":[...],"modems":[...]}: what
+#   pulzr-radios list                 {"detected":[...],"modems":[...],"usb":[...]}: what
 #                                     the last scan found, without networks
 #   pulzr-radios identify <id>        a person's Identify, from the console
 #   pulzr-radios assign <id> modbus|none
@@ -42,6 +42,9 @@ REPORT="${RUN}/radios.json"
 # its own (it reads it back, and knows only radio protocols), so they are a
 # file of their own, spliced in wherever the list is sent. See usb-modems.
 MODEMS="${RUN}/modems.json"
+# Every USB device but hubs, the same way (`usb-modems --all`): what Pulzr Net
+# offers a gateway accessory on, a cellular stick in its router mode among them.
+USB="${RUN}/usb.json"
 USB_MODEMS="${PULZR_USB_MODEMS:-/usr/libexec/pulzr/usb-modems}"
 MDNS="${RUN}/mdns.json"
 PENDING="${RUN}/pending"
@@ -71,7 +74,7 @@ tell() {
 
 # What both files say, for telling whether a scan changed anything.
 digest() {
-    cat "${REPORT}" "${MODEMS}" 2>/dev/null | md5sum | cut -d' ' -f1
+    cat "${REPORT}" "${MODEMS}" "${USB}" 2>/dev/null | md5sum | cut -d' ' -f1
 }
 
 # LoRaWAN concentrators. Once pulzr-lorawan is installed it owns them: its
@@ -100,6 +103,9 @@ modems() {
     out="$(pulzr-timeout 10 "${USB_MODEMS}" 2>/dev/null)"
     case "${out}" in '['*']') ;; *) out='[]' ;; esac
     echo "${out}" > "${MODEMS}.tmp" && mv "${MODEMS}.tmp" "${MODEMS}"
+    out="$(pulzr-timeout 10 "${USB_MODEMS}" --all 2>/dev/null)"
+    case "${out}" in '['*']') ;; *) out='[]' ;; esac
+    echo "${out}" > "${USB}.tmp" && mv "${USB}.tmp" "${USB}"
 }
 
 scan() {
@@ -124,12 +130,14 @@ scan() {
 # pulzr-probe's object with the modems spliced in before its close, or
 # nothing when there is no list to splice into.
 listed() {
-    local m
+    local m u
     [ -s "${REPORT}" ] && jsonfilter -i "${REPORT}" -e '@' >/dev/null 2>&1 \
         && [ "$(head -c 13 "${REPORT}")" = '{"detected":[' ] || return 1
     m="$(cat "${MODEMS}" 2>/dev/null)"
     case "${m}" in '['*']') ;; *) m='[]' ;; esac
-    printf '%s,"modems":%s' "$(sed 's/}[[:space:]]*$//' "${REPORT}")" "${m}"
+    u="$(cat "${USB}" 2>/dev/null)"
+    case "${u}" in '['*']') ;; *) u='[]' ;; esac
+    printf '%s,"modems":%s,"usb":%s' "$(sed 's/}[[:space:]]*$//' "${REPORT}")" "${m}" "${u}"
 }
 
 # Each event writes its own token and waits; only the one whose token is still
@@ -280,7 +288,7 @@ case "$1" in
     scan) shift; scan "$@" ;;
     hotplug) hotplug ;;
     facts) facts ;;
-    list) l="$(listed)" && printf '%s}\n' "${l}" || echo '{"detected":[],"modems":[]}' ;;
+    list) l="$(listed)" && printf '%s}\n' "${l}" || echo '{"detected":[],"modems":[],"usb":[]}' ;;
     identify)
         valid_id "$2" || { echo "not a radio id" >&2; exit 1; }
         log "identify ${2}"

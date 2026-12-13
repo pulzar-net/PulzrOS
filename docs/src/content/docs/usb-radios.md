@@ -102,6 +102,17 @@ those count only from a modem or phone maker (the tables at the top of
 `usb-modems`). A modem it misses can still have the add-on installed from
 the Add-ons list; one it lists wrongly only offers an install nobody needs.
 
+## Every USB device
+
+`usb-modems --all` lists every USB device but hubs the same way, with `kind`
+null on one that is not a modem, and it is reported beside the radios as
+`usb`. That is what Pulzr Net offers a gateway accessory on: hardware that is
+part of the gateway, such as a cellular stick that is its USB uplink in its
+router mode (CDC-ECM from a maker the modem tables do not have). Nothing on
+the gateway is specific to one: the accessory's type is matched by its USB
+ids in Pulzr Net, and its codec drives it through `pulzr-edge-ip` (see
+[lan.md](/PulzrOS/lan.html), "pulzr-ip").
+
 ```json
 {"id":"usb-2c7c_0125-1-1.2","port":"1-1.2","label":"Quectel EC25","kind":"vendor",
  "driver":null,"usb":{"vid":"2c7c","pid":"0125","manufacturer":"Quectel","product":"EC25","serial":""}}

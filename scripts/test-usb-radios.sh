@@ -113,9 +113,9 @@ export PULZR_EDGE_RADIOS="${SANDBOX}/edge-radios" PULZR_EDGE_RUN="${SANDBOX}/edg
 # Every protocol's module installed, until the test of a gateway locked off one.
 export PULZR_EDGE_BIN="${EDGE_BIN}"
 # The cellular modems, as usb-modems would list them: ${SANDBOX}/modems.out,
-# none until a test writes one. usb-modems itself is tested below, against a
-# sysfs of its own.
-printf '#!/bin/sh\ncat "${SANDBOX}/modems.out" 2>/dev/null || echo "[]"\n' > "${SANDBOX}/usb-modems"
+# none until a test writes one; with --all every USB device, ${SANDBOX}/usb.out.
+# usb-modems itself is tested below, against a sysfs of its own.
+printf '#!/bin/sh\n[ "$1" = --all ] && f=usb.out || f=modems.out\ncat "${SANDBOX}/$f" 2>/dev/null || echo "[]"\n' > "${SANDBOX}/usb-modems"
 chmod +x "${SANDBOX}/usb-modems"
 export PULZR_USB_MODEMS="${SANDBOX}/usb-modems"
 
@@ -173,10 +173,10 @@ check "and one list sent" [ "$(calls claim radios)" = 1 ]
 # ── facts, for the claim report ─────────────────────────────────────────────
 age() { touch -t 202001010000 "${PULZR_PROBE_RUN}/radios.json"; }
 fresh
-check "facts prints the list, and no networks" [ "$(radios facts)" = "${BOTH%\}},\"modems\":[],\"networks\":[]}" ]
+check "facts prints the list, and no networks" [ "$(radios facts)" = "${BOTH%\}},\"modems\":[],\"usb\":[],\"networks\":[]}" ]
 check "a list scanned this minute is not scanned again" [ "$(calls probe --report)" = 0 ]
 age; echo '{"detected":[]}' > "${FAKE_LIST}"
-check "an empty list is still a list" [ "$(radios facts)" = '{"detected":[],"modems":[],"networks":[]}' ]
+check "an empty list is still a list" [ "$(radios facts)" = '{"detected":[],"modems":[],"usb":[],"networks":[]}' ]
 age; echo '{"detected":[{' > "${FAKE_LIST}"
 check "an unreadable list is null" [ "$(radios facts)" = null ]
 
@@ -281,17 +281,17 @@ fresh
 echo "${EC25}" > "${SANDBOX}/modems.out"
 radios scan; until_calls claim radios 1
 check "a modem plugged in, radios unchanged, sends the list" [ "$(calls claim radios)" = 1 ]
-check "list has the radios and the modem" [ "$(radios list)" = "${ZBT%\}},\"modems\":${EC25}}" ]
+check "list has the radios and the modem" [ "$(radios list)" = "${ZBT%\}},\"modems\":${EC25},\"usb\":[]}" ]
 age
 # The Z-Wave network above is still running, so networks is not empty.
 facts_out="$(radios facts)"
-check "facts carries the modems, before the networks" [ "${facts_out#"${ZBT%\}},\"modems\":${EC25},\"networks\":"}" != "${facts_out}" ]
+check "facts carries the modems, before the networks" [ "${facts_out#"${ZBT%\}},\"modems\":${EC25},\"usb\":[],\"networks\":"}" != "${facts_out}" ]
 echo 'Segmentation fault' > "${SANDBOX}/modems.out"
 radios scan --quiet
-check "anything but a list from usb-modems is no modems" [ "$(radios list)" = "${ZBT%\}},\"modems\":[]}" ]
+check "anything but a list from usb-modems is no modems" [ "$(radios list)" = "${ZBT%\}},\"modems\":[],\"usb\":[]}" ]
 rm -f "${SANDBOX}/modems.out"
 rm -f "${PULZR_PROBE_RUN}/radios.json"
-check "list without a scan is an empty list" [ "$(radios list)" = '{"detected":[],"modems":[]}' ]
+check "list without a scan is an empty list" [ "$(radios list)" = '{"detected":[],"modems":[],"usb":[]}' ]
 
 # usb-modems against a sysfs: what each kind of device reads as, and what is
 # never a modem though its interfaces look like one.
@@ -307,6 +307,7 @@ usbif() {
 }
 usbdev usb1 1d6b 0002 Linux "xHCI Host Controller"; usbif usb1 09 00 00
 usbdev 1-1 2109 3431 VIA "USB2.0 Hub"; usbif 1-1:1.0 09 00 00
+echo 09 > "${SYSFS}/bus/usb/devices/1-1/bDeviceClass"
 usbdev 1-1.1 2c7c 0125 Quectel EC25; usbif 1-1.1:1.0 ff ff ff; usbif 1-1.1:1.4 ff ff ff
 usbdev 1-1.2 0403 6001 FTDI FT232R A10K; usbif 1-1.2:1.0 ff ff ff
 usbdev 1-1.3 12d1 1f01 HUAWEI HUAWEI_MOBILE; usbif 1-1.3:1.0 08 06 50
@@ -329,6 +330,14 @@ m = {x["port"]: x for x in json.loads(sys.argv[1])}
 assert m["1-1.1"]["driver"] == "qmi_wwan" and m["2-1"]["driver"] is None
 assert m["2-1"]["id"] == "usb-1199_9071-lf1" and m["1-1.1"]["id"] == "usb-2c7c_0125-1-1.1"
 assert m["2-1"]["label"] == "Sierra Wireless EM7455"' "${found}"
+all="$(PULZR_SYSFS="${SYSFS}" sh "${ROOT_DIR}/feed/pulzr-probe/files/usr/libexec/pulzr/usb-modems" --all)"
+check "usb-modems --all lists every device but hubs, a modem's kind and null for the rest" python3 -c '
+import json, sys
+m = {x["port"]: x for x in json.loads(sys.argv[1])}
+assert sorted(m) == ["1-1.1", "1-1.2", "1-1.3", "1-1.4", "1-2", "2-1", "2-2", "2-3", "2-4", "2-5"], sorted(m)
+assert m["1-1.1"]["kind"] == "vendor" and m["1-1.2"]["kind"] is None and m["1-1.4"]["kind"] is None
+assert m["1-1.2"]["usb"] == {"vid": "0403", "pid": "6001", "manufacturer": "FTDI", "product": "FT232R",
+                             "serial": "a10k"}' "${all}"
 
 # LoRaWAN concentrators. A kit board's SPI slot is read on the boot scan
 # alone, with the board's own lines; once pulzr-lorawan is installed every
