@@ -96,8 +96,18 @@ what brings it:
    downloaded until a cable or WiFi is there: cellular is the add-on.
 5. Its uci-defaults define `wwan` and `usbwan`, load the kmods and replay the
    USB add events, so the modem already plugged in is bound (and switched out
-   of its CD-ROM mode) without unplugging it. The console's Cellular card
-   appears, and the modem's `driver` in `radios.modems` is no longer null.
+   of its CD-ROM mode) without unplugging it. netifd is restarted, because it
+   reads its protocol handlers only when it starts and `wwan`'s
+   (`modemmanager`) came with the add-on; the interfaces drop for a few
+   seconds, inside the install's own check that the gateway still reaches
+   Pulzr. The console's Cellular card appears, and the modem's `driver` in
+   `radios.modems` is no longer null.
+
+A modem that appears later, plugged in or a stick switched out of its router
+mode, is caught by `/etc/hotplug.d/net/31-pulzr-modem`: once its MBIM or QMI
+driver has bound, ModemManager is given its ports again if it has no modem
+for them (it can miss them while the driver is still binding), and
+`pulzr-modem-detect` points `wwan` at it.
 
 Removing the add-on removes ModemManager and the drivers; `wwan` and
 `usbwan` stay in the config, as an add-on's settings do, and come back to
@@ -119,8 +129,13 @@ and its restore installs it after the firmware is confirmed, over the cable
 or WiFi. Nothing older carried it, so one on cellular alone cannot make that
 upgrade: Pulzr Net does not offer it.
 
-None of the `usbwan` rows has been tried on hardware, and neither have MBIM or
-AT modems; QMI is the RAK's and the one that has.
+QMI is the RAK's and has been tried on hardware the longest. On the bench, an
+ASR-based router stick (the EIOT Club CLR907) has run as `usbwan` in its
+router mode. The same stick in MBIM registers on LTE under ModemManager and
+then never connects: setting the initial EPS bearer cycles the radio's
+power, the stick reports its SIM gone and back, and ModemManager rebuilds the
+modem as for a SIM swap, over and over. Its router mode is the one to run it
+in. AT modems and the other `usbwan` rows have not been tried.
 
 ### SIM slots
 

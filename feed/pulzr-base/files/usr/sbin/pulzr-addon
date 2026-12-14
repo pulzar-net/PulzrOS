@@ -442,6 +442,15 @@ let activate = (name) => {
 let activateAll = (pkgs) => {
     if (length(filter(pkgs, (p) => match(p, /^kmod-/)))) run([ROOT + '/sbin/kmodloader']);
     for (let p in pkgs) if (!match(p, /^kmod-/)) activate(p);
+    // netifd reads its protocol handlers (/lib/netifd/proto) once, when it
+    // starts, and a reload does not read them again: an interface whose
+    // proto came with this install (the Cellular add-on's modemmanager) is
+    // "not available" until netifd starts again, whatever its modem does. So
+    // it is restarted, after the uci-defaults above wrote the interface. That
+    // drops every interface for a few seconds, which judged() waits out like
+    // anything else an install does to the backhaul.
+    let proto = (p) => length(filter(owned(p), (f) => match(f, /^\/lib\/netifd\/proto\//)));
+    if (length(filter(pkgs, proto))) run(['ubus', 'call', 'network', 'restart']);
     // A radio add-on (Zigbee, Z-Wave) owns no service: pulzr-edge-radios
     // runs its module, and at boot it found none when the add-on came back
     // later, as a restore after an upgrade does. Its reload reads again which

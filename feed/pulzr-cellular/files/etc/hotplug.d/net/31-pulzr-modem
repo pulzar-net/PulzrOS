@@ -1,0 +1,28 @@
+#!/bin/sh
+#
+# A modem ModemManager drives, MBIM or QMI, appearing while the gateway runs:
+# plugged in, or a stick switched out of its router mode. Two things went
+# missing for one on the bench (an ASR stick switched to MBIM). ModemManager's
+# own hotplug script reported its ports as the driver was binding them, and
+# ModemManager never made a modem of them; the same reports replayed once the
+# driver has bound, which is what its start does, make one at once. And
+# nothing ran pulzr-modem-detect, which otherwise only another interface
+# coming up sets off (hotplug.d/iface/20-pulzr-modem).
+[ "${ACTION}" = "add" ] || exit 0
+(
+    sleep 5
+    case "$(basename "$(readlink -f "/sys/class/net/${INTERFACE}/device/driver")")" in
+        cdc_mbim|qmi_wwan) ;;
+        *) exit 0 ;;
+    esac
+    known=""
+    for m in $(mmcli -L 2>/dev/null | sed -n 's|.*/Modem/\([0-9]*\).*|\1|p'); do
+        mmcli -m "${m}" 2>/dev/null | grep -q "[ ,]${INTERFACE} (net)" && known=1
+    done
+    if [ -z "${known}" ]; then
+        logger -t modem -p daemon.info "${INTERFACE}: ModemManager has no modem for it; reporting its ports again"
+        . /usr/share/ModemManager/modemmanager.common
+        mm_report_events_from_cache
+    fi
+    /usr/sbin/pulzr-modem-detect
+) >/dev/null 2>&1 &
