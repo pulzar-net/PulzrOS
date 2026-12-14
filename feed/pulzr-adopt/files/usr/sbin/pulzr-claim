@@ -977,6 +977,25 @@ EOF
 
 # Exits 0 when accepted, 3 when Pulzr Cloud says the claim is revoked, 1 for
 # anything else, including no answer.
+# A SIM in a router between this gateway and the network (a USB stick in router
+# mode) cannot be dialed at its own address: the router answers there and lets
+# nothing in. Pulzr Cloud then asks for the proof from inside, where it counts
+# (the SIM on the organization's own network): this gateway fetches the URL
+# through that uplink, and the SIM's address on the connection is the proof
+# (net-api _sent_from_sim, gateway-link sim_proof.py). A URL of that one shape
+# only, on a private address, and only through usbwan: the answer to a report
+# does not get to make this gateway fetch anything else, or anywhere else.
+sim_proof() {
+    local url="$1" dev
+    echo "${url}" | grep -Eq '^http://(10\.[0-9]{1,3}|100\.(6[4-9]|[7-9][0-9]|1[01][0-9]|12[0-7]))\.[0-9]{1,3}\.[0-9]{1,3}:[0-9]{1,5}/p/[0-9a-f]{64}$' || {
+        log "SIM proof refused: not a proof address"
+        return 1
+    }
+    dev="$(ifstatus usbwan 2>/dev/null | jsonfilter -e '@.l3_device' 2>/dev/null)" || true
+    [ -n "${dev}" ] || { log "SIM proof not sent: usbwan is down"; return 1; }
+    [ "$(curl -s -m 10 --interface "${dev}" -o /dev/null -w '%{http_code}' "${url}" 2>/dev/null)" = 204 ]
+}
+
 report() {
     ensure_identity
     adopted || {
@@ -1027,6 +1046,19 @@ report() {
                 PULZR_CLAIM_REPORTED_CERT=1 report
             else
                 log "the console certificate from the cloud did not install"
+            fi
+        fi
+        # The SIM it named, not linked because it could not be dialed: proved
+        # from inside, then reported once more so it is linked now rather
+        # than six hours from now.
+        local proof
+        proof="$(echo "${response}" | jsonfilter -e '@.simProof' 2>/dev/null)" || true
+        if [ -n "${proof}" ] && [ -z "${PULZR_CLAIM_SIM_PROOF:-}" ]; then
+            if sim_proof "${proof}"; then
+                log "SIM proof sent through usbwan; reporting again"
+                PULZR_CLAIM_SIM_PROOF=1 report
+            else
+                log "SIM proof not sent"
             fi
         fi
         return 0

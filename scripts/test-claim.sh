@@ -82,13 +82,14 @@ EOF
 cat > "${STUBS}/curl" <<'EOF'
 #!/bin/sh
 printf '%s\n' "$*" >> "${CURL_LOG}.argv"
-url="" body="" write="" fail=""
+url="" body="" write="" fail="" out=""
 while [ $# -gt 0 ]; do
     case "$1" in
         -d) body="$2"; shift ;;
         --data-binary) case "$2" in @-) body="$(cat)" ;; @*) body="$(cat "${2#@}")" ;; *) body="$2" ;; esac; shift ;;
         -w) write="$2"; shift ;;
-        -X|-H|--max-time) shift ;;
+        -o) out="$2"; shift ;;
+        -X|-H|--max-time|-m|--interface) shift ;;
         -f*) fail=1 ;;
         http*) url="$1" ;;
     esac
@@ -100,6 +101,11 @@ answer="${CURL_DIR}/${endpoint}"
 [ -f "${answer}" ] || { echo "curl: (7) Failed to connect" >&2; exit 7; }
 status="$(head -n1 "${answer}")"
 [ -n "${fail}" ] && [ "${status}" -ge 400 ] && exit 22
+if [ -n "${out}" ]; then
+    tail -n +2 "${answer}" > "${out}"
+    [ -n "${write}" ] && printf '%s' "${status}"
+    exit 0
+fi
 tail -n +2 "${answer}"
 [ -n "${write}" ] && printf '\n%s' "${status}"
 exit 0
@@ -131,6 +137,11 @@ EOF
 printf '#!/bin/sh\necho "{\\"present\\":false}"\n' > "${STUBS}/pulzr-modem-detect"
 printf '#!/bin/sh\necho "{\\"wiredUsable\\":true,\\"via\\":\\"wired\\"}"\n' > "${STUBS}/pulzr-wireguard-route"
 printf '#!/bin/sh\necho up\n' > "${STUBS}/pulzr-backhaul-check"
+# ifstatus <iface>: ${SANDBOX}/ifstatus.<iface> when it exists, else down.
+cat > "${STUBS}/ifstatus" <<'EOF'
+#!/bin/sh
+[ -f "${SANDBOX}/ifstatus.$1" ] && cat "${SANDBOX}/ifstatus.$1" || { echo '{"up":false}'; exit 0; }
+EOF
 cat > "${STUBS}/pulzr-ssh-setup" <<'EOF'
 #!/bin/sh
 case "$1" in
@@ -234,6 +245,39 @@ answer report 200 '{"state":"adopted","backhaul":"ethernet"}'
 : > "${CURL_LOG}"
 claim report
 check "no rotation asked, none fetched" [ "$(requests broker-password)" = 0 ]
+
+# A SIM proof asked for (a SIM behind a router-mode stick): fetched once
+# through usbwan's own device, then reported again; never to a public address
+# or another shape, never without usbwan, and never twice for one report.
+TOKEN="$(printf 'ab%.0s' $(seq 32))"
+PROOF="http://10.70.219.33:5201/p/${TOKEN}"
+answer "${TOKEN}" 204 ''
+printf '{"up":true,"l3_device":"eth1"}' > "${SANDBOX}/ifstatus.usbwan"
+answer report 200 "{\"state\":\"adopted\",\"backhaul\":\"ethernet\",\"simProof\":\"${PROOF}\"}"
+: > "${CURL_LOG}"; : > "${CURL_LOG}.argv"
+claim report
+check "the SIM proof is fetched once" [ "$(requests "${TOKEN}")" = 1 ]
+check "through usbwan's device" grep -q -- "--interface eth1 .*${PROOF}" "${CURL_LOG}.argv"
+check "then reported again, once" [ "$(requests report)" = 2 ]
+answer "${TOKEN}" 502 ''
+: > "${CURL_LOG}"
+claim report
+check "a proof that did not land is not reported again" [ "$(requests report)" = 1 ]
+answer "${TOKEN}" 204 ''
+for bad in "http://8.8.8.8:5201/p/${TOKEN}" "http://10.70.219.33:5201/p/short" \
+           "https://10.70.219.33:5201/p/${TOKEN}" "http://10.70.219.33:5201/q/${TOKEN}" \
+           "http://10.70.219.33.evil.test:5201/p/${TOKEN}" "http://100.128.0.1:5201/p/${TOKEN}"; do
+    answer report 200 "{\"state\":\"adopted\",\"backhaul\":\"ethernet\",\"simProof\":\"${bad}\"}"
+    : > "${CURL_LOG}"
+    claim report
+    check "no proof fetched from ${bad}" [ "$(requests "${bad##*/}")" = 0 ]
+done
+rm -f "${SANDBOX}/ifstatus.usbwan"
+answer report 200 "{\"state\":\"adopted\",\"backhaul\":\"ethernet\",\"simProof\":\"${PROOF}\"}"
+: > "${CURL_LOG}"
+claim report
+check "no proof without usbwan" [ "$(requests "${TOKEN}")" = 0 ]
+answer report 200 '{"state":"adopted","backhaul":"ethernet"}'
 
 # The management ports listening beyond loopback, from the socket table: SSH
 # and the tunnel console on any address, never telnet on 127.0.0.1, nor a
