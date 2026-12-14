@@ -88,11 +88,27 @@ start_service() {
 	procd_close_instance
 }
 
+# The LAN or an accessory's uplink changing rewrites the file and reloads it
+# in place (SIGHUP): a restart would cut off the request in flight, and the
+# one that moves a stick's LAN is the very request whose usbwan change this
+# is, as well as a Wi-Fi round, which stop_service ends. A process that is not
+# running yet (nothing to serve until now) is started instead, and one with
+# nothing left to serve is stopped.
+reload_service() {
+	if ! write_config; then
+		stop
+	elif pidof pulzr-edge-ip >/dev/null; then
+		procd_send_signal pulzr-edge-ip '*' HUP
+	else
+		start
+	fi
+}
+
 service_triggers() {
 	procd_add_config_trigger "config.change" "pulzr" /etc/init.d/pulzr-edge-ip restart
-	procd_add_interface_trigger "interface.*" devlan /etc/init.d/pulzr-edge-ip restart
-	procd_add_interface_trigger "interface.*" devlan_extra /etc/init.d/pulzr-edge-ip restart
-	procd_add_interface_trigger "interface.*" usbwan /etc/init.d/pulzr-edge-ip restart
+	procd_add_interface_trigger "interface.*" devlan /etc/init.d/pulzr-edge-ip reload
+	procd_add_interface_trigger "interface.*" devlan_extra /etc/init.d/pulzr-edge-ip reload
+	procd_add_interface_trigger "interface.*" usbwan /etc/init.d/pulzr-edge-ip reload
 }
 
 stop_service() {
