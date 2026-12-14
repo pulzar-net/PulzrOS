@@ -17,8 +17,14 @@
 # device only: a stick's LAN out of the box is often the site's own
 # (192.168.1.0/24), and the stick's login must never reach the site's router. [ip] wifi_join, where the board has a radio and wpa_supplicant, lets
 # a codec join a stick's own Wi-Fi for one round, which is how a stick in its
-# modem mode is reached at all (wifi-join). A gateway with any of the three
-# runs this; one with none does not.
+# modem mode is reached at all (wifi-join).
+#
+# A USB Bluetooth adapter with a serial port of its own beside its HCI (the
+# BU840XE's mcumgr update port) is a radio accessory its codec updates
+# through usb.smp.*, fetching the image under [firmware] (edge_firmware).
+# The bluetooth hotplug reloads this when one comes or goes.
+#
+# A gateway with any of the four runs this; one with none does not.
 #
 # START=97, after the management agent (96), which wants the same credentials.
 
@@ -52,6 +58,17 @@ can_join() {
 		&& [ -n "$(ls /sys/class/ieee80211 2>/dev/null)" ]
 }
 
+# A USB Bluetooth adapter with a ttyACM on the same USB device.
+update_port() {
+	local h d
+	for h in /sys/class/bluetooth/hci*; do
+		d="$(readlink -f "${h}/device")" || continue
+		case "${d}" in */usb[0-9]*) ;; *) continue ;; esac
+		ls -d "${d%/*}"/*/tty/ttyACM* >/dev/null 2>&1 && return 0
+	done
+	return 1
+}
+
 quoted() {
 	local list="" a
 	for a in "$@"; do
@@ -62,21 +79,25 @@ quoted() {
 }
 
 write_config() {
-	local top lan acc join=""
+	local top lan acc join="" usb=""
 	top="$(edge_common)" || return 1
 	lan="$(quoted $(lan_subnets))"
 	acc="$(accessories)"
 	can_join && join=/usr/libexec/pulzr/wifi-join
-	[ -n "${lan}${acc}${join}" ] || return 1
+	update_port && usb=1
+	[ -n "${lan}${acc}${join}${usb}" ] || return 1
 	umask 077
 	{
-		printf '%s\n[ip]\nlan = [%s]\naccessory = [%s]\n' "${top}" "${lan}" "${acc}"
+		printf '%s\n' "${top}"
+		edge_firmware
+		printf '[ip]\nlan = [%s]\naccessory = [%s]\n' "${lan}" "${acc}"
 		[ -n "${join}" ] && printf 'wifi_join = "%s"\n' "${join}"
 	} > "${CONFIG}"
 }
 
 start_service() {
-	# Not started without a LAN, an accessory or a radio to serve, or
+	# Not started without a LAN, an accessory, a Wi-Fi radio or a USB update
+	# port to serve, or
 	# credentials to publish with.
 	write_config || return 0
 
