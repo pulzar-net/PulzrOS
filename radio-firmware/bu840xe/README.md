@@ -9,8 +9,9 @@ gateway, and pulzr-edge-ble drives it like any other.
 
 | | |
 |---|---|
-| Image | Zephyr `samples/bluetooth/hci_usb` + `bu840xe.conf` + `bu840xe.overlay`, board `nrf52840dongle/nrf52840/bare` |
-| USB | `2fe3:000b`, product "BU840XE Long Range", serial = the chip's device ID |
+| Image | MCUboot, then this directory: Zephyr's `hci_usb` sample plus an mcumgr port (`prj.conf`, `bu840xe.conf`, `bu840xe.overlay`), board `nrf52840dongle/nrf52840/bare` |
+| Updates | mcumgr over its CDC ACM port, into slot 1; MCUboot test-boots it and the image confirms itself once USB is up, so one that never gets there rolls back. Unsigned for now: MCUboot checks only the SHA-256 |
+| USB | `2fe3:000b`, product "BU840XE Long Range", serial = the chip's device ID; a Bluetooth HCI function (class `e0`) and a CDC ACM port for updates |
 | PHYs | 1M, 2M, Coded (S=8); extended scanning |
 | Links | 4 at once, DLE 251 |
 | Front end | CTX P0.17 / CRX P0.19 driven by the controller, CPS P0.06 low, CHL P0.08 high |
@@ -23,33 +24,50 @@ chip (`hotplug.d/bluetooth/40-pulzr-probe`).
 ## Build
 
 ```sh
-./build.sh          # build/zephyr/zephyr.elf
+./build.sh          # MCUboot and the controller, under build/
 ```
 
 Needs a west workspace at s7-counter's Zephyr revision with its SDK
-(`ZEPHYR_WORKSPACE`, default `~/zephyrproject`).
+(`ZEPHYR_WORKSPACE`, default `~/zephyrproject`). The image's version is
+`CONFIG_MCUBOOT_IMGTOOL_SIGN_VERSION`
+(`-- -Dbu840xe_CONFIG_MCUBOOT_IMGTOOL_SIGN_VERSION=\"0.0.2+0\"`).
 
-## Flash
+## First flash, over SWD
 
 Fanstel's page says the dongles come with a Nordic secure USB bootloader.
 The one flashed so far (2026-12-14) had none: Nordic's MBR, an S140
 SoftDevice and the nRF5 SDK `usbd_ble_uart` example (USB `1915:521a`, serial
 `000000000000`), which answers nothing on its port, and no bootloader address
-in UICR. No button or reset reaches a DFU mode, so it is flashed over SWD
-(the board's TC2050 pads) with a Black Magic Probe, from a mass erase, as the
-image is linked at 0:
+in UICR. No button or reset reaches a DFU mode, so MCUboot goes on once over
+SWD (the board's TC2050 pads) with a Black Magic Probe, from a mass erase:
 
 ```sh
 arm-none-eabi-gdb -nx --batch -ex "target extended-remote /dev/cu.usbmodem<gdb port>" \
   -ex "monitor swdp_scan" -ex "attach 1" \
   -ex "dump binary memory factory-flash.bin 0x0 0x100000" \
   -ex "dump binary memory factory-uicr.bin 0x10001000 0x10001400" \
-  -ex "monitor erase_mass" -ex "load build/zephyr/zephyr.elf" \
-  -ex "file build/zephyr/zephyr.elf" -ex "compare-sections" \
+  -ex "monitor erase_mass" \
+  -ex "load build/mcuboot/zephyr/zephyr.hex" \
+  -ex "load build/bu840xe/zephyr/zephyr.signed.hex" \
   -ex "monitor reset" -ex "detach"
 ```
 
-Keep the factory dump: Fanstel's image is theirs, so not here. Afterwards
-the dongle enumerates as `2fe3:000b`, "BU840XE Long Range", its serial the
-chip's device ID. An ST-Link with ST's own firmware cannot do this: OpenOCD's
-high-level adapter fails to attach to the nRF52.
+Keep the factory dump: Fanstel's image is theirs, so not here. The probe
+can leave the core halted after `detach`; attaching once more and
+`continue &` lets it run. An ST-Link with ST's own firmware cannot do this:
+OpenOCD's high-level adapter fails to attach to the nRF52.
+
+## Updates, over USB
+
+From then on, over the dongle's CDC ACM port (`/dev/ttyACM*` on a gateway),
+with any mcumgr client, for example `nrfutil mcu-manager serial`:
+
+```sh
+nrfutil mcu-manager serial image-upload --serial-port <port> --firmware build/bu840xe/zephyr/zephyr.signed.bin
+nrfutil mcu-manager serial image-test   --serial-port <port> --hash <its hash: nrfutil mcu-manager image-hash>
+nrfutil mcu-manager serial reset        --serial-port <port>
+```
+
+Checked on the bench (2026-12-14): 0.0.0 to 0.0.2 uploaded in 6 s, swapped in
+about 20 s, back confirmed; an image that never confirms itself (plain
+`hci_usb`, 0.0.9) ran once and was rolled back to 0.0.2 at the next reset.
