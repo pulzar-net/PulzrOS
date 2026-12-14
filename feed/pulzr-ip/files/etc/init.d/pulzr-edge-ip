@@ -13,7 +13,9 @@
 # [ip] accessory is the router of a USB Ethernet uplink (usbwan, the cellular
 # add-on's): a cellular stick in its router mode is managed at that one
 # address, not its subnet, which is the stick's and holds nothing else of
-# ours. [ip] wifi_join, where the board has a radio and wpa_supplicant, lets
+# ours. It is given with usbwan's device, and pulzr-ip asks it out of that
+# device only: a stick's LAN out of the box is often the site's own
+# (192.168.1.0/24), and the stick's login must never reach the site's router. [ip] wifi_join, where the board has a radio and wpa_supplicant, lets
 # a codec join a stick's own Wi-Fi for one round, which is how a stick in its
 # modem mode is reached at all (wifi-join). A gateway with any of the three
 # runs this; one with none does not.
@@ -33,9 +35,16 @@ lan_subnets() {
 	ip -4 -o addr show dev br-devlan 2>/dev/null | awk '{ for (i = 1; i < NF; i++) if ($i == "inet") print $(i + 1) }'
 }
 
-# The next hop of usbwan's default route, while it is up.
+# The next hop of usbwan's default route and its device, while it is up, as
+# an [ip] accessory entry.
 accessories() {
-	ifstatus usbwan 2>/dev/null | jsonfilter -e '@.route[@.target="0.0.0.0"].nexthop' 2>/dev/null
+	local st hop dev
+	st="$(ifstatus usbwan 2>/dev/null)" || return 0
+	hop="$(echo "${st}" | jsonfilter -e '@.route[@.target="0.0.0.0"].nexthop' 2>/dev/null | head -n1)"
+	dev="$(echo "${st}" | jsonfilter -e '@.l3_device' 2>/dev/null)"
+	case "${hop}" in ''|*[!0-9.]*) return 0 ;; esac
+	case "${dev}" in ''|*[!A-Za-z0-9._-]*) return 0 ;; esac
+	printf '{ address = "%s", device = "%s" }' "${hop}" "${dev}"
 }
 
 can_join() {
@@ -56,7 +65,7 @@ write_config() {
 	local top lan acc join=""
 	top="$(edge_common)" || return 1
 	lan="$(quoted $(lan_subnets))"
-	acc="$(quoted $(accessories))"
+	acc="$(accessories)"
 	can_join && join=/usr/libexec/pulzr/wifi-join
 	[ -n "${lan}${acc}${join}" ] || return 1
 	umask 077

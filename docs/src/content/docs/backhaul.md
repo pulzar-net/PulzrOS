@@ -54,6 +54,13 @@ ModemManager drives as `wwan`. Huawei and ZTE devices, and any the kernel flags
 as a WWAN function, read as HiLink; anything else as a phone. Only the label
 depends on that guess.
 
+`usbwan` takes no DNS from the far side (`peerdns 0`) and asks 1.1.1.1 and
+8.8.8.8 through it instead. A stick's DHCP names its own LAN address, often
+192.168.1.1, which is as often the site's router. A stick in its router mode
+is also a gateway accessory, managed at usbwan's router out of usbwan's
+device only (`pulzr-ip`'s `[ip] accessory`), so the stick's login never goes
+to whatever else the routes give that address.
+
 What is supported where: the RAK images carry `qmi_wwan` only, for the modem
 soldered to their one USB port, and no `usbwan`. On the Pis, the RAK7391 and
 the Opal the add-on brings every row above (`feed/pulzr-cellular/arches`),

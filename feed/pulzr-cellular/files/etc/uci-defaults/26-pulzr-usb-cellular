@@ -28,6 +28,15 @@ set network.usbwan.disabled='$([ "${PULZR_WAN_CELL_ENABLED}" = 1 ] && echo 0 || 
 EOF
 fi
 uci -q set network.usbwan.metric='21'
+# Public resolvers, not the far side's: a stick's DHCP names its own LAN
+# address (192.168.1.1 out of the box on one), which is as often the site's
+# router's, and both reach the internet through its NAT the same.
+uci -q batch <<EOF
+set network.usbwan.peerdns='0'
+delete network.usbwan.dns
+add_list network.usbwan.dns='1.1.1.1'
+add_list network.usbwan.dns='8.8.8.8'
+EOF
 uci commit network
 
 # The wan zone, not cellular. The cellular zone admits SSH and the console
