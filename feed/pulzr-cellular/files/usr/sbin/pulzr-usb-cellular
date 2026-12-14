@@ -44,8 +44,9 @@
 #
 # ── WHICH KIND ─────────────────────────────────────────────────────────────
 #
-#   hilink   the kernel flagged it a WWAN function (DEVTYPE=wwan), or it is
-#            Huawei's or ZTE's
+#   hilink   the kernel flagged it a WWAN function (DEVTYPE=wwan), it is
+#            Huawei's or ZTE's, or it speaks plain CDC Ethernet (ECM), which
+#            router sticks do and phones do not
 #   tether   anything else: ipheth is only ever an iPhone, and RNDIS or NCM
 #            from another vendor is a phone in practice
 #
@@ -101,6 +102,7 @@ kind_of() {
     local dev="$1" driver="$2" usb="$3"
     [ "${driver}" = ipheth ] && { echo tether; return; }
     grep -qx 'DEVTYPE=wwan' "/sys/class/net/${dev}/uevent" 2>/dev/null && { echo hilink; return; }
+    [ "${driver}" = cdc_ether ] && { echo hilink; return; }
     case "$(cat "${usb}/idVendor" 2>/dev/null)" in
         12d1|19d2) echo hilink ;;
         *)         echo tether ;;
