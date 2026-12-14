@@ -115,8 +115,14 @@ ids in Pulzr Net, and its codec drives it through `pulzr-edge-ip` (see
 
 ```json
 {"id":"usb-2c7c_0125-1-1.2","port":"1-1.2","label":"Quectel EC25","kind":"vendor",
- "driver":null,"usb":{"vid":"2c7c","pid":"0125","manufacturer":"Quectel","product":"EC25","serial":""}}
+ "driver":null,"router":null,"usb":{"vid":"2c7c","pid":"0125","manufacturer":"Quectel","product":"EC25","serial":""}}
 ```
+
+`router` is the next hop of a default route on one of the device's network
+interfaces, or null: where a cellular stick in its router mode is managed,
+since its LAN is whatever the stick was set to. The route comes with DHCP,
+after the USB event, so an interface on a USB device going up or down scans
+the list again (`/etc/hotplug.d/iface/40-pulzr-probe`).
 
 `driver` is the first driver bound to one of its interfaces: null until the
 add-on's kmods are loaded.

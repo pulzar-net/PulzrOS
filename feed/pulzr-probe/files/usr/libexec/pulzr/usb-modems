@@ -3,7 +3,7 @@
 # The cellular modems plugged into this gateway's USB ports, as a JSON array,
 # whether or not anything on the gateway can drive them yet.
 #
-#   usb-modems                 [{"id","port","label","kind","driver","usb":{...}}]
+#   usb-modems                 [{"id","port","label","kind","driver","router","usb":{...}}]
 #   usb-modems --all           the same for every USB device but hubs, kind
 #                              null on one that is not a modem
 #
@@ -37,6 +37,12 @@
 # matches a gateway accessory's type against (a cellular stick in its router
 # mode is CDC-ECM from a maker this table does not have, and still has to be
 # offered).
+#
+# router: the next hop of a default route on one of the device's network
+# interfaces, or null. A cellular stick in its router mode is the gateway's
+# uplink and is managed at that address, which is whatever the stick's own
+# LAN is (192.168.1.1 out of the box on one, something else once it is
+# set up), so Pulzr Net is told it rather than guessing from the type.
 #
 # driver: the first driver bound to one of its interfaces, which is null on a
 # gateway without the add-on, and how the console tells a modem waiting for
@@ -113,6 +119,18 @@ driver_of() {
     return 1
 }
 
+router_of() {
+    local n r
+    for n in "$1":*/net/*; do
+        [ -e "${n}" ] || continue
+        r="$(ip -4 route show default dev "${n##*/}" 2>/dev/null | awk '$2 == "via" { print $3; exit }')"
+        case "${r}" in *[!0-9.]*|'') continue ;; esac
+        echo "${r}"
+        return 0
+    done
+    return 1
+}
+
 ALL=0
 [ "${1:-}" = --all ] && ALL=1
 
@@ -142,8 +160,9 @@ for dev in "${SYS}"/*; do
         [ "${kind}" = null ] && label="USB device ${vid}:${pid}" || label="USB modem ${vid}:${pid}"
     fi
     driver="$(driver_of "${dev}")" && driver="\"${driver}\"" || driver=null
-    printf '%s{"id":"usb-%s_%s-%s","port":"%s","label":"%s","kind":%s,"driver":%s,"usb":{"vid":"%s","pid":"%s","manufacturer":"%s","product":"%s","serial":"%s"}}' \
-        "${sep}" "${vid}" "${pid}" "${serial:-$(echo "${name}" | tr -cd '0-9.-')}" "${name}" "${label}" "${kind}" "${driver}" \
+    router="$(router_of "${dev}")" && router="\"${router}\"" || router=null
+    printf '%s{"id":"usb-%s_%s-%s","port":"%s","label":"%s","kind":%s,"driver":%s,"router":%s,"usb":{"vid":"%s","pid":"%s","manufacturer":"%s","product":"%s","serial":"%s"}}' \
+        "${sep}" "${vid}" "${pid}" "${serial:-$(echo "${name}" | tr -cd '0-9.-')}" "${name}" "${label}" "${kind}" "${driver}" "${router}" \
         "${vid}" "${pid}" "${manufacturer}" "${product}" "${serial}"
     sep=','
 done

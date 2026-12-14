@@ -1,0 +1,13 @@
+#!/bin/sh
+#
+# An interface on a USB network device came up or went down. The USB list
+# gives such a device the router of its default route (usb-modems `router`),
+# which is where Pulzr Net manages a cellular stick in its router mode; the
+# route arrives with DHCP, after the USB event that listed the device, so
+# the list is scanned again here. Only for a USB device: Ethernet ports and
+# Wi-Fi have reports of their own.
+case "${ACTION}" in ifup|ifdown) ;; *) exit 0 ;; esac
+[ -n "${DEVICE}" ] || exit 0
+case "$(readlink -f "/sys/class/net/${DEVICE}/device" 2>/dev/null)" in */usb*) ;; *) exit 0 ;; esac
+/usr/sbin/pulzr-radios hotplug
+exit 0

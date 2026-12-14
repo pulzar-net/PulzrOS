@@ -338,6 +338,17 @@ assert sorted(m) == ["1-1.1", "1-1.2", "1-1.3", "1-1.4", "1-2", "2-1", "2-2", "2
 assert m["1-1.1"]["kind"] == "vendor" and m["1-1.2"]["kind"] is None and m["1-1.4"]["kind"] is None
 assert m["1-1.2"]["usb"] == {"vid": "0403", "pid": "6001", "manufacturer": "FTDI", "product": "FT232R",
                              "serial": "a10k"}' "${all}"
+# A USB network device with a default route on it: a stick in its router
+# mode, as the Realtek adapter here. `ip` is a stand-in that knows one route.
+mkdir -p "${SYSFS}/bus/usb/devices/1-1.4:1.0/net/eth1" "${SANDBOX}/ipbin"
+printf '#!/bin/sh\ncase "$*" in *"dev eth1"*) echo "default via 192.168.1.1 proto static src 192.168.1.100 metric 21" ;; esac\n' > "${SANDBOX}/ipbin/ip"
+chmod +x "${SANDBOX}/ipbin/ip"
+all="$(PATH="${SANDBOX}/ipbin:${PATH}" PULZR_SYSFS="${SYSFS}" sh "${ROOT_DIR}/feed/pulzr-probe/files/usr/libexec/pulzr/usb-modems" --all)"
+check "a USB network device names the router of its default route, the rest null" python3 -c '
+import json, sys
+m = {x["port"]: x for x in json.loads(sys.argv[1])}
+assert m["1-1.4"]["router"] == "192.168.1.1", m["1-1.4"]
+assert all(x["router"] is None for p, x in m.items() if p != "1-1.4")' "${all}"
 
 # LoRaWAN concentrators. A kit board's SPI slot is read on the boot scan
 # alone, with the board's own lines; once pulzr-lorawan is installed every
