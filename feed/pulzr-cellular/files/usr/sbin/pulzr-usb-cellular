@@ -3,6 +3,8 @@
 # A cellular adapter that is a USB Ethernet device, as the usbwan uplink.
 #
 #   pulzr-usb-cellular scan                  bind usbwan to one, if present
+#   pulzr-usb-cellular carrier <dev>         rebind one that never says it
+#                                              is connected (below)
 #   pulzr-usb-cellular status [--present]    JSON; --present prints nothing
 #                                              and exits 1 when there is none
 #
@@ -48,6 +50,17 @@
 #            from another vendor is a phone in practice
 #
 # Only the console uses the answer, as a label. Both are billed alike.
+#
+# ── ONE THAT NEVER CONNECTS ────────────────────────────────────────────────
+#
+# CDC Ethernet says whether the link is up with a notification, and the
+# kernel holds the carrier off until it hears one. A stick that restarts its
+# own LAN (an ASR-based router stick after a factory reset, every time on the
+# bench) sends "disconnected" a second after the gateway binds it and never
+# sends "connected", so usbwan waits for a carrier for good. Binding the
+# driver again brings it up in a second, the lease in four. So: a cdc_ether
+# uplink with no carrier 30 s after it appears is bound again, once per five
+# minutes, which an adapter that really has no link only costs a log line.
 
 . /etc/pulzr/board.conf
 
@@ -110,6 +123,25 @@ scan() {
     /sbin/ifup "${IFACE}" >/dev/null 2>&1
 }
 
+REBOUND=/tmp/pulzr-usb-cellular.rebound
+
+carrier() {
+    local dev="$1" spec intf last now
+    spec="$(candidate "${dev}")" || return 0
+    [ "${spec%% *}" = cdc_ether ] || return 0
+    intf="$(basename "$(readlink -f "/sys/class/net/${dev}/device")")"
+    sleep 30
+    [ -e "/sys/class/net/${dev}" ] || return 0
+    [ "$(cat "/sys/class/net/${dev}/carrier" 2>/dev/null)" = 1 ] && return 0
+    now="$(cut -d. -f1 /proc/uptime)"
+    last="$(cat "${REBOUND}" 2>/dev/null)"
+    [ -n "${last}" ] && [ $((now - last)) -lt 300 ] && return 0
+    echo "${now}" > "${REBOUND}"
+    log "${dev} has had no carrier for 30 s: binding ${intf} again"
+    echo "${intf}" > /sys/bus/usb/drivers/cdc_ether/unbind
+    echo "${intf}" > /sys/bus/usb/drivers/cdc_ether/bind
+}
+
 status() {
     local dev spec driver usb model
     dev="$(uci -q get network.${IFACE}.device)"
@@ -130,7 +162,8 @@ status() {
 }
 
 case "${1:-status}" in
-    scan)   scan ;;
-    status) status "$2" ;;
-    *) echo "usage: pulzr-usb-cellular {scan|status [--present]}" >&2; exit 2 ;;
+    scan)    scan ;;
+    carrier) carrier "$2" ;;
+    status)  status "$2" ;;
+    *) echo "usage: pulzr-usb-cellular {scan|carrier <dev>|status [--present]}" >&2; exit 2 ;;
 esac

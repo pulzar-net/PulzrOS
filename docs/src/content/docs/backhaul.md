@@ -61,6 +61,11 @@ is also a gateway accessory, managed at usbwan's router out of usbwan's
 device only (`pulzr-ip`'s `[ip] accessory`), so the stick's login never goes
 to whatever else the routes give that address.
 
+A CDC Ethernet uplink with no carrier 30 s after it appears is bound again,
+at most once every five minutes: a stick that restarts its own LAN, as one
+does after a factory reset, can report itself disconnected and never
+connected, and a fresh bind brings it up at once.
+
 What is supported where: the RAK images carry `qmi_wwan` only, for the modem
 soldered to their one USB port, and no `usbwan`. On the Pis, the RAK7391 and
 the Opal the add-on brings every row above (`feed/pulzr-cellular/arches`),
