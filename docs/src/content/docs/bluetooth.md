@@ -26,6 +26,14 @@ a firmware change here. GATT reads and writes and advertising come as intents.
 | `pulzr.ble.mac` | Whole MACs to send as well: the devices registered in Pulzr Net, which writes the list. A sensor on a random static address (an nRF's) matches no maker's prefix. Ignored when `oui` is empty, which already sends everything. |
 | `pulzr.ble.active` | `1`: active scanning. Scan requests cost airtime, and the scan responses (an S7 counter's recent events) reach the codec, appended to the advertising data. |
 
+Pulzr Net decides what a gateway it manages sends, with `ble.filter` on the
+controller's key (pulzr-edge 0.5.32): from then on `pulzr.ble.oui` admits
+nothing, the devices registered in the gateway's organization are always sent
+(`ble.admit`, which also covers `pulzr.ble.mac`'s job), and every other device
+only while the gateway's owner has sniffing on, within the rules they set
+(signal floor, company ids, name and MAC prefixes). A gateway that has not
+heard from Pulzr Net yet sends what `pulzr.ble.oui` admits.
+
 The console's `POST /api/bluetooth` takes `enabled`, `active` and `macs`
 (the whole list), any of them; changing `active` or `macs` restarts the
 scanner.
