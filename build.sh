@@ -928,6 +928,21 @@ EOF
       *"#"*) die "the package list contains '#', which would truncate it" ;;
     esac
 
+    # Our busybox, by version: OpenWrt's 25.12 repository moved on to a newer
+    # revision of its own (1.37.0-r8 on 2026-12-13, ours is the SDK's r6),
+    # and apk took the newer one, banner and all, until verify_rootfs refused
+    # every image.
+    local bb
+    bb="$(ls "${ib}/packages"/busybox-[0-9]*.apk 2>/dev/null | head -n1)"
+    if [ -n "${bb}" ]; then bb="${bb##*/busybox-}"; packages="${packages} busybox=${bb%.apk}"; fi
+
+    # The ImageBuilder takes a package's ABI suffix as everything after the
+    # first '=' of its tags. Packages OpenWrt published since 2026-12-14 carry
+    # a second tag after openwrt:abiversion (openwrt:section=...), so the
+    # suffix brought " openwrt:section" with it, and apk was asked for a
+    # package of that name. Read the one tag.
+    sed -i "s/grep openwrt:abiversion | awk/grep -o 'openwrt:abiversion=[^ ,]*' | awk/" "${ib}/Makefile"
+
     mkdir -p "${OUT_DIR}/${BOARD_ID}"
 
     make -C "${ib}" image \
