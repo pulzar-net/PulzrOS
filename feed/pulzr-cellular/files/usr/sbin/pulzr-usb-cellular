@@ -5,6 +5,8 @@
 #   pulzr-usb-cellular scan                  bind usbwan to one, if present
 #   pulzr-usb-cellular carrier <dev>         rebind one that never says it
 #                                              is connected (below)
+#   pulzr-usb-cellular watch                 the same, once a minute, for
+#                                              usbwan's device (the service)
 #   pulzr-usb-cellular status [--present]    JSON; --present prints nothing
 #                                              and exits 1 when there is none
 #
@@ -62,6 +64,13 @@
 # driver again brings it up in a second, the lease in four. So: a cdc_ether
 # uplink with no carrier 30 s after it appears is bound again, once per five
 # minutes, which an adapter that really has no link only costs a log line.
+#
+# Not on its hotplug add alone. GS4 BLE's stick (2026-12-15, the first boot of
+# 0.7.17) was added 13 s into boot, dropped its carrier a second after usbwan
+# bound it, and the add's check never ran: usbwan sat down until somebody
+# rebound it by hand, which on a gateway whose only link is the stick is never.
+# So the service (watch) asks again every minute, for usbwan's device, under
+# the same five-minute limit.
 
 . /etc/pulzr/board.conf
 
@@ -127,21 +136,45 @@ scan() {
 
 REBOUND=/tmp/pulzr-usb-cellular.rebound
 
-carrier() {
-    local dev="$1" spec intf last now
+# Binds a cdc_ether uplink that has no carrier again, at most once per five
+# minutes; `why` says for how long it has had none.
+rebind() {
+    local dev="$1" why="$2" spec intf last now
     spec="$(candidate "${dev}")" || return 0
     [ "${spec%% *}" = cdc_ether ] || return 0
-    intf="$(basename "$(readlink -f "/sys/class/net/${dev}/device")")"
-    sleep 30
-    [ -e "/sys/class/net/${dev}" ] || return 0
     [ "$(cat "/sys/class/net/${dev}/carrier" 2>/dev/null)" = 1 ] && return 0
+    intf="$(basename "$(readlink -f "/sys/class/net/${dev}/device")")"
     now="$(cut -d. -f1 /proc/uptime)"
     last="$(cat "${REBOUND}" 2>/dev/null)"
     [ -n "${last}" ] && [ $((now - last)) -lt 300 ] && return 0
     echo "${now}" > "${REBOUND}"
-    log "${dev} has had no carrier for 30 s: binding ${intf} again"
+    log "${dev} has had no carrier for ${why}: binding ${intf} again"
     echo "${intf}" > /sys/bus/usb/drivers/cdc_ether/unbind
     echo "${intf}" > /sys/bus/usb/drivers/cdc_ether/bind
+}
+
+carrier() {
+    candidate "$1" >/dev/null || return 0
+    sleep 30
+    [ -e "/sys/class/net/$1" ] || return 0
+    rebind "$1" '30 s'
+}
+
+# usbwan's device, every minute: one without a carrier at two looks in a row
+# is bound again. Not while usbwan is off (cellular turned off in the console).
+watch() {
+    local dev seen=""
+    while sleep 60; do
+        dev="$(uci -q get network.${IFACE}.device)"
+        if [ -z "${dev}" ] || [ "$(uci -q get network.${IFACE}.disabled)" = 1 ] \
+           || [ ! -e "/sys/class/net/${dev}" ] \
+           || [ "$(cat "/sys/class/net/${dev}/carrier" 2>/dev/null)" = 1 ]; then
+            seen=""
+            continue
+        fi
+        [ "${seen}" = "${dev}" ] && rebind "${dev}" 'a minute'
+        seen="${dev}"
+    done
 }
 
 status() {
@@ -166,6 +199,7 @@ status() {
 case "${1:-status}" in
     scan)    scan ;;
     carrier) carrier "$2" ;;
+    watch) watch ;;
     status)  status "$2" ;;
-    *) echo "usage: pulzr-usb-cellular {scan|carrier <dev>|status [--present]}" >&2; exit 2 ;;
+    *) echo "usage: pulzr-usb-cellular {scan|carrier <dev>|watch|status [--present]}" >&2; exit 2 ;;
 esac
