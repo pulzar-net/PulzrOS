@@ -116,6 +116,12 @@ log "Installing the release's feeds"
 curl -fsSL -o feeds.conf "${REPO}/targets/ramips/mt76x8/feeds.buildinfo"
 ./scripts/feeds update -a >/dev/null
 ./scripts/feeds install -a >/dev/null
+# Mosquitto from ours (sdk/packages/mosquitto), as sdk/build.sh builds it for
+# every other board: the release's recipe no longer fetches (mosquitto.org
+# re-rolled 2.0.23's tarball) and the release indexes rebuilt since have no
+# mosquitto, which pulzr-mqtt needs; mipsel_24kc_24kf lost it 2026-12-15.
+./scripts/feeds uninstall mosquitto >/dev/null
+cp -r "${REPO_ROOT}/sdk/packages/mosquitto" package/pulzr-mosquitto
 
 log "Configuring"
 {
@@ -158,6 +164,9 @@ log "Configuring"
   # about 200 KB over it. The upstream series makes it this target's default
   # in config/Config-kernel.in, which the graft does not carry.
   echo "CONFIG_KERNEL_CC_OPTIMIZE_FOR_SIZE=y"
+  echo "CONFIG_PACKAGE_libmosquitto-ssl=m"
+  echo "CONFIG_PACKAGE_mosquitto-ssl=m"
+  echo "CONFIG_PACKAGE_mosquitto-client-ssl=m"
 } > .config
 make defconfig >/dev/null
 # busybox as every other board's: the release's configuration with the
@@ -208,6 +217,12 @@ cp "${bin}"/packages/*.apk "${stage}/${ibname}/packages/"
 quiet="$(ls bin/packages/*/base/busybox-[0-9]*.apk 2>/dev/null | head -n1)"
 [ -n "${quiet}" ] || die "the build made no busybox package in bin/packages/*/base"
 cp "${quiet}" "${stage}/${ibname}/packages/"
+# And mosquitto, ours (above), from the packages feed's directory.
+for p in libmosquitto-ssl mosquitto-ssl mosquitto-client-ssl; do
+  apk="$(ls bin/packages/*/*/"${p}"-[0-9]*.apk 2>/dev/null | head -n1)"
+  [ -n "${apk}" ] || die "the build made no ${p} package"
+  cp "${apk}" "${stage}/${ibname}/packages/"
+done
 sed -i "\|/targets/${TARGET}/${SUBTARGET}/|d" "${stage}/${ibname}/repositories"
 ( cd "${stage}" && tar -cf - "${ibname}" ) | zstd -qf -T0 -19 -o "${ib}"
 rm -rf "${stage}"

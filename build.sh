@@ -190,7 +190,9 @@ device_key() {
   { echo "${OPENWRT_VERSION}"
     ( cd "${dir}" && find . -type f | LC_ALL=C sort | xargs sha256sum )
     ( cd "${ROOT_DIR}" && sha256sum scripts/device-imagebuilder.sh scripts/device-imagebuilder-graft.sh \
-        scripts/busybox-quiet-config.sh ); } \
+        scripts/busybox-quiet-config.sh )
+    # A graft builds our mosquitto too (scripts/device-imagebuilder-graft.sh).
+    [ ! -f "${dir}/graft" ] || ( cd "${ROOT_DIR}" && find sdk/packages/mosquitto -type f | LC_ALL=C sort | xargs sha256sum ); } \
     | sha256sum | cut -c1-12
 }
 
@@ -768,7 +770,8 @@ pack_feed() {
     cp "${sdk}"/busybox-[0-9]*.apk "${ib}/packages/"
   fi
   # Mosquitto too, on every board: pulzr-mqtt needs its client, and the
-  # aarch64 release indexes lost it (sdk/build.sh).
+  # release indexes lost it (sdk/build.sh). The GL-SFT1200 builds it in its
+  # own tree, as its busybox (scripts/device-imagebuilder-graft.sh).
   for apk in "${sdk}"/libmosquitto-ssl-[0-9]*.apk "${sdk}"/mosquitto-ssl-[0-9]*.apk "${sdk}"/mosquitto-client-ssl-[0-9]*.apk; do
     [ ! -e "${apk}" ] || cp "${apk}" "${ib}/packages/"
   done
