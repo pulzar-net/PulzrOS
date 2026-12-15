@@ -568,6 +568,13 @@ refuse_lan "a second subnet overlapping the first" address add 10.20.0.9/16
 check "status: the other subnets" '["10.20.0.2/24"]' "$(lan status | jq -c .addresses)"
 refuse_lan "the gateway's own address there" reserve 02:00:00:00:00:01 10.20.0.2
 check "a forward to a client there" '10.20.0.112' "$(lan forward 10.20.0.112 80 600 | jq -r .ip)"
+# A stick in router mode: the router the USB uplink leases from is the one
+# address on an uplink a forward reaches, and nothing else on that network.
+refuse_lan "a forward to the USB uplink's router before it routes" forward 192.168.8.1 80 600
+jq '.usbwan.route = [{"target": "0.0.0.0", "mask": 0, "nexthop": "192.168.8.1"}]' "${NET_JSON}" > "${T}/net.json" \
+    && mv "${T}/net.json" "${NET_JSON}"
+check "a forward to the USB uplink's router" '192.168.8.1' "$(lan forward 192.168.8.1 80 600 | jq -r .ip)"
+refuse_lan "a forward to another host behind it" forward 192.168.8.20 80 600
 lan reserve f0:00:06:10:91:6b 10.20.0.112 cam >/dev/null
 lan expose tcp 8554 10.20.0.112 554 >/dev/null
 check "expose: a client there" '10.20.0.112' "$(jq -r '.pulzr.expose_tcp_8554.ip' "${UCI_JSON}")"

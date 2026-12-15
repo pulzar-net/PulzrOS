@@ -165,7 +165,7 @@ keeps traffic off the SIM treats it as cellular anyway, through one list:
 | | `usbwan` |
 |---|---|
 | Route metric | 21: behind wired, an open WiFi and the modem |
-| Management tunnel | refused unless `PULZR_WIREGUARD_ALLOW_CELLULAR` (`pulzr-wireguard-route`) |
+| Management tunnel | allowed when nothing unmetered is usable: the gateway is behind the device's own router, so the cloud's way in over the SIM ends there and the tunnel is the only one (`pulzr-wireguard-route`) |
 | LoRaWAN uplinks | refused when `pulzr.lorawan.allow_cellular` is 0 (`pulzr-lora-route`) |
 | `pulzr-backhaul-check` | the cellular path |
 | Traffic | the Cellular column of Network's client list; `pulzr-cellular-usage` |
@@ -531,10 +531,16 @@ The one exception is on a board with LAN ports: a forward to one device's TCP
 port on the gateway's own LAN, opened on request and closed by the kernel when
 it expires. See [lan.md](/PulzrOS/lan.html). The site's network is never behind it.
 
-## The tunnel does not run over cellular by default
+## The tunnel does not run over a modem's SIM by default
 
 `PULZR_WIREGUARD_ALLOW_CELLULAR` is `"0"` on every board today, and turning
-it on is a real option, not a hard constraint — but off is the right default.
+it on is a real option, not a hard constraint — but off is the right default
+for `wwan`, the modem the gateway drives itself. It does not apply to
+`usbwan`: a USB uplink is a router of its own (a stick in router mode, a
+HiLink dongle, a phone), the gateway holds a private lease behind it, and the
+SIM's address is that router's. The cloud's way in over the SIM provider's
+network stops at the router, so the tunnel rides `usbwan` whenever nothing
+unmetered is usable, whatever the flag says.
 
 **Why.** Not primarily cost, though a tunnel left alone would keep itself
 alive over whatever route it finds — a keepalive every 25 seconds, forever,
@@ -593,7 +599,7 @@ the wire: IP, TCP and TLS included, both directions. A month is 30 days.
 | DNS, estimated | 0.5 MB | 0.5 MB | a lookup or two for each new TLS session, cached by dnsmasq; the bench's 8 MB is nearly all the Wi-Fi uplink's probe, below |
 | Wi-Fi uplink probe | 0 | 0 | `pulzr-wifi-uplink` asks two `generate_204` URLs out of the Wi-Fi device alone (32 MB a month on the bench), never the SIM |
 | NTP | 0.5 MB | 0.5 MB | BusyBox ntpd's own backoff |
-| WireGuard keepalive | 0 | 0 | the tunnel does not run over cellular; 13 MB if `PULZR_WIREGUARD_ALLOW_CELLULAR` |
+| WireGuard keepalive | 0 | 0 | the tunnel does not run over a modem's SIM; 13 MB if `PULZR_WIREGUARD_ALLOW_CELLULAR`, and on a USB uplink, the only way in over it |
 | OTA and package checks | 0 | 0 | nothing polls; an upgrade or an add-on is sent when asked for |
 | Uplinks | a few KB a device a day | the same | every frame with a good CRC is still sent |
 

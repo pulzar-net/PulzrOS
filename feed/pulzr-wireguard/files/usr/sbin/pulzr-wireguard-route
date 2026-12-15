@@ -24,6 +24,14 @@
 # it. A second tunnel over the same SIM
 # to reach the same box is two management paths for one gateway, for nothing.
 #
+# Except behind a router. A USB uplink (usbwan: a stick in router mode, a
+# HiLink dongle, a phone) gives the gateway a private lease behind its own
+# NAT, and the SIM's address is that router's: the cloud's way in over the
+# SIM provider's network ends at the stick, and the gateway behind it is
+# reachable only by a tunnel it opens itself. So the tunnel may ride usbwan
+# when nothing unmetered is usable, whatever PULZR_WIREGUARD_ALLOW_CELLULAR
+# says; the flag still decides wwan, where the SIM is the gateway's own.
+#
 # WiFi is allowed for the mirror of that reason: the objection to cellular is
 # the bill, and joining somebody's WiFi does not produce one. A gateway
 # backhauled over WiFi is reachable exactly as a wired one is.
@@ -138,6 +146,17 @@ unmetered_gateway() {
   fi
 }
 
+# "<gateway> <device>" of the billed uplink the tunnel may ride when nothing
+# unmetered is usable: any, where the board allows it; else a USB uplink
+# behind its own router, the one the cloud cannot reach any other way.
+tunnel_cellular_gateway() {
+  if [ "${PULZR_WIREGUARD_ALLOW_CELLULAR:-0}" = "1" ]; then
+    cellular_gateway
+  else
+    routed_cellular_gateway
+  fi
+}
+
 apply() {
   local spec gw dev via
 
@@ -145,8 +164,7 @@ apply() {
     via="${spec%% *}"
     spec="${spec#* }"
     spec="${spec% *}"
-  elif [ "${PULZR_WIREGUARD_ALLOW_CELLULAR:-0}" = "1" ] \
-       && spec="$(cellular_gateway)"; then
+  elif spec="$(tunnel_cellular_gateway)"; then
     via=cellular
   else
     log "no usable backhaul for the tunnel — leaving the table empty so its traffic is dropped rather than escaping"
@@ -213,8 +231,7 @@ status() {
   # in the order, then cellular. This used to skip WiFi, so a gateway whose
   # tunnel was on WiFi told Pulzr Cloud it was wired.
   spec="$(unmetered_gateway)" && via="${spec%% *}"
-  if [ "${PULZR_WIREGUARD_ALLOW_CELLULAR:-0}" = "1" ] \
-     && cell_spec="$(cellular_gateway)"; then
+  if cell_spec="$(tunnel_cellular_gateway)"; then
     cell_usable="true"; cgw="${cell_spec% *}"; cdev="${cell_spec#* }"
     [ "${via}" = "none" ] && via=cellular
   fi

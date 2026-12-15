@@ -36,6 +36,21 @@ cellular_gateway() {
     return 1
 }
 
+# "<gateway> <device>" of usbwan when it has a default route: a billed uplink
+# behind a router of its own (a stick in router mode, a HiLink dongle, a
+# phone), where the gateway holds a private lease and the SIM's address is the
+# router's. The cloud's way in over the SIM provider's network stops at that
+# router, so for the management tunnel this is not "a SIM Pulzr already
+# reaches" the way wwan is (pulzr-wireguard-route).
+routed_cellular_gateway() {
+    local gw dev
+    network_flush_cache
+    network_get_gateway gw usbwan || return 1
+    network_get_device dev usbwan || return 1
+    [ -n "${gw}" ] && [ -n "${dev}" ] || return 1
+    echo "${gw} ${dev}"
+}
+
 # Whether this gateway's traffic is going out over a SIM right now: a billed
 # interface has a default route and no free one (a usable wired uplink, a WiFi
 # that reaches the internet) does. What the cellular profiles key on: the

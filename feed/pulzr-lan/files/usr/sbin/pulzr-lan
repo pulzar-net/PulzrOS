@@ -7,7 +7,7 @@
 //   pulzr-lan policy <mac> parkeze|internet
 //   pulzr-lan reserve <mac> <ip> [<name>]    the same address every time
 //   pulzr-lan unreserve <mac>
-//   pulzr-lan forward <ip> <port> <seconds> [<request id>]
+//   pulzr-lan forward <ip> <port> <seconds> [<request id>]   a LAN client, or a USB uplink's router
 //   pulzr-lan unforward <tunnel port> [<request id>]
 //   pulzr-lan expose tcp|udp <port> <ip> [<client port>]
 //   pulzr-lan unexpose tcp|udp <port>
@@ -49,7 +49,10 @@
 // fw4's mgmt zone forwards nothing, so one rule is added to it
 // (/usr/share/pulzr/lan/mgmt-forward.nft): accept what this table marked.
 // The mark is set only by the DNAT here, and the DNAT only matches an open
-// port.
+// port, whose target `forward` checked: a LAN client, or the router of a USB
+// uplink (usbRouter), which is why neither rule names the bridge. Masqueraded
+// either way, so the device answers the gateway, not a tunnel address it has
+// no route to.
 //
 // Every open and close is journalled to /etc/pulzr/lan/forwards.log, as a
 // setup AP raise is, and `status` carries the recent entries to Pulzr Cloud.
@@ -462,6 +465,19 @@ let needClient = (ip) => {
     die(sprintf('%s is on no subnet of the LAN: add one for it first', ip), 3);
 };
 
+// The router a USB uplink (usbwan) leases the gateway its address from, when
+// `ip` is it: a stick in router mode, whose own web pages are how it is set
+// up. It is part of the gateway (Pulzr Cloud's gateway accessories), the one
+// address on an uplink a tunnel forward may reach; nothing else on that
+// network is, as nothing of the site's is.
+let usbRouter = (ip) => {
+    let st = captureJson(['ubus', 'call', 'network.interface.usbwan', 'status']);
+    if (!st?.up) return false;
+    for (let r in st.route ?? [])
+        if (r.target == '0.0.0.0' && r.mask == 0 && r.nexthop == ip) return true;
+    return false;
+};
+
 // An address that stays its device's, so a port forwarded to it for good
 // does not land on whatever leases it next: a reservation, or another
 // subnet of the bridge, where nothing is leased and the address is the
@@ -555,7 +571,7 @@ table inet ${TABLE} {
 	}
 	chain srcnat {
 		type nat hook postrouting priority srcnat - 5; policy accept;
-		ct mark ${hex(MARK)} oifname "${br}" masquerade
+		ct mark ${hex(MARK)} masquerade
 		ct mark ${hex(SITE_MARK)} masquerade
 	}
 	chain guard {
@@ -1622,7 +1638,7 @@ let commands = {
     },
 
     forward: (ip, port, seconds, id) => {
-        needClient(ip);
+        usbRouter(ip) || needClient(ip);
         port = match(port ?? '', /^[0-9]{1,5}$/) ? int(port) : 0;
         (port >= 1 && port <= 65535) || die('a port from 1 to 65535', 2);
         seconds = match(seconds ?? '', /^[0-9]{1,6}$/) ? int(seconds) : 0;

@@ -41,8 +41,17 @@ elif [ "${INTERFACE}" = wwifi ] || [ "${INTERFACE}" = wwifi2 ]; then
                 else /etc/init.d/pulzr-wireguard restart; fi ;;
         ifdown) /usr/sbin/pulzr-wireguard-route apply ;;
     esac
-elif [ "${INTERFACE}" = "${CELL}" ] || [ "${INTERFACE}" = usbwan ]; then
-    # usbwan is a HiLink dongle or a phone: cellular, though it looks wired.
+elif [ "${INTERFACE}" = usbwan ]; then
+    # usbwan is a stick in router mode, a HiLink dongle or a phone: cellular,
+    # though it looks wired, and behind a router of its own, so the tunnel is
+    # the only way in over it (pulzr-wireguard-route). A gateway that came up
+    # on it alone may have no tunnel yet: started here, as on WiFi.
+    case "${ACTION}" in
+        ifup)   if ip link show wg0 >/dev/null 2>&1; then /usr/sbin/pulzr-wireguard-route apply
+                else /etc/init.d/pulzr-wireguard restart; fi ;;
+        ifdown) /usr/sbin/pulzr-wireguard-route apply ;;
+    esac
+elif [ "${INTERFACE}" = "${CELL}" ]; then
     case "${ACTION}" in
         ifup|ifdown) /usr/sbin/pulzr-wireguard-route apply ;;
     esac
