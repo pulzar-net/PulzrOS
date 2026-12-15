@@ -60,6 +60,13 @@ cd "${sdk}"
 ./scripts/feeds install -p pulzr pulzr-edge-bin
 # OpenWrt's own BusyBox recipe, from the release's base feed: see BusyBox below.
 ./scripts/feeds install busybox
+# Mosquitto from ours (packages/mosquitto, the openwrt-25.12 branch's recipe):
+# mosquitto.org re-rolled 2.0.23's tarball, and the release indexes rebuilt
+# since dropped mosquitto on aarch64 (2026-12-15), which pulzr-mqtt and the
+# LoRaWAN add-on need.
+# ponytail: drop packages/mosquitto and its built lines once every release
+# index carries mosquitto-client-ssl again.
+./scripts/feeds install -p pulzr mosquitto
 [ "$(readlink -f package/feeds/pulzr/libloragw-sx1302)" = "$(readlink -f feeds/pulzr/libloragw-sx1302)" ] \
   && [ ! -e package/feeds/chirpstack/libloragw-sx1302 ] \
   || { echo "libloragw-sx1302 is not ours" >&2; exit 1; }
@@ -182,10 +189,12 @@ make -j"$(nproc)" package/feeds/chirpstack/chirpstack-concentratord/compile \
                   package/feeds/chirpstack/chirpstack-mqtt-forwarder/compile \
                   package/feeds/pulzr/pulzr-edge/compile \
                   package/feeds/base/busybox/compile \
+                  package/feeds/pulzr/mosquitto/compile \
   || make -j1 V=s package/feeds/chirpstack/chirpstack-concentratord/compile \
                   package/feeds/chirpstack/chirpstack-mqtt-forwarder/compile \
                   package/feeds/pulzr/pulzr-edge/compile \
-                  package/feeds/base/busybox/compile
+                  package/feeds/base/busybox/compile \
+                  package/feeds/pulzr/mosquitto/compile
 
 # ── Collect ────────────────────────────────────────────────────────────────
 arch="$(ls bin/packages)"

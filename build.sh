@@ -767,6 +767,11 @@ pack_feed() {
     rm -f "${ib}/packages"/busybox-[0-9]*.apk
     cp "${sdk}"/busybox-[0-9]*.apk "${ib}/packages/"
   fi
+  # Mosquitto too, on every board: pulzr-mqtt needs its client, and the
+  # aarch64 release indexes lost it (sdk/build.sh).
+  for apk in "${sdk}"/libmosquitto-ssl-[0-9]*.apk "${sdk}"/mosquitto-ssl-[0-9]*.apk "${sdk}"/mosquitto-client-ssl-[0-9]*.apk; do
+    [ ! -e "${apk}" ] || cp "${apk}" "${ib}/packages/"
+  done
   rm -f "${ib}/packages"/chirpstack-*.apk "${ib}/packages"/libloragw-*.apk
   addon_builtin pulzr-lorawan || return 0
   ls "${sdk}"/chirpstack-*.apk >/dev/null 2>&1 \
