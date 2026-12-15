@@ -942,6 +942,11 @@ EOF
     # suffix brought " openwrt:section" with it, and apk was asked for a
     # package of that name. Read the one tag.
     sed -i "s/grep openwrt:abiversion | awk/grep -o 'openwrt:abiversion=[^ ,]*' | awk/" "${ib}/Makefile"
+    # And it never clears a pinned version between packages, so the busybox
+    # pin above went onto every package after it (libgcc1=1.37.0-r6). OpenWrt
+    # only ever pins at the end of the list, where nothing follows.
+    grep -q 'eval pkg_ver:=)' "${ib}/Makefile" \
+      || sed -i 's/\$(eval pkg_name:=/$(eval pkg_ver:=)$(eval pkg_name:=/' "${ib}/Makefile"
 
     mkdir -p "${OUT_DIR}/${BOARD_ID}"
 
