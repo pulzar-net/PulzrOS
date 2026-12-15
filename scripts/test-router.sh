@@ -571,10 +571,11 @@ check "a forward to a client there" '10.20.0.112' "$(lan forward 10.20.0.112 80 
 # A stick in router mode: the router the USB uplink leases from is the one
 # address on an uplink a forward reaches, and nothing else on that network.
 refuse_lan "a forward to the USB uplink's router before it routes" forward 192.168.8.1 80 600
-jq '.usbwan.route = [{"target": "0.0.0.0", "mask": 0, "nexthop": "192.168.8.1"}]' "${NET_JSON}" > "${T}/net.next" \
-    && mv "${T}/net.next" "${NET_JSON}"
+cp "${NET_JSON}" "${T}/net.before"
+jq '.usbwan.route = [{"target": "0.0.0.0", "mask": 0, "nexthop": "192.168.8.1"}]' "${T}/net.before" > "${NET_JSON}"
 check "a forward to the USB uplink's router" '192.168.8.1' "$(lan forward 192.168.8.1 80 600 | jq -r .ip)"
 refuse_lan "a forward to another host behind it" forward 192.168.8.20 80 600
+cp "${T}/net.before" "${NET_JSON}"
 lan reserve f0:00:06:10:91:6b 10.20.0.112 cam >/dev/null
 lan expose tcp 8554 10.20.0.112 554 >/dev/null
 check "expose: a client there" '10.20.0.112' "$(jq -r '.pulzr.expose_tcp_8554.ip' "${UCI_JSON}")"
