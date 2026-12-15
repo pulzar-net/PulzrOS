@@ -382,6 +382,14 @@ let lanNet = () => {
     return { addr, mask, net: addr & mask, bcast: (addr & mask) | (~mask & 0xffffffff) };
 };
 
+// 24 for 255.255.255.0; null for a mask that is not one run of ones.
+let prefixOf = (mask) => {
+    if (mask == null) return null;
+    let bits = 0;
+    while (bits < 32 && (mask >> (31 - bits)) & 1) bits++;
+    return (mask & ~((0xffffffff << (32 - bits)) & 0xffffffff)) ? null : bits;
+};
+
 // "10.0.0.2/24" as lanNet() has it, or null. A /31 or /32 has no room for a
 // client, and nothing wider than /8 belongs on one bridge.
 let cidr = (text) => {
@@ -1268,6 +1276,10 @@ let status = () => {
     return {
         configured: true,
         address: cursor.get('network', 'devlan', 'ipaddr'),
+        // Its prefix length, so Pulzr Cloud shows the LAN as 192.168.64.1/24
+        // like every other address (address stays bare: it is a host to
+        // connect to).
+        prefix: prefixOf(lanNet()?.mask),
         ports: cursor.get('network', 'devlan_dev', 'ports') ?? [],
         links: portLinks(cursor.get('network', 'devlan_dev', 'ports') ?? []),
         clients: sort(values(clients), (a, b) => (a.ip ?? '') < (b.ip ?? '') ? -1 : 1),

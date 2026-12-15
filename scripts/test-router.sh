@@ -566,6 +566,7 @@ check "address: netifd reloaded" '1' "$(grep -cx reload "${T}/events")"
 check "address: adding it again changes nothing" '{"addresses":["10.20.0.2/24"]}' "$(lan address add 10.20.0.2/24 | jq -c .)"
 refuse_lan "a second subnet overlapping the first" address add 10.20.0.9/16
 check "status: the other subnets" '["10.20.0.2/24"]' "$(lan status | jq -c .addresses)"
+check "status: the bridge's address and its prefix length" '"192.168.64.1" 24' "$(lan status | jq -c .address) $(lan status | jq -c .prefix)"
 refuse_lan "the gateway's own address there" reserve 02:00:00:00:00:01 10.20.0.2
 check "a forward to a client there" '10.20.0.112' "$(lan forward 10.20.0.112 80 600 | jq -r .ip)"
 # A stick in router mode: the router the USB uplink leases from is the one
