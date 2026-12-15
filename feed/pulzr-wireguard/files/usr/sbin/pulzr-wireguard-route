@@ -106,24 +106,44 @@ announce_if_changed() {
   ( pulzr-claim report >/dev/null 2>&1 & ) 2>/dev/null || true
 }
 
+# "<via> <gateway> <device> <interface>" of the unmetered uplink the tunnel
+# rides: the usable wired or WiFi uplink that comes first in the uplink order
+# (the route metric pulzr-uplinks sets). Wired and WiFi used to be tried in
+# that fixed order, so a gateway whose order put the WiFi first still sent its
+# tunnel down the cable while everything else went over the WiFi. By default
+# the order puts the board's uplink port first, so the tunnel rides it, and
+# moves to whichever uplink takes over when it stops carrying traffic.
+#
+# WiFi counts as wired here, and that is not an oversight. The reason the
+# tunnel is kept off cellular is the bill — see the header — and joining
+# somebody's WiFi does not produce one. A gateway backhauled over WiFi with
+# no tunnel would be a gateway nobody can reach for no reason at all.
+#
+# Of two WiFi uplinks, the first usable one in the order. A second radio's
+# station is not usable until pulzr-wifi-uplink has seen it reach the
+# internet, so the tunnel stays on the old one while the new one joins, and
+# moves when the radios page's handover puts the new one first: one route
+# replace here, with the old radio still associated underneath it.
+unmetered_gateway() {
+  local wired wifi
+  wired="$(wired_gateway)" || wired=""
+  wifi="$(wifi_gateway)" || wifi=""
+  if [ -n "${wired}" ] && [ -n "${wifi}" ]; then
+    [ "$(uci -q get "network.${wifi##* }.metric" || echo 30)" -lt \
+      "$(uci -q get "network.${wired##* }.metric" || echo 10)" ] && wired=""
+  fi
+  if [ -n "${wired}" ]; then echo "wired ${wired}"
+  elif [ -n "${wifi}" ]; then echo "wifi ${wifi}"
+  else return 1
+  fi
+}
+
 apply() {
   local spec gw dev via
 
-  if spec="$(wired_gateway)"; then
-    via=wired
-    spec="${spec% *}"
-  # WiFi counts as wired here, and that is not an oversight. The reason the
-  # tunnel is kept off cellular is the bill — see the header — and joining
-  # somebody's WiFi does not produce one. A gateway backhauled over WiFi with
-  # no tunnel would be a gateway nobody can reach for no reason at all.
-  #
-  # Of two WiFi uplinks, the first usable one in the order. A second radio's
-  # station is not usable until pulzr-wifi-uplink has seen it reach the
-  # internet, so the tunnel stays on the old one while the new one joins, and
-  # moves when the radios page's handover puts the new one first: one route
-  # replace here, with the old radio still associated underneath it.
-  elif spec="$(wifi_gateway)"; then
-    via=wifi
+  if spec="$(unmetered_gateway)"; then
+    via="${spec%% *}"
+    spec="${spec#* }"
     spec="${spec% *}"
   elif [ "${PULZR_WIREGUARD_ALLOW_CELLULAR:-0}" = "1" ] \
        && spec="$(cellular_gateway)"; then
@@ -182,20 +202,17 @@ status() {
   local wired_spec cell_spec wired_usable="false" cell_usable="false"
   local wgw wdev cgw cdev via="none" wifi_usable="false"
 
-  local wiface=""
+  local wiface="" spec
   if wired_spec="$(wired_gateway)"; then
     wired_usable="true"
     set -- ${wired_spec}
     wgw="$1"; wdev="$2"; wiface="$3"
-    via=wired
   fi
-  # The same order apply() pins the tunnel in: wired, then WiFi, then
-  # cellular. This used to skip WiFi, so a gateway whose tunnel was on WiFi
-  # told Pulzr Cloud it was wired.
-  if wifi_gateway >/dev/null; then
-    wifi_usable="true"
-    [ "${via}" = "none" ] && via=wifi
-  fi
+  wifi_gateway >/dev/null && wifi_usable="true"
+  # The same choice apply() pins the tunnel with: the first unmetered uplink
+  # in the order, then cellular. This used to skip WiFi, so a gateway whose
+  # tunnel was on WiFi told Pulzr Cloud it was wired.
+  spec="$(unmetered_gateway)" && via="${spec%% *}"
   if [ "${PULZR_WIREGUARD_ALLOW_CELLULAR:-0}" = "1" ] \
      && cell_spec="$(cellular_gateway)"; then
     cell_usable="true"; cgw="${cell_spec% *}"; cdev="${cell_spec#* }"
