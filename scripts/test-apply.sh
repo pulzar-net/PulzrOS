@@ -194,6 +194,29 @@ age until 1
 apply expire
 check "prove: a change naming no uplink is undone as before" "network before" "$(cfg network)"
 
+# ── a failover test: undone however it went ────────────────────────────────
+
+reset
+out="$(apply arm -t -w 60 -d 'Failover test: wan down')"
+check "test: marked in the answer" "true" "$(echo "${out}" | field pending.test)"
+echo "network after" > "${SANDBOX}/config/network"
+apply settle >/dev/null
+check "test: settle keeps it a test" "true" "$(apply status | field pending.test)"
+age applied 1
+apply confirm >/dev/null 2>&1; check "test: confirm refuses it" "5" "$?"
+apply arm -e >/dev/null 2>&1; check "test: nothing extends it" "4" "$?"
+age until 1
+apply expire 1
+check "test: the uplink comes back at the deadline" "network before" "$(cfg network)"
+check "test: nothing is left pending" "" "$(ls "${PULZR_APPLY_STATE}")"
+reset
+check "an ordinary change is no test" "false" "$(apply arm | field pending.test)"
+reset
+apply arm -t -w 60 >/dev/null
+echo "network after" > "${SANDBOX}/config/network"
+apply boot
+check "test: a reboot inside it brings the uplink back" "network before" "$(cfg network)"
+
 # ── revert ──────────────────────────────────────────────────────────────────
 
 reset

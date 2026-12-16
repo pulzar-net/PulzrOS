@@ -119,6 +119,7 @@ TOOLS = {
     'GET /api/ports/status': ('ports', 'The Ethernet ports: link, speed, and whether each is WAN or LAN', 'read'),
     'POST /api/ports': ('set_ports', 'Make each Ethernet port WAN or LAN (ports). Confirm it with confirm_ports', 'destructive'),
     'POST /api/ports/addressing': ('set_wan_addressing', "A WAN port's addressing: DHCP, static, PPPoE, VLAN (port, addressing, vid)", 'destructive'),
+    'POST /api/ports/failover': ('test_failover', 'Take an uplink down to test failover, then bring it back on its own (uplink: wan, wan_<port>, wwifi or wwifi2; seconds, 30-600). Refused unless another uplink is up; revert_change ends it early', 'destructive'),
     'POST /api/ports/confirm': ('confirm_ports', 'Keep the port change', 'write'),
     'POST /api/ports/revert': ('revert_ports', 'Undo the port change', 'write'),
     'GET /api/access/status': ('setup_access_point', 'The setup access point and whether it is up', 'read'),

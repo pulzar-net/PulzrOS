@@ -17,7 +17,7 @@ let readfile = _m_fs.readfile;
 let _m_util = loadfile('/usr/share/pulzr/console/lib/util.uc', { raw_mode: true })();
 
 // ucode does not hoist function declarations; see util.uc.
-let ports, status, set, confirm, revert, setAddressing, layoutOf;
+let ports, status, set, confirm, revert, setAddressing, layoutOf, failover;
 
 const TOOL = '/usr/sbin/pulzr-ports';
 
@@ -91,6 +91,16 @@ confirm = function() {
     return ports(['confirm']);
 };
 
+// One uplink taken down for `seconds` and brought back by pulzr-apply's
+// timer, to test failover from afar; see pulzr-ports (A FAILOVER TEST).
+// revert_change ends it early.
+failover = function(req, session) {
+    if (type(req?.uplink) != 'string') return { error: 'Which uplink: wan, wan_<port>, wwifi or wwifi2.' };
+    const seconds = int(req?.seconds ?? 0);
+    if (!(seconds > 0)) return { error: 'seconds is a number, 30 to 600.' };
+    return ports(['failover', req.uplink, sprintf('%d', seconds), ...(session?.subject ? [session.subject] : [])]);
+};
+
 revert = function() {
     return ports(['revert']);
 };
@@ -99,4 +109,4 @@ revert = function() {
 //
 // A returned object, not `export` statements; see the header of
 // api/index.uc.
-return { confirm, layoutOf, revert, set, setAddressing, status };
+return { confirm, failover, layoutOf, revert, set, setAddressing, status };

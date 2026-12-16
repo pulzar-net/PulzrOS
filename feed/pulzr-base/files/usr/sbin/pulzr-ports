@@ -12,6 +12,9 @@
 //                                    and undone unless confirmed in time
 //   pulzr-ports confirm            keep the layout `set` applied (pulzr-apply)
 //   pulzr-ports revert             undo it now (pulzr-apply)
+//   pulzr-ports failover <uplink> <seconds> [by]
+//                                  take a wired or WiFi uplink down for a
+//                                    while, to watch the gateway fail over
 //   pulzr-ports seed               the board's layout, unless one is kept
 //   pulzr-ports render             write network, firewall and dhcp from it
 //
@@ -63,6 +66,24 @@
 //
 // A second `set` inside the window keeps the first snapshot: the one known to
 // work is the one before any of them (`pulzr-apply arm -e`).
+//
+// ── A FAILOVER TEST ────────────────────────────────────────────────────────
+//
+// Proving that a gateway is still managed over cellular used to need somebody
+// at the site to pull the cable: set_lock keeps the router, a port's LAN role
+// starts DHCP on the site's network, and a dead static address leaves the
+// link "usable". `failover` takes the uplink out of netifd instead
+// (network.<iface>.disabled, which wired.sh and pulzr-uplinks already skip),
+// so netifd tears it down and the ifdown hotplug moves the tunnel and LoRa
+// routing as a pulled cable would (pulzr-apply's reload asks them again too).
+// Not `ip link set down`: pulzr-apply puts configuration back, not link
+// state, and on a Pi the console's own addresses share the device.
+//
+// It is pulzr-apply's change like any other, armed as a test (-t): the
+// snapshot, the timer and the boot hook bring the uplink back at the
+// deadline, whether or not the console is still running and across a reboot,
+// a confirm cannot keep it, and `pulzr-apply revert` ends it early. Refused
+// unless another uplink is up, so the test cannot be the outage.
 
 let fs = require('fs');
 let uci = require('uci');
@@ -80,6 +101,8 @@ const ROLES = ['uplink', 'devices', 'none'];
 const VLAN_ROLES = ['uplink', 'devices'];
 const IPV4 = /^([0-9]{1,3})\.([0-9]{1,3})\.([0-9]{1,3})\.([0-9]{1,3})$/;
 const PORT_NAME = /^[A-Za-z0-9-]{1,12}$/;
+const FAILOVER_MIN = 30;
+const FAILOVER_MAX = 600;
 
 let die = (msg, code) => {
     warn(msg, '\n');
@@ -645,7 +668,7 @@ let status = () => {
         consoleAddress: cur.get('network', 'console', 'ipaddr') ?? null,
         devices: devlanPresent(cur),
         pending: p?.pending ? { until: p.pending.until, in: p.pending.in, by: p.pending.by, what: p.pending.what,
-                                confirmableIn: p.pending.confirmableIn } : null,
+                                confirmableIn: p.pending.confirmableIn, test: p.pending.test ?? false } : null,
         window: p?.window ?? 90,
         settle: p?.settle ?? 15,
     };
@@ -687,6 +710,38 @@ let commands = {
     confirm: () => exit(system([APPLY, 'confirm'])),
 
     revert: () => exit(system([APPLY, 'revert'])),
+
+    failover: (iface, seconds, by) => {
+        let cur = uci.cursor(), b = board();
+        let wired = map(filter(links(layout(cur, b), b), (l) => l.role == 'uplink'), (l) => l.iface);
+        let wifi = filter(['wwifi', 'wwifi2'], (n) => cur.get('network', n) == 'interface');
+        let mine = [...wired, ...wifi];
+        if (!(iface in mine)) die(sprintf('%s is not a wired or WiFi uplink here', iface ?? 'nothing'), 2);
+        if (!match(seconds ?? '', /^[0-9]{1,6}$/)) die('seconds is a whole number', 2);
+        let s = int(seconds);
+        s = s < FAILOVER_MIN ? FAILOVER_MIN : (s > FAILOVER_MAX ? FAILOVER_MAX : s);
+        if (!ifaceState(iface).up) die(sprintf('%s is not up', iface), 3);
+        let cell = trim(capture(['sh', '-c', '. /etc/pulzr/board.conf; printf %s "${PULZR_WAN_CELL_IFACE:-wwan}"']) ?? '') || 'wwan';
+        let others = filter(uniq([...mine, cell, 'usbwan']), (n) => {
+            if (n == iface) return false;
+            let st = ifaceState(n);
+            return st.up && st.gateway != null;
+        });
+        if (!length(others)) die(sprintf('no other uplink is up: taking %s down would cut the gateway off', iface), 3);
+        if (pending()?.pending) die('a change is waiting: confirm or revert it first', 4);
+        let armed = null;
+        try { armed = json(capture([APPLY, 'arm', '-t', '-w', sprintf('%d', s), '-d', sprintf('Failover test: %s down', iface),
+                                    ...(by ? [by] : [])]) ?? 'null'); } catch (e) { armed = null; }
+        if (!armed?.pending) die('the test could not be armed', 1);
+        cur.set('network', iface, 'disabled', '1');
+        cur.commit('network');
+        log(sprintf('failover test%s: %s down for %ds, %s up', by ? ' by ' + by : '', iface, s, join(', ', others)));
+        reload();
+        let settled = null;
+        try { settled = json(capture([APPLY, 'settle']) ?? 'null'); } catch (e) { settled = null; }
+        let p = settled?.pending ?? armed.pending;
+        printf('%J\n', { uplink: iface, seconds: s, others, pending: { until: p.until, in: p.in, test: true } });
+    },
 
     // Each wired uplink's router, for the report: Pulzr Cloud names the maker.
     routers: () => {
@@ -743,5 +798,5 @@ let commands = {
 };
 
 let cmd = commands[ARGV[0] ?? 'status'];
-cmd ?? die('usage: pulzr-ports {status|routers|identify|set|confirm|revert|seed|render}', 2);
+cmd ?? die('usage: pulzr-ports {status|routers|identify|set|confirm|revert|failover|seed|render}', 2);
 call(cmd, null, null, ...slice(ARGV, 1));

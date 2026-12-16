@@ -71,6 +71,8 @@ const ACTIONS = {
           address: req.addressing?.address, gateway: req.addressing?.gateway },
         ports.setAddressing(req, s)),
     confirmPorts: (req, s) => ports.confirm(),
+    testFailover: (req, s) => audited('ports.failover', { by: s.subject, uplink: req.uplink, seconds: req.seconds },
+                                      ports.failover(req, s)),
 
     // ── speed tests; see lib/speedtest.uc ──────────────────────────────────
     startSpeedtest: (req, s) => audited('speedtest.run',

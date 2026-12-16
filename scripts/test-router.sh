@@ -393,6 +393,30 @@ check "back: VLAN devices gone" '0' "$(jq '[.network[] | select(.type == "8021q"
 check "back: the console on wan" '"wan"' "$(jq -c .network.console.device "${UCI_JSON}")"
 check "back: uplinks that went are out of the order" '["wan","wwan"]' "$(jq -c .pulzr.uplinks.order "${UCI_JSON}")"
 
+# ── a failover test ─────────────────────────────────────────────────────────
+
+"${T}/apply" revert >/dev/null 2>&1 || true
+failover() { local r; ports failover "$@" >"${T}/fo.out" 2>/dev/null && r=0 || r=$?; echo "${r}"; }
+echo '{"wan": {"up": true, "l3_device": "wan", "route": [{"target": "0.0.0.0", "mask": 0, "nexthop": "10.0.0.1"}]},
+       "usbwan": {"up": false}}' > "${NET_JSON}"
+check "failover: refused with no other uplink up" '3' "$(failover wan 60)"
+check "failover: the refusal leaves wan alone" 'null' "$(jq -c .network.wan.disabled "${UCI_JSON}")"
+check "failover: not an uplink here" '2' "$(failover lan1 60)"
+check "failover: seconds must be a number" '2' "$(failover wan soon)"
+echo '{"wan": {"up": true, "l3_device": "wan", "route": [{"target": "0.0.0.0", "mask": 0, "nexthop": "10.0.0.1"}]},
+       "usbwan": {"up": true, "l3_device": "usb0", "route": [{"target": "0.0.0.0", "mask": 0, "nexthop": "192.168.8.1"}]}}' > "${NET_JSON}"
+: > "${T}/events"
+check "failover: armed with usbwan up" '0' "$(failover wan 5 tester)"
+check "failover: clamped to 30 s, usbwan named" '30 ["usbwan"]' "$(jq -rc '"\(.seconds) \(.others | tojson)"' "${T}/fo.out")"
+check "failover: wan taken out of netifd" '"1"' "$(jq -c .network.wan.disabled "${UCI_JSON}")"
+check "failover: the network reloaded" 'reload' "$(grep -x reload "${T}/events" | head -n1)"
+check "failover: pending as a test, by whom" 'true tester Failover test: wan down' "$(ports status | jq -r '"\(.pending.test) \(.pending.by) \(.pending.what)"')"
+"${T}/apply" confirm >/dev/null 2>&1 && r=0 || r=$?
+check "failover: a confirm cannot keep it" '5' "${r}"
+check "failover: a second one is refused while it runs" '4' "$(failover wan 60)"
+"${T}/apply" revert >/dev/null 2>&1
+check "failover: revert ends it" 'null' "$(ports status | jq -c .pending)"
+
 # ── lan: exposed ports and cellular rules ───────────────────────────────────
 #
 # What pulzr-lan loads into its table (the nft fixture logs each script),

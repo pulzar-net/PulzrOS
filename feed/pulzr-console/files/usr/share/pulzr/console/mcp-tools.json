@@ -1249,6 +1249,20 @@
    }
   },
   {
+   "name": "test_failover",
+   "route": "POST /api/ports/failover",
+   "description": "Take an uplink down to test failover, then bring it back on its own (uplink: wan, wan_<port>, wwifi or wwifi2; seconds, 30-600). Refused unless another uplink is up; revert_change ends it early",
+   "kind": "destructive",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "seconds": {},
+     "uplink": {}
+    },
+    "additionalProperties": false
+   }
+  },
+  {
    "name": "test_io",
    "route": "POST /api/io/test",
    "description": "Cycle the outputs to check the wiring",

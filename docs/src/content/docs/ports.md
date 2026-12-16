@@ -86,7 +86,24 @@ pulzr-ports status          every port, its role, VLANs, addressing, a pending c
 pulzr-ports set <file>|-    a whole layout as JSON; undone unless confirmed
 pulzr-ports confirm         keep it (exit 3 while it settles)
 pulzr-ports revert          undo it now
+pulzr-ports failover <uplink> <seconds>
+                            take wan, wan_<port>, wwifi or wwifi2 down for 30-600 s
 ```
+
+## Testing failover
+
+`failover` (the MCP tool `test_failover`, through Pulzr's `call_gateway_tool`)
+takes one uplink out of netifd (`network.<iface>.disabled`) so it goes down as
+a pulled cable would: the ifdown hotplug moves the tunnel and LoRa routing to
+whatever is left. It is a `pulzr-apply` change armed as a test (`arm -t`):
+
+| | |
+|---|---|
+| Ends | at the deadline, on the timer, even if the console has died |
+| Reboot inside it | the uplink is back at boot (`pulzr-apply boot`) |
+| Early | `revert_change` (`pulzr-apply revert`) |
+| Confirm | refused: a test is never kept |
+| Refused when | no other uplink (usbwan, wwan, WiFi, another wired one) is up with a default route, or another change is pending |
 
 A layout:
 

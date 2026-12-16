@@ -503,6 +503,12 @@ const ROUTES = {
         const result = actions.setUplinkAddressing(req, s);
         return result.error ? error(400, result.error) : respond(200, result);
     },
+    // An uplink down for a while, back on pulzr-apply's timer: never kept,
+    // /api/apply/revert ends it early.
+    'POST /api/ports/failover':   (env, req, s) => {
+        const result = actions.testFailover(req, s);
+        return result.error ? error(409, result.error) : respond(200, result);
+    },
     'POST /api/ports/confirm':    (env, req, s) => {
         const result = actions.confirmPorts(req, s);
         return result.error ? error(409, result.error) : respond(200, result);
