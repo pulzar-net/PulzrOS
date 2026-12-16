@@ -302,6 +302,8 @@
     "properties": {
      "eap": {},
      "key": {},
+     "saveToOrg": {},
+     "saved": {},
      "ssid": {}
     },
     "additionalProperties": false
@@ -1007,6 +1009,7 @@
      "eap": {},
      "key": {},
      "radio": {},
+     "saveToOrg": {},
      "saved": {},
      "ssid": {}
     },

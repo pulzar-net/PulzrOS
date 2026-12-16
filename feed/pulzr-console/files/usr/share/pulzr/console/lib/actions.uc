@@ -28,6 +28,7 @@ let uplinks = loadfile('/usr/share/pulzr/console/lib/uplinks.uc', { raw_mode: tr
 let ports = loadfile('/usr/share/pulzr/console/lib/ports.uc', { raw_mode: true })();
 let speedtest = loadfile('/usr/share/pulzr/console/lib/speedtest.uc', { raw_mode: true })();
 let radios = loadfile('/usr/share/pulzr/console/lib/radios.uc', { raw_mode: true })();
+let orgwifi = loadfile('/usr/share/pulzr/console/lib/orgwifi.uc', { raw_mode: true })();
 
 // ucode does not hoist function declarations; see util.uc.
 let audited;
@@ -94,9 +95,17 @@ const ACTIONS = {
         auth.audit(req.keep ? 'wifi.disconnect' : 'wifi.forget', { by: s.subject, ssid: req.ssid });
         return access.forgetWifi(req);
     },
-    joinWifi: (req, s) => audited('wifi.join',
-        { by: s.subject, ssid: req.ssid, security: req.eap ? 'eap' : (req.key ? 'psk' : 'open') },
-        access.joinWifi(req)),
+    // Save to Organization (lib/orgwifi.uc): queued once the join is made,
+    // sent once it is up. Asked for explicitly; a rejoin of a saved network
+    // has nothing new to keep.
+    joinWifi: (req, s) => {
+        const r = audited('wifi.join',
+            { by: s.subject, ssid: req.ssid, security: req.eap ? 'eap' : (req.key ? 'psk' : 'open'),
+              saveToOrg: req.saveToOrg === true },
+            access.joinWifi(req));
+        if (r?.ok && req.saveToOrg === true && !req.saved) orgwifi.queueSave(req.ssid, s.subject);
+        return r;
+    },
     probeWifi: (req, s) => audited('wifi.probe', { by: s.subject, ssid: req.ssid },
                                    access.probeWifi(req)),
     // A ticket into the WiFi sign-in proxy; see lib/signin.uc. `addr` is the
@@ -120,7 +129,11 @@ const ACTIONS = {
         { by: s.subject, radio: req.radio, ssid: req.ssid, saved: !!req.saved,
           security: req.eap ? 'eap' : (req.key ? 'psk' : (req.saved ? 'saved' : 'open')),
           ap: req.ap ? { radio: req.ap.radio, ssid: req.ap.ssid, security: req.ap.security } : null },
-        radios.joinUplink(req)),
+        (() => {
+            const r = radios.joinUplink(req);
+            if (r?.ok && req.saveToOrg === true && !req.saved) orgwifi.queueSave(req.ssid, s.subject);
+            return r;
+        })()),
     removeRadioUplink: (req, s) => audited('radio.uplink.remove', { by: s.subject, radio: req.radio },
                                            radios.removeUplink(req)),
 

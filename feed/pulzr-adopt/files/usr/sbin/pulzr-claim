@@ -975,6 +975,77 @@ EOF
     log "broker password: rotated and confirmed"
 }
 
+# The organization's Wi-Fi networks this gateway may use (net-api
+# utils/wifi_networks.py, PulzrOS lib/orgwifi.uc): fetched with the claim
+# secret over HTTPS, when a report's answer names a revision other than the
+# one held or the MQTT agent is told the list changed. The answer carries
+# their secrets, so it goes to a root-only file and from that file to
+# pulzr-wifi-org; never a variable, a command line or a log. One at a time.
+WIFI_RUN="${PULZR_RUN_DIR:-/var/run/pulzr}"
+WIFI_LOCK="${WIFI_RUN}/wifi-networks.lock"
+WIFI_ORG="${PULZR_WIFI_ORG:-/usr/sbin/pulzr-wifi-org}"
+wifi_networks() {
+    local out raw status
+    ensure_identity
+    adopted || return 0
+    [ -x "${WIFI_ORG}" ] || return 0
+    mkdir -p "${WIFI_RUN}"
+    # A fetch killed half way leaves its lock: older than its own timeout, it is.
+    find "${WIFI_RUN}" -maxdepth 1 -name wifi-networks.lock -mmin +2 -exec rmdir {} \; 2>/dev/null || true
+    mkdir "${WIFI_LOCK}" 2>/dev/null || { log "wifi networks: a fetch is already running"; return 0; }
+    out="$(umask 077; mktemp)" || { rmdir "${WIFI_LOCK}"; return 1; }
+    status="$(printf '{"claimId":"%s","secret":"%s"}' "$(claim_id)" "$(secret_in "${STATE}")" \
+        | curl -sS --max-time 30 -o "${out}" -w '%{http_code}' -X POST "${NET_URL}/api/v1/gateway-ops/wifi-networks" \
+            -H 'Content-Type: application/json' --data-binary @- 2>/dev/null)" || status=000
+    if [ "${status}" = 200 ]; then
+        raw="$("${WIFI_ORG}" apply "${out}" 2>/dev/null)" \
+            && log "wifi networks: ${raw}" || log "wifi networks: the answer was not applied"
+    else
+        log "wifi networks: not fetched (${status})"
+    fi
+    rm -f "${out}"
+    rmdir "${WIFI_LOCK}"
+    [ "${status}" = 200 ]
+}
+
+# Networks joined here with Save to Organization on (lib/orgwifi.uc queues
+# them), sent once each is up and this gateway is adopted. The body, with the
+# network's secret, is written by pulzr-wifi-org into a root-only file that
+# curl reads. A save Pulzr Cloud refuses (another key, a bad network) is not
+# sent again; one it could not answer waits for the next report.
+wifi_save() {
+    local file state body raw status
+    ensure_identity
+    adopted || return 0
+    [ -x "${WIFI_ORG}" ] || return 0
+    "${WIFI_ORG}" pending 2>/dev/null | while read -r file state; do
+        case "${state}" in
+            drop) rm -f "${file}"; continue ;;
+            ready) ;;
+            *) continue ;;
+        esac
+        body="$(umask 077; mktemp)" || return 1
+        printf '{"claimId":"%s","secret":"%s",' "$(claim_id)" "$(secret_in "${STATE}")" > "${body}"
+        if ! "${WIFI_ORG}" body "${file}" "${body}.n" 2>/dev/null; then
+            rm -f "${body}" "${body}.n" "${file}"
+            continue
+        fi
+        cat "${body}.n" >> "${body}"
+        rm -f "${body}.n"
+        raw="$(curl -sS --max-time 30 -w '\n%{http_code}' -X POST "${NET_URL}/api/v1/gateway-ops/wifi-networks/save" \
+            -H 'Content-Type: application/json' --data-binary "@${body}" 2>&1)"
+        rm -f "${body}"
+        status="$(printf '%s' "${raw}" | tail -n1)"
+        case "${status}" in
+            200|201) rm -f "${file}"
+                     log "wifi save: $(printf '%s' "${raw}" | sed '$d' | jsonfilter -e '@.saved' 2>/dev/null)" ;;
+            400|409) rm -f "${file}"
+                     log "wifi save refused: $(printf '%s' "${raw}" | sed '$d' | jsonfilter -e '@.error' 2>/dev/null)" ;;
+            *) log "wifi save: not answered (${status})" ;;
+        esac
+    done
+}
+
 # Exits 0 when accepted, 3 when Pulzr Cloud says the claim is revoked, 1 for
 # anything else, including no answer.
 # A SIM in a router between this gateway and the network (a USB stick in router
@@ -1036,6 +1107,14 @@ report() {
         if [ "$(echo "${response}" | jsonfilter -e '@.brokerPassword' 2>/dev/null)" = rotate ]; then
             broker_password || true
         fi
+        # The organization's Wi-Fi networks changed since this gateway last
+        # fetched them; and any network joined here to be saved there.
+        local wifi
+        wifi="$(echo "${response}" | jsonfilter -e '@.wifiNetworks' 2>/dev/null)" || true
+        if [ -n "${wifi}" ] && [ "${wifi}" != "$(uci -q get pulzr.wifi_org.revision || true)" ]; then
+            wifi_networks || true
+        fi
+        wifi_save || true
         # The console certificate the cloud signed for this report's request.
         # Reported once more straight away, so it is held to the certificate
         # now rather than six hours from now.
@@ -1230,6 +1309,8 @@ case "${1:-status}" in
     radios)   radios ;;
     lock)     send_lock ;;
     broker-password) broker_password ;;
+    wifi-networks) wifi_networks ;;
+    wifi-save) wifi_save ;;
     radio-backup) radio_backup "$2" "$3" ;;
     syslog)   syslog_lines "$2" ;;
     tunnel-test) tunnel_test "$2" ;;
@@ -1240,5 +1321,5 @@ case "${1:-status}" in
     note-revoked) note_revoked ;;
     advert)       advert "$2" ;;
     hello)        hello "$2" "$3" ;;
-    *)        die "usage: pulzr-claim {status|qr|register|poll|report|radios|lock|syslog|tunnel-test|apply|reset|reclaiming|backoff|note-revoked|advert|hello}" ;;
+    *)        die "usage: pulzr-claim {status|qr|register|poll|report|radios|lock|broker-password|wifi-networks|wifi-save|syslog|tunnel-test|apply|reset|reclaiming|backoff|note-revoked|advert|hello}" ;;
 esac

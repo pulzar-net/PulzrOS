@@ -30,11 +30,10 @@ def forward_refs(path):
 
     # Names declared up front are usable everywhere, so they are never forward
     # references no matter where the body sits.
+    # A long list wraps onto the next lines.
     predeclared = set()
-    for line in lines:
-        m = re.match(r"^let ([\w,\s]+);\s*$", line)
-        if m:
-            predeclared.update(n.strip() for n in m.group(1).split(","))
+    for m in re.finditer(r"^let ([\w,\s]+);[ \t]*$", "\n".join(lines), re.M):
+        predeclared.update(n.strip() for n in m.group(1).split(","))
 
     problems, current, current_line, depth = [], None, None, 0
     for i, line in enumerate(lines):

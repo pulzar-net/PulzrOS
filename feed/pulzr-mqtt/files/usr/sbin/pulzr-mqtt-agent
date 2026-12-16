@@ -417,6 +417,14 @@ dispatch() {
             start-stop-daemon -S -b -x /usr/sbin/pulzr-claim -- broker-password
             out='{"fetching":true}' ;;
 
+        # The organization's Wi-Fi networks changed in Pulzr: fetched now over
+        # HTTPS with the claim secret (pulzr-claim wifi-networks), not carried
+        # here. Nothing in this message is trusted or needed beyond its name.
+        wifi-networks)
+            log "wifi networks changed; fetching"
+            start-stop-daemon -S -b -x /usr/sbin/pulzr-claim -- wifi-networks
+            out='{"fetching":true}' ;;
+
         # Last, and deliberately plain. A reboot takes the gateway away for a
         # couple of minutes; it is here because the alternative is a truck.
         reboot)

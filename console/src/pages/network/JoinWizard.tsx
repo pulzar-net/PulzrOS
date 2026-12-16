@@ -78,6 +78,7 @@ export default function JoinWizard({
   const [password, setPassword] = useState('');
   const [anonymousIdentity, setAnonymousIdentity] = useState('');
   const [showAnonymous, setShowAnonymous] = useState(false);
+  const [saveToOrg, setSaveToOrg] = useState(true);
   const [probing, setProbing] = useState(false);
   const [failureBefore, setFailureBefore] = useState<string | null>(null);
   const [joinedAt, setJoinedAt] = useState(0);
@@ -96,6 +97,7 @@ export default function JoinWizard({
     setPassword('');
     setAnonymousIdentity('');
     setShowAnonymous(false);
+    setSaveToOrg(true);
     setProbing(false);
     setFailureBefore(rejoin ? (failure?.at ?? null) : null);
     setJoinedAt(Date.now());
@@ -164,6 +166,7 @@ export default function JoinWizard({
       api.post<{ message: string; pending?: Pending }>(endpoint, {
         ...extra,
         ssid: ssid.trim(),
+        saveToOrg,
         ...(isEap
           ? {
               eap: {
@@ -178,13 +181,24 @@ export default function JoinWizard({
             }
           : { key: passphrase || undefined, allowOpen }),
       }),
-    onSuccess: (answer) => {
-      setProbing(false);
-      setJoinedAt(Date.now());
-      setStep('joining');
-      onJoined(answer.pending);
-    },
+    onSuccess: (answer) => joined(answer.pending),
   });
+
+  // A network the gateway already knows (saved here or the organization's)
+  // joins by name with what is saved: no credentials asked, nothing to save.
+  const rejoinKnown = useMutation({
+    onMutate: () => setFailureBefore(failure?.at ?? null),
+    mutationFn: (known: string) =>
+      api.post<{ message: string; pending?: Pending }>(endpoint, { ...extra, ssid: known, saved: true }),
+    onSuccess: (answer) => joined(answer.pending),
+  });
+
+  function joined(pending?: Pending) {
+    setProbing(false);
+    setJoinedAt(Date.now());
+    setStep('joining');
+    onJoined(pending);
+  }
 
   // The outcome step re-renders on a clock as well as on the page's polls, so
   // it can say "not yet" once the wait is over.
@@ -208,7 +222,8 @@ export default function JoinWizard({
     setTyped(false);
     setAllowOpen(false);
     setProbing(false);
-    setStep('credentials');
+    if (network.known) rejoinKnown.mutate(network.ssid);
+    else setStep('credentials');
   };
 
   const other = () => {
@@ -255,6 +270,7 @@ export default function JoinWizard({
       <>
         {scan.data?.error && <Notice tone="info">{scan.data.error}</Notice>}
         {scan.isLoading && <Spinner label="Scanning" />}
+        {rejoinKnown.isError && <Notice tone="error">{(rejoinKnown.error as Error).message}</Notice>}
         <ul className={`${styles.list} ${scan.isFetching && !scan.isLoading ? styles.stale : ''}`}>
           {networks.map((network) => {
             const bars = signalBars(network.signal);
@@ -262,10 +278,13 @@ export default function JoinWizard({
             const here = wifi.configured && wifi.ssid === network.ssid && wifi.up;
             return (
               <li key={network.ssid}>
-                <button className={styles.network} onClick={() => choose(network)}>
+                <button className={styles.network} disabled={rejoinKnown.isPending} onClick={() => choose(network)}>
                   <Bars size={16} strokeWidth={2} className={`${styles.bars} ${styles[bars.tone]}`} />
                   <span className={styles.ssid}>{network.ssid}</span>
                   {here && <span className={styles.current}>Connected</span>}
+                  {!here && network.known && (
+                    <span className={styles.current}>{network.org ? 'Organization' : 'Saved'}</span>
+                  )}
                   <span className={`${styles.tag} ${network.encryption === 'open' ? styles.open : ''}`}>
                     {SECURITY_NAMES[network.encryption]}
                   </span>
@@ -385,6 +404,12 @@ export default function JoinWizard({
             )}
           </>
         )}
+
+        <CheckboxField
+          label="Save to Organization"
+          checked={saveToOrg}
+          onChange={(event) => setSaveToOrg(event.target.checked)}
+        />
 
         {!isEap && join.isError && <Notice tone="error">{(join.error as Error).message}</Notice>}
       </div>

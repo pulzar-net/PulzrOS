@@ -35,7 +35,7 @@ let wififail = loadfile('/usr/share/pulzr/console/lib/wififail.uc', { raw_mode: 
 // global and definition order stops mattering. auth.uc alone had six of these.
 let status, key, setAp, raiseAp, lowerAp, scan, joinWifi, forgetWifi;
 let security, probeWifi, probeResult, wifiDetail, roam, roams, recordRoam, checkWifi;
-let uplinkReason, roamReason;
+let uplinkReason, roamReason, roamIn, offline;
 let savedNetworks, findSaved, networkFromRequest, saveNetwork, applyNetwork,
     radioName, commitAndReload, demote, removeStation;
 
@@ -291,7 +291,16 @@ scan = function(phy) {
     }
     if (!answered) return { capable: true, networks: [],
                             error: 'The scan returned nothing.' };
-    const networks = map(keys(best), (k) => best[k]);
+    // Which of them this gateway knows: saved here, or the organization's
+    // (lib/orgwifi.uc). A known one joins with what is saved, by name.
+    const saved = {};
+    for (let s in savedNetworks(cursor())) saved[s.ssid] = s;
+    const networks = map(keys(best), (k) => {
+        const n = best[k];
+        if (saved[k]) n.known = true;
+        if (saved[k]?.org) n.org = true;
+        return n;
+    });
     return { capable: true, networks: networks };
 };
 
@@ -376,7 +385,7 @@ networkFromRequest = function(req) {
 saveNetwork = function(uci, net) {
     const existing = findSaved(uci, net.ssid);
     const name = existing ? existing['.name'] : uci.add('pulzr', SAVED);
-    for (let option in ['security', 'key', 'eap_type', 'auth', 'identity',
+    for (let option in ['security', 'encryption', 'key', 'eap_type', 'auth', 'identity',
                         'anonymous_identity', 'password', 'cert_hash', 'cert_subject'])
         uci.delete('pulzr', name, option);
     for (let option in keys(net))
@@ -425,7 +434,11 @@ applyNetwork = function(uci, radio, net, slot) {
         // phone asks, with somebody to look at it.
         uci.set('wireless', sta, 'ca_cert', 'hash://server/sha256/' + net.cert_hash);
     } else {
-        uci.set('wireless', sta, 'encryption', net.key ? 'psk2' : 'none');
+        // WPA2 unless the organization's network says WPA3 or mixed
+        // (lib/orgwifi.uc); a join typed here is WPA2, which a mixed
+        // network takes.
+        uci.set('wireless', sta, 'encryption', !net.key ? 'none'
+            : (net.encryption in ['sae', 'sae-mixed'] ? net.encryption : 'psk2'));
         if (net.key) uci.set('wireless', sta, 'key', net.key);
     }
     uci.set('wireless', sta, 'disabled', '0');
@@ -567,6 +580,10 @@ forgetWifi = function(req) {
     if (!ssid) return { ok: true, message: 'No WiFi network is configured.' };
 
     const saved = findSaved(uci, ssid);
+    // The organization's: it would be fetched again at the next change.
+    // Revoked or removed in Pulzr, it goes; here it can only be left.
+    if (saved?.org && !req?.keep)
+        return { error: ssid + " is the organization's network. Remove it in Pulzr, or disconnect." };
     if (saved && !req?.keep) uci.delete('pulzr', saved['.name']);
     uci.commit('pulzr');
 
@@ -602,7 +619,7 @@ forgetWifi = function(req) {
 roam = function() {
     const uci = cursor();
     const active = uci.get('wireless', 'pulzr_sta', 'ssid');
-    if (!active) return { action: 'none', reason: 'no wifi uplink' };
+    if (!active) return roamIn(uci);
     if (uci.get('wireless', 'pulzr_setup_ap')) return { action: 'none', reason: 'setup AP is up' };
     if (signin.active()) return { action: 'none', reason: 'signing in' };
 
@@ -658,6 +675,66 @@ roam = function() {
     commitAndReload(uci);
     writefile(ROAM_STATE, sprintf('%J', { roamedAt: now }));
     return { action: 'switched', from: active, to: best.ssid, why };
+};
+
+// No uplink reaches the internet: every one is down, or up with nothing
+// behind it (tracking's offline, the WiFi check's offline or portal).
+// Untracked and unchecked count as working, since nothing says they are not.
+offline = function() {
+    const st = runJson('/usr/sbin/pulzr-uplinks status 2>/dev/null');
+    if (!st) return false;
+    for (let u in (st.uplinks ?? []))
+        if (u.up && !(u.state in ['offline', 'portal'])) return false;
+    return true;
+};
+
+// With no WiFi uplink at all: join a saved network in range once the gateway
+// has had no working uplink for ROAM_AFTER. This is how a gateway carried to
+// another site comes back: its organization's networks there are saved on
+// it (lib/orgwifi.uc). The same clock, backoff and log as roam(); never while
+// the setup AP is up or a scan would take it off the air under somebody.
+roamIn = function(uci) {
+    if (uci.get('wireless', 'pulzr_setup_ap')) return { action: 'none', reason: 'setup AP is up' };
+    const saved = {};
+    for (let s in savedNetworks(uci)) saved[s.ssid] = s;
+    if (!length(keys(saved))) return { action: 'none', reason: 'no wifi uplink' };
+
+    let state = {};
+    try { state = json(readfile(ROAM_STATE) || '{}') || {}; } catch (e) { state = {}; }
+    const now = time();
+    if (!offline()) {
+        writefile(ROAM_STATE, sprintf('%J', { roamedAt: state.roamedAt }));
+        return { action: 'none', reason: 'online without wifi' };
+    }
+    if (!state.downSince) {
+        state.downSince = now;
+        writefile(ROAM_STATE, sprintf('%J', state));
+        return { action: 'none', reason: 'just went offline' };
+    }
+    if (now - state.downSince < ROAM_AFTER) return { action: 'none', reason: 'waiting' };
+    if (state.roamedAt && now - state.roamedAt < ROAM_BACKOFF)
+        return { action: 'none', reason: 'backing off' };
+    const radio = radioName();
+    if (!radio) return { action: 'none', reason: 'no radio' };
+
+    let best = null;
+    for (let n in (scan().networks || []))
+        if (saved[n.ssid] && (!best || n.quality > best.quality)) best = n;
+    if (!best) {
+        // Not again for a while: each scan is a moment with the radio busy.
+        writefile(ROAM_STATE, sprintf('%J', { ...state, roamedAt: now }));
+        return { action: 'none', reason: 'no saved network in range' };
+    }
+    const net = {};
+    for (let k in keys(saved[best.ssid]))
+        if (substr(k, 0, 1) != '.' && k != 'last_joined') net[k] = saved[best.ssid][k];
+    const why = { state: 'offline', downFor: now - state.downSince };
+    recordRoam({ at: now, from: null, to: best.ssid, why });
+    applyNetwork(uci, radio, net);
+    saveNetwork(uci, net);
+    commitAndReload(uci);
+    writefile(ROAM_STATE, sprintf('%J', { roamedAt: now }));
+    return { action: 'switched', from: null, to: best.ssid, why };
 };
 
 // Why the uplink is not open, as the end of one sentence the console starts
@@ -761,6 +838,8 @@ wifiDetail = function() {
         certHash: n.cert_hash,
         lastJoined: n.last_joined ? int(n.last_joined) : null,
         active: n.ssid == ssid,
+        // The organization's (lib/orgwifi.uc): changed in Pulzr, not here.
+        org: !!n.org,
     }));
     if (!ssid) return { configured: false, saved };
     const current = findSaved(uci, ssid) || {};
@@ -798,5 +877,6 @@ wifiDetail = function() {
 // its handler in TEMPLATE mode and loads anything else through loadfile(),
 // neither of which is module mode — `export` is a syntax error there. See the
 // header of api/index.uc for the full contract.
-return { checkWifi, demote, forgetWifi, removeStation, joinWifi, key, lowerAp, probeResult, probeWifi, raiseAp, roam,
-         roams, scan, setAp, status, uplinkReason, wifiDetail };
+return { applyNetwork, checkWifi, commitAndReload, demote, findSaved, forgetWifi, removeStation, joinWifi, key,
+         lowerAp, probeResult, probeWifi, radioName, raiseAp, roam, roams, savedNetworks, scan, setAp, status,
+         uplinkReason, wifiDetail };

@@ -246,6 +246,72 @@ answer report 200 '{"state":"adopted","backhaul":"ethernet"}'
 claim report
 check "no rotation asked, none fetched" [ "$(requests broker-password)" = 0 ]
 
+# The organization's Wi-Fi networks: fetched when a report's answer names a
+# revision other than the one held, handed to pulzr-wifi-org as a file, and
+# the networks' keys on no command line or log line. Networks joined here to
+# be saved there are sent once each, and kept only when not answered.
+WIFIKEY='SiteKey_0123456789abcdef'
+mkdir -p "${SANDBOX}/wifi-save"
+cat > "${STUBS}/pulzr-wifi-org" <<'STUB'
+#!/bin/sh
+case "$1" in
+    apply)   cp "$2" "${SANDBOX}/wifi-applied.json"; echo "1 network" ;;
+    pending) for f in "${SANDBOX}"/wifi-save/*.json; do
+                 [ -e "${f}" ] || continue
+                 case "${f}" in *drop*) echo "${f} drop" ;; *) echo "${f} ready" ;; esac
+             done ;;
+    body)    cut -c2- "$2" > "$3" ;;
+esac
+STUB
+chmod +x "${STUBS}/pulzr-wifi-org"
+export PULZR_WIFI_ORG="${STUBS}/pulzr-wifi-org" PULZR_RUN_DIR="${SANDBOX}/run"
+answer report 200 '{"state":"adopted","backhaul":"ethernet","wifiNetworks":"0123456789abcdef"}'
+answer wifi-networks 200 "{\"revision\":\"0123456789abcdef\",\"networks\":[{\"id\":\"n1\",\"ssid\":\"Site\",\"security\":\"psk\",\"key\":\"${WIFIKEY}\"}]}"
+: > "${CURL_LOG}"; : > "${CURL_LOG}.argv"; rm -f "${SANDBOX}/log"
+claim report
+check "wifi: a new revision is fetched" [ "$(requests wifi-networks)" = 1 ]
+check "wifi: with the claim proof" [ "$(field "$(last_body wifi-networks)" claimId)" = "$(cat "${STATE}/id")" ]
+check "wifi: the answer is applied as it came" grep -q "${WIFIKEY}" "${SANDBOX}/wifi-applied.json"
+check "wifi: the key is on no command line" not grep -q "${WIFIKEY}" "${CURL_LOG}.argv"
+check "wifi: nor in the log" not grep -q "${WIFIKEY}" "${SANDBOX}/log"
+check "wifi: no lock left behind" [ ! -e "${SANDBOX}/run/wifi-networks.lock" ]
+echo 'pulzr.wifi_org.revision=0123456789abcdef' >> "${UCI_DB}"
+: > "${CURL_LOG}"
+claim report
+check "wifi: the revision held is not fetched again" [ "$(requests wifi-networks)" = 0 ]
+mkdir "${SANDBOX}/run/wifi-networks.lock"
+claim wifi-networks
+check "wifi: one fetch at a time" [ "$(requests wifi-networks)" = 0 ]
+rmdir "${SANDBOX}/run/wifi-networks.lock"
+answer wifi-networks 503 '{"error":"unavailable"}'
+rm -f "${SANDBOX}/wifi-applied.json"
+claim wifi-networks
+check "wifi: asked for, it is fetched" [ "$(requests wifi-networks)" = 1 ]
+check "wifi: an answer that is not 200 applies nothing" [ ! -e "${SANDBOX}/wifi-applied.json" ]
+
+printf '{"ssid":"Site","security":"psk","key":"%s"}' "${WIFIKEY}" > "${SANDBOX}/wifi-save/1-a.json"
+printf '{"ssid":"Old"}' > "${SANDBOX}/wifi-save/2-drop.json"
+answer save 201 '{"saved":"added"}'
+: > "${CURL_LOG}"; : > "${CURL_LOG}.argv"; rm -f "${SANDBOX}/log"
+claim report
+check "wifi save: a queued network is sent" [ "$(requests save)" = 1 ]
+check "wifi save: as one JSON body with the claim" \
+    [ "$(field "$(last_body save)" claimId)" = "$(cat "${STATE}/id")" ]
+check "wifi save: and the network" [ "$(field "$(last_body save)" ssid)" = Site ]
+check "wifi save: the key on no command line" not grep -q "${WIFIKEY}" "${CURL_LOG}.argv"
+check "wifi save: nor in the log" not grep -q "${WIFIKEY}" "${SANDBOX}/log"
+check "wifi save: saved, it leaves the queue" [ ! -e "${SANDBOX}/wifi-save/1-a.json" ]
+check "wifi save: one past its time is dropped unsent" [ ! -e "${SANDBOX}/wifi-save/2-drop.json" ]
+printf '{"ssid":"Site"}' > "${SANDBOX}/wifi-save/3-b.json"
+answer save 502 ''
+claim wifi-save
+check "wifi save: not answered, it waits" [ -e "${SANDBOX}/wifi-save/3-b.json" ]
+answer save 409 '{"error":"Site is saved with another key."}'
+claim wifi-save
+check "wifi save: refused, it is not sent again" [ ! -e "${SANDBOX}/wifi-save/3-b.json" ]
+unset PULZR_WIFI_ORG PULZR_RUN_DIR
+answer report 200 '{"state":"adopted","backhaul":"ethernet"}'
+
 # A SIM proof asked for (a SIM behind a router-mode stick): fetched once
 # through usbwan's own device, then reported again; never to a public address
 # or another shape, never without usbwan, and never twice for one report.

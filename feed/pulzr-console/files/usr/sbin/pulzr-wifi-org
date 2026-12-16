@@ -1,0 +1,56 @@
+#!/usr/bin/ucode
+// The organization's Wi-Fi networks, for pulzr-claim (lib/orgwifi.uc has
+// what they are and why):
+//
+//   pulzr-wifi-org apply <file>         keep the networks in a fetched answer
+//   pulzr-wifi-org pending              each queued save: <file> ready|wait|drop
+//   pulzr-wifi-org body <file> <out>    a queued save's body, for the request
+//
+// Secrets go file to file, root-only, never through a command line, the
+// shell's variables or a log: pulzr-claim hands curl's answer here as a file
+// and sends the body this writes as a file.
+
+let fs = require('fs');
+let orgwifi = loadfile('/usr/share/pulzr/console/lib/orgwifi.uc', { raw_mode: true })();
+
+// A queued save that has waited this long is not coming up: a network joined
+// and never reached, or one the person moved off before it did.
+const GIVE_UP = 86400;
+
+let cmd = ARGV[0];
+
+if (cmd == 'apply') {
+    let doc = null;
+    try { doc = json(fs.readfile(ARGV[1]) ?? 'null'); } catch (e) { doc = null; }
+    let r = orgwifi.apply(doc);
+    print(sprintf('%J\n', r));
+    exit(r.error ? 1 : 0);
+}
+
+if (cmd == 'pending') {
+    let now = time();
+    for (let p in orgwifi.pending()) {
+        let at = int(split(substr(p.file, length(orgwifi.SAVE_DIR) + 1), '-')[0]);
+        let state = orgwifi.check(p.ssid);
+        if (state == 'wait' && now - at > GIVE_UP) state = 'drop';
+        print(sprintf('%s %s\n', p.file, state));
+    }
+    exit(0);
+}
+
+if (cmd == 'body') {
+    let file = ARGV[1], out = ARGV[2];
+    let p = null;
+    for (let q in orgwifi.pending()) if (q.file == file) p = q;
+    let b = p ? orgwifi.body(p.ssid, p.by) : null;
+    if (!b) exit(1);
+    let fd = fs.open(out, 'w', 0o600);
+    if (!fd) exit(1);
+    // The fields after the claim: pulzr-claim writes `{"claimId":…,"secret":…,` first.
+    fd.write(substr(sprintf('%J', b), 1));
+    fd.close();
+    exit(0);
+}
+
+warn('usage: pulzr-wifi-org apply <file> | pending | body <file> <out>\n');
+exit(2);

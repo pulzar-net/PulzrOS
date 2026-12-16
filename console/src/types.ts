@@ -568,6 +568,10 @@ export interface WifiNetwork {
   quality: number;
   /** eap is WPA-Enterprise: a username and password, eduroam among them. */
   encryption: 'psk' | 'open' | 'eap';
+  /** Saved on this gateway, so it joins by name. */
+  known?: boolean;
+  /** Saved because the organization's list in Pulzr gives it. */
+  org?: boolean;
 }
 
 // ── resources ───────────────────────────────────────────────────────────────

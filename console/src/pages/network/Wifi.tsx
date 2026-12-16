@@ -37,6 +37,8 @@ interface SavedNetwork {
   certHash?: string;
   lastJoined: number | null;
   active: boolean;
+  /** The organization's (from Pulzr): changed or removed there, not here. */
+  org?: boolean;
 }
 
 /** pulzr-wifi-uplink's answer. `reason` ends the sentence that starts with
@@ -48,10 +50,11 @@ interface UplinkCheck {
   checkedAt?: number | null;
 }
 
-/** The last switch roam() made. `at` is Unix seconds. */
+/** The last switch roam() made. `at` is Unix seconds; `from` is null when
+    the gateway had no uplink and joined a saved network it found. */
 interface Roam {
   at: number;
-  from: string;
+  from: string | null;
   to: string;
   reason: string;
 }
@@ -142,6 +145,7 @@ export default function Wifi() {
   // Only while the gateway is still on the network it moved to.
   const roamed = wifi.configured && info?.roam && info.roam.to === wifi.ssid ? info.roam : null;
   const others = (info?.saved ?? []).filter((network) => !network.active);
+  const activeOrg = !!info?.saved.find((network) => network.active)?.org;
   const problem = wifi.configured && !wifi.up ? info?.failure : null;
 
   const status = !wifi.configured ? null
@@ -196,13 +200,15 @@ export default function Wifi() {
                 </Button>
               )}
               <Button onClick={() => setWizard({})}>Change Network</Button>
-              <Button
-                variant="quiet"
-                loading={forget.isPending && forget.variables === wifi.ssid}
-                onClick={() => forget.mutate(wifi.ssid)}
-              >
-                Forget
-              </Button>
+              {!activeOrg && (
+                <Button
+                  variant="quiet"
+                  loading={forget.isPending && forget.variables === wifi.ssid}
+                  onClick={() => forget.mutate(wifi.ssid)}
+                >
+                  Forget
+                </Button>
+              )}
             </div>
           </div>
 
@@ -218,7 +224,9 @@ export default function Wifi() {
           {reason && <Notice tone="warning">{`${wifi.ssid}: ${reason}`}</Notice>}
           {roamed && (
             <Notice tone="info">
-              {`Left ${roamed.from} at ${clock(roamed.at)}: ${roamed.reason}. Joined ${roamed.to}.`}
+              {roamed.from
+                ? `Left ${roamed.from} at ${clock(roamed.at)}: ${roamed.reason}. Joined ${roamed.to}.`
+                : `Joined ${roamed.to} at ${clock(roamed.at)}: ${roamed.reason}.`}
             </Notice>
           )}
           {forget.isError && <Notice tone="error">{(forget.error as Error).message}</Notice>}
@@ -253,6 +261,7 @@ export default function Wifi() {
                 )}
                 <span className={styles.ssid}>{network.ssid}</span>
                 <span className={styles.tag}>{SECURITY_NAMES[network.security]}</span>
+                {network.org && <span className={styles.tag}>Organization</span>}
                 <span className={styles.when}>
                   {network.lastJoined ? `Joined ${duration(Math.floor(Date.now() / 1000) - network.lastJoined)} ago` : ''}
                 </span>
@@ -264,13 +273,15 @@ export default function Wifi() {
                   >
                     {rejoin.isPending && rejoin.variables === network.ssid ? 'Joining' : 'Join'}
                   </button>
-                  <button
-                    className={`${styles.rowAction} ${styles.quiet}`}
-                    disabled={forget.isPending}
-                    onClick={() => forget.mutate(network.ssid)}
-                  >
-                    Forget
-                  </button>
+                  {!network.org && (
+                    <button
+                      className={`${styles.rowAction} ${styles.quiet}`}
+                      disabled={forget.isPending}
+                      onClick={() => forget.mutate(network.ssid)}
+                    >
+                      Forget
+                    </button>
+                  )}
                 </span>
               </li>
             ))}

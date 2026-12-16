@@ -22,6 +22,7 @@ let _m_fs = require('fs');
 let _m_util = loadfile('/usr/share/pulzr/console/lib/util.uc', { raw_mode: true })();
 let claim = loadfile('/usr/share/pulzr/console/lib/claim.uc', { raw_mode: true })();
 let access = loadfile('/usr/share/pulzr/console/lib/access.uc', { raw_mode: true })();
+let orgwifi = loadfile('/usr/share/pulzr/console/lib/orgwifi.uc', { raw_mode: true })();
 let ports = loadfile('/usr/share/pulzr/console/lib/ports.uc', { raw_mode: true })();
 let wififail = loadfile('/usr/share/pulzr/console/lib/wififail.uc', { raw_mode: true })();
 
@@ -189,7 +190,13 @@ bundle = function(text) {
 wifiScan = function() {
     if (claim.isAdopted()) return ADOPTED;
     const r = access.scan();
-    if (r.networks) r.networks = sort(r.networks, (a, b) => b.signal - a.signal);
+    // Not the console's known/org marks: the app does not use them, and every
+    // byte is one fewer network in the characteristic.
+    if (r.networks) r.networks = sort(map(r.networks, (n) => {
+        delete n.known;
+        delete n.org;
+        return n;
+    }), (a, b) => b.signal - a.signal);
     return r;
 };
 
@@ -234,6 +241,9 @@ wifiSet = function(req) {
     if (type(req.ethernet) == 'object') return noted(ethernet(req.ethernet));
     const r = noted(access.joinWifi({ ssid: req.ssid, key: req.key, allowOpen: req.allowOpen, eap: req.eap }));
     if (r.ok) run(sprintf("logger -t setup 'joining Wi-Fi %s from the Pulzar app'", replace(req.ssid, /[^A-Za-z0-9 ._-]/g, '?')));
+    // Saved to the organization this gateway is adopted into, on by default
+    // as everywhere else; sent after adoption (pulzr-claim report).
+    if (r.ok && req.saveToOrg !== false) orgwifi.queueSave(req.ssid, 'setup');
     return r;
 };
 

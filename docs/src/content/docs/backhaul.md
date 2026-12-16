@@ -322,6 +322,48 @@ once. Every file is then renamed `.told`, the whole of it still on the
 gateway. A power cycle loses the log and the queue of lines not yet sent;
 this is what survives it.
 
+### The organization's networks
+
+An organization keeps its sites' Wi-Fi networks in Pulzr (Wi-Fi in the cloud
+console), each with the gateways that may use it. A gateway holds the ones it
+is granted as saved networks, with `org` set to the network's id in
+`/etc/config/pulzr`, and joins and roams on them like any other.
+
+- **Fetched, never pushed.** A report's answer carries `wifiNetworks`, a
+  revision of this gateway's list. When it differs from
+  `pulzr.wifi_org.revision`, `pulzr-claim wifi-networks` asks for the list
+  over HTTPS with the claim secret. A change in the console also sends the
+  MQTT agent `wifi-networks`, which starts the same fetch at once; the
+  message carries nothing else. The answer goes to a root-only file and from
+  there to `pulzr-wifi-org apply`: no key is on a command line or in a log.
+- **Pulzr's list wins.** A network it gives replaces what was saved under
+  that SSID; one that was the organization's and is no longer given (revoked,
+  removed, its key cleared) is deleted. The network joined now stays joined
+  either way, so a revocation never takes a working gateway offline. A
+  changed key goes onto the station only while it cannot connect.
+- **Changed in Pulzr, not here.** The console's Wi-Fi page tags them
+  Organization and offers no Forget; `forgetWifi` refuses one.
+- **Matched by SSID.** The scan marks each network the gateway knows (`known`,
+  and `org` for the organization's). Choosing one joins with what is saved,
+  without asking for a password.
+- **Found at a new site.** With no Wi-Fi uplink and nothing else up for three
+  minutes (`pulzr-uplinks` says offline), `roam()` scans and joins the
+  strongest saved network in range, on the same clock, backoff and log as a
+  switch. The log says `switched from no uplink to X`; the console says
+  what it joined and why. A gateway moved to another site of its organization comes
+  back on its own.
+
+**Save to Organization.** Joining from the console's join dialog or the setup
+wizard offers it, on by default. Once the network is up and the gateway is
+adopted, `pulzr-claim wifi-save` sends it with the claim secret. Pulzr adds a
+new SSID for this gateway alone. For an SSID the organization already has, it
+grants it to this gateway only if the gateway proved the same key; anything
+else is refused and not sent again, five refusals an hour at most. A gateway
+never changes or removes a network. The queue is `/etc/pulzr/wifi-save/`
+(root-only), one file per join naming only the SSID and who joined it. The
+key is read from the saved network when the save is sent. A save still
+waiting after a day is dropped.
+
 ### Cellular comes back on its own
 
 `pulzr-cellular-watchdog` keeps the cellular link carrying traffic. It was
