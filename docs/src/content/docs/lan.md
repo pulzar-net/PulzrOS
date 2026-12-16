@@ -158,7 +158,7 @@ to stay under the agent's 8KB answer.
 
 ```json
 {
-  "configured": true, "address": "192.168.64.1", "ports": ["eth1", "eth2"],
+  "configured": true, "address": "192.168.64.1", "prefix": 24, "ports": ["eth1", "eth2"],
   "addresses": ["10.0.0.2/24"],
   "links": [{ "name": "eth1", "up": true, "speed": 100, "duplex": "full", "carrierChanges": 2 },
             { "name": "eth2", "up": false, "speed": null, "duplex": null, "carrierChanges": 0 }],
@@ -215,6 +215,8 @@ to stay under the agent's 8KB answer.
   Counted after the firewall, so a refused attempt is not traffic. Running
   totals within `usageEpoch`; see [Metering](#metering). It lives in
   PulzrOS's own nftables table, so a firewall reload does not zero it.
+- `prefix` is the bridge's prefix length; `address` stays bare, a host to
+  connect to.
 - `exposedOn` is where exposed ports answer now: each wired and WiFi
   uplink's address. A private one is behind a site router.
 - `journal` is the last twenty forwards opened and closed, ports exposed
