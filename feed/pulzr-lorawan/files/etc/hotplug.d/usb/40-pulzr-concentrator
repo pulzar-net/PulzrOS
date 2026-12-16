@@ -6,16 +6,36 @@
 # Semtech's reference design (a RAK5146 USB's STM32), because this fires for
 # every USB event on the box — including the cellular modem re-attaching,
 # and restarting the packet forwarder every time the SIM bounces would be both
-# pointless and disruptive. Detection then asks pulzr-probe's report which
-# tty it is.
+# pointless and disruptive.
+#
+# Nothing here runs detection itself, and nothing runs in the foreground.
+# Hotplug events are handled one at a time, so the tty event that makes
+# /dev/loraN for this very card waits behind this script: detection run from
+# here waited ten seconds for a node that could not appear until it returned,
+# called the card absent and pulsed its reset line, which unplugged it again.
+# On a RAK7289CV2 (0.7.20) that was a loop every 15-40 s and the forwarder
+# never stayed up. So: add only (a card going away needs nothing; concentratord
+# fails and procd respawns it), left alone while concentratord runs (its
+# respawn opens the node again), and otherwise a forwarder restart a few
+# seconds later, once the queue has made the node. The restart runs detection.
 
-case "${ACTION}" in add|remove) ;; *) exit 0 ;; esac
+case "${ACTION}" in add) ;; *) exit 0 ;; esac
 
 case "${PRODUCT}" in
     483/5740/*) ;;
     *) exit 0 ;;
 esac
 
-logger -t concentrator "USB concentrator ${ACTION}; re-detecting"
-/usr/sbin/pulzr-concentrator-detect >/dev/null 2>&1
-/etc/init.d/pulzr-packet-forwarder restart >/dev/null 2>&1 &
+# By /proc, not pgrep: OpenWrt's busybox leaves pgrep out.
+grep -qs chirpstack-concentratord "${PULZR_PROC:-/proc}"/[0-9]*/cmdline && exit 0
+
+PENDING="${PULZR_RUN_DIR:-/var/run}/pulzr-concentrator-add"
+[ -e "${PENDING}" ] && exit 0
+: > "${PENDING}"
+
+logger -t concentrator "USB concentrator added; restarting the forwarder"
+(
+    sleep "${PULZR_CONCENTRATOR_SETTLE:-5}"
+    rm -f "${PENDING}"
+    "${PULZR_FORWARDER_INIT:-/etc/init.d/pulzr-packet-forwarder}" restart
+) >/dev/null 2>&1 &

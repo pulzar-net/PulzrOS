@@ -387,5 +387,29 @@ unset ADDON_HEALTH PULZR_BOARD_CONF
 HOOK="${ROOT_DIR}/feed/pulzr-probe/files/etc/hotplug.d/usb/40-pulzr-probe"
 check "the USB hook scans on a device" grep -q 'DEVTYPE}" = usb_device' "${HOOK}"
 
+# The concentrator hook: never detection or a reset from inside hotplug (the
+# tty event that makes /dev/loraN waits behind it), never on remove, never
+# while concentratord runs, and one restart for a burst of adds.
+CHOOK="${ROOT_DIR}/feed/pulzr-lorawan/files/etc/hotplug.d/usb/40-pulzr-concentrator"
+CB="${SANDBOX}/chook"; mkdir -p "${CB}/bin" "${CB}/run"
+printf '#!/bin/sh\necho "$1" >> %s/init.log\n' "${CB}" > "${CB}/init"
+mkdir -p "${CB}/proc/1"; echo /sbin/procd > "${CB}/proc/1/cmdline"
+printf '#!/bin/sh\nexit 0\n' > "${CB}/bin/logger"
+chmod +x "${CB}/init" "${CB}/bin/logger"
+chook() {
+    ACTION="$1" PRODUCT="${2:-483/5740/200}" PATH="${CB}/bin:${PATH}" PULZR_RUN_DIR="${CB}/run" PULZR_PROC="${CB}/proc" \
+        PULZR_CONCENTRATOR_SETTLE=1 PULZR_FORWARDER_INIT="${CB}/init" sh "${CHOOK}"
+}
+restarts() { sleep 2; grep -c restart "${CB}/init.log" 2>/dev/null || echo 0; }
+check "the concentrator hook runs no detection and pulses no reset" \
+    sh -c "! grep -q -e concentrator-detect -e hwline '${CHOOK}'"
+chook remove; check "a concentrator going away restarts nothing" [ "$(restarts)" = 0 ]
+mkdir -p "${CB}/proc/42"; echo /usr/bin/chirpstack-concentratord-sx1302 > "${CB}/proc/42/cmdline"; chook add
+check "a running concentratord is left to procd" [ "$(restarts)" = 0 ]
+rm -rf "${CB}/proc/42"; chook add; chook add; chook add
+check "a burst of adds restarts the forwarder once" [ "$(restarts)" = 1 ]
+chook add 1a86/7523/264
+check "another USB device restarts nothing" [ "$(restarts)" = 1 ]
+
 echo "${pass} passed"
 exit "${fail}"
