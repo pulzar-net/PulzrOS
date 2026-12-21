@@ -1,3 +1,4 @@
+import type { HTMLAttributes } from 'react';
 import { flexRender, type Row, type Table } from '@tanstack/react-table';
 import { ArrowDown, ArrowUp } from 'lucide-react';
 import styles from './DataTable.module.css';
@@ -15,6 +16,7 @@ export default function DataTable<T>({
   cellClassName,
   onRowClick,
   onRowHover,
+  rowProps,
   minWidth,
 }: {
   table: Table<T>;
@@ -27,6 +29,8 @@ export default function DataTable<T>({
   /** The row under the pointer, and null when it leaves the table: for a
       page that highlights the same thing elsewhere. */
   onRowHover?: (row: Row<T> | null) => void;
+  /** More for each row: the shared right-click menu's `bind(row)`. */
+  rowProps?: (row: Row<T>) => HTMLAttributes<HTMLTableRowElement>;
   /** Below this the table scrolls sideways rather than squeezing its fill
       column to nothing. */
   minWidth?: number;
@@ -65,7 +69,7 @@ export default function DataTable<T>({
         </thead>
         <tbody>
           {rows.map((row) => (
-            <tr key={row.id} className={rowClassName?.(row)}
+            <tr key={row.id} {...rowProps?.(row)} className={rowClassName?.(row)}
                 onClick={onRowClick ? () => onRowClick(row) : undefined}
                 onMouseEnter={onRowHover ? () => onRowHover(row) : undefined}
                 onMouseLeave={onRowHover ? () => onRowHover(null) : undefined}>

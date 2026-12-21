@@ -122,6 +122,9 @@
   overflow-wrap: anywhere;
 }
 
+.who { display: flex; align-items: center; gap: 8px; }
+.whoText { flex: 1; min-width: 0; }
+.subject { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .footMeta { margin-top: 1px; color: var(--text-tertiary); font-size: 11px; }
 
 .lan {
@@ -153,21 +156,6 @@
      them the page scrolls through visibly. */
   background: var(--page-bg);
 }
-
-/* Only the session's own controls, at the right. Which gateway this is and
-   where you are in it are the Overview's and the sidebar's to say. */
-.topbar {
-  height: var(--bar-height);
-  display: flex;
-  align-items: center;
-  justify-content: flex-end;
-  gap: 12px;
-  padding: 0 var(--space-5);
-  border-bottom: 1px solid var(--rule);
-  background: var(--sidebar-bg);
-}
-
-.topbarActions { display: flex; gap: 4px; }
 
 /* The whole window, not a column down the middle of it. A 920px column on a
    1440px screen left a third of the window blank on each side and stacked
@@ -233,12 +221,13 @@
   .groupLabel { display: none; }
   .navItem { height: 32px; white-space: nowrap; }
   .active::before { left: 10px; right: 10px; top: auto; bottom: -8px; width: auto; height: 2px; border-radius: 2px; }
-  .foot { display: none; }
-  .topbar { height: 44px; padding: 0 var(--space-2); }
+  /* Only the way out, at the end of the strip. */
+  .foot { padding: 0 10px; border-top: none; border-left: 1px solid var(--rule); }
+  .whoText, .lan { display: none; }
   .content { padding: var(--space-3) var(--space-3) 32px; }
 }
 
-/* Same shape as the recovery banner: a strip under the topbar rather than a
+/* Same shape as the recovery banner: a strip over the page rather than a
    card in the content, so it does not move the page around and does not get
    scrolled away from. */
 .unadopted {

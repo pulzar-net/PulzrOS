@@ -90,7 +90,6 @@ export const NAV_GROUPS: NavGroup[] = [
           { path: '/network/cellular', label: 'Cellular', feature: 'cellular' },
           { path: '/network/tunnels', label: 'Tunnels', feature: 'lan' },
           { path: '/network/forwarding', label: 'Port Forwarding', feature: 'lan' },
-          { path: '/network/captures', label: 'Captures', feature: 'lan' },
           { path: '/network/dns', label: 'DNS', feature: 'dns' },
           { path: '/network/speed', label: 'Speed Test', feature: 'speedtest' },
         ],

@@ -1,6 +1,7 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import { useMutation, useQuery } from '@tanstack/react-query';
-import { Check, Copy } from 'lucide-react';
+import { ArrowLeft, RefreshCw } from 'lucide-react';
+import { CopyHint, StepLink, StepPage } from '@pulzr/ui';
 import { api } from '@/services/api';
 import { useSession } from '@/contexts/SessionContext';
 import type { RecoveryChallenge, Session } from '@/types';
@@ -14,9 +15,8 @@ interface AdoptionCheck {
 }
 import Button from '@/components/ui/Button';
 import Notice from '@/components/ui/Notice';
-import Spinner from '@/components/ui/Spinner';
 import { TextAreaField } from '@/components/ui/Field';
-import styles from './Login.module.css';
+import styles from './Recovery.module.css';
 
 /**
  * Offline recovery: getting into an adopted gateway that cannot reach
@@ -28,24 +28,25 @@ import styles from './Login.module.css';
  * brings back a signature over those exact bytes. See PulzrOS docs/src/content/docs/auth.md
  * for why a stored break-glass password would be the wrong answer.
  *
- * The screen is two numbered steps on one card, deliberately. Somebody using
+ * The screen is two numbered steps on one StepPage, deliberately. Somebody using
  * this is standing at a cabinet in the rain with a phone in one hand; a wizard
  * with a Next button between the code and the field it pairs with would mean
  * flipping back and forth while transcribing.
  */
 export default function Recovery({
+  brand,
   canGoBack,
   onBack,
   notice,
 }: {
+  brand: ReactNode;
   canGoBack: boolean;
   onBack: () => void;
-  notice: string | null;
+  notice: ReactNode;
 }) {
   const { signIn } = useSession();
   const [signature, setSignature] = useState('');
   const [checking, setChecking] = useState(false);
-  const [copied, setCopied] = useState(false);
 
   // "Is this gateway still adopted?"
   //
@@ -101,44 +102,52 @@ export default function Recovery({
     onSuccess: signIn,
   });
 
+  const checkNote = result?.checked === false && result.reason
+    ? (result.reason === 'unreachable' ? 'Could not reach Pulzr. Nothing changed.' : `No answer: ${result.reason}. Nothing changed.`)
+    : result?.checked && result.adopted ? 'Still adopted.' : null;
+
   return (
-    <>
-      <h1 className={styles.title}>Recovery access</h1>
-      {notice && <Notice tone="warning">{notice}</Notice>}
-      {challenge.isLoading && <Spinner label="Preparing a challenge" />}
-
-      {challenge.isError && (
-        <Notice tone="error">{(challenge.error as Error).message}</Notice>
+    <StepPage
+      brand={brand}
+      state={challenge.isLoading ? 'wait' : undefined}
+      title="Recovery Access"
+      actions={challenge.data && (
+        <Button variant="primary" disabled={!signature.trim()} loading={verify.isPending} onClick={() => verify.mutate()}>
+          Unlock
+        </Button>
       )}
-
+      links={
+        <>
+          {canGoBack && <StepLink icon={<ArrowLeft size={13} strokeWidth={2} />} onClick={onBack}>Back to Sign In</StepLink>}
+          {challenge.data && (
+            <StepLink icon={<RefreshCw size={13} strokeWidth={2} />} onClick={() => start.mutate()}>
+              {start.isPending || (checking && result?.checking !== false) ? 'Checking with Pulzr' : 'Check with Pulzr'}
+            </StepLink>
+          )}
+          {checkNote && <span className={styles.hint}>{checkNote}</span>}
+        </>
+      }
+    >
+      {notice}
+      {challenge.isError && <Notice tone="error">{(challenge.error as Error).message}</Notice>}
       {challenge.data && (
         <>
-          <div className={styles.step}>
-            <span className={styles.stepLabel}>1. Give this code to Pulzr</span>
-            <code className={styles.code}>{challenge.data.challenge.code}</code>
-            {/* Fifty-odd characters, usually on the phone that carries them.
-                No clipboard on a page the browser will not trust: the code is
-                still there to select. */}
-            {navigator.clipboard && (
-              <Button
-                onClick={() =>
-                  void navigator.clipboard
-                    .writeText(challenge.data.challenge.code)
-                    .then(() => setCopied(true))
-                }
-              >
-                {copied ? <Check size={14} strokeWidth={2} /> : <Copy size={14} strokeWidth={2} />}
-                {copied ? 'Copied' : 'Copy'}
-              </Button>
-            )}
+          <div>
+            <span className={styles.stepLabel}>1. Give This Code to Pulzr</span>
+            <span className={styles.codeRow}>
+              <code className={styles.code}>{challenge.data.challenge.code}</code>
+              {/* Fifty-odd characters, usually on the phone that carries
+                  them. No clipboard on a page the browser will not trust
+                  (CopyHint draws nothing there): the code is still there to
+                  select. */}
+              <CopyHint value={challenge.data.challenge.code} label="Copy Code" />
+            </span>
             <p className={styles.hint}>
-              Expires in {Math.max(0, Math.round(challenge.data.challenge.expiresIn / 60))}{' '}
-              minutes.
+              Expires in {Math.max(0, Math.round(challenge.data.challenge.expiresIn / 60))} minutes.
             </p>
           </div>
-
           <TextAreaField
-            label="2. Paste the signature it gives you back"
+            label="2. Paste the Signature It Gives Back"
             placeholder="Base64 signature from Pulzr"
             spellCheck={false}
             autoCapitalize="off"
@@ -146,44 +155,9 @@ export default function Recovery({
             value={signature}
             onChange={(event) => setSignature(event.target.value)}
           />
-
-          {verify.isError && (
-            <Notice tone="error">{(verify.error as Error).message}</Notice>
-          )}
-
-          <div className={styles.row}>
-            <Button
-              variant="primary"
-              disabled={!signature.trim()}
-              loading={verify.isPending}
-              onClick={() => verify.mutate()}
-            >
-              Unlock
-            </Button>
-            <div className={styles.spacer} />
-            {canGoBack && <Button onClick={onBack}>Back to sign in</Button>}
-          </div>
-
-          <div className={styles.step}>
-            <Button
-              loading={start.isPending || (checking && result?.checking !== false)}
-              onClick={() => start.mutate()}
-            >
-              Check with Pulzr
-            </Button>
-            {result?.checked === false && result.reason && (
-              <p className={styles.hint}>
-                {result.reason === 'unreachable'
-                  ? 'Could not reach Pulzr. Nothing changed.'
-                  : `No answer: ${result.reason}. Nothing changed.`}
-              </p>
-            )}
-            {result?.checked && result.adopted && (
-              <p className={styles.hint}>Still adopted.</p>
-            )}
-          </div>
+          {verify.isError && <Notice tone="error">{(verify.error as Error).message}</Notice>}
         </>
       )}
-    </>
+    </StepPage>
   );
 }

@@ -478,12 +478,23 @@ check "expose: kept in UCI" '[["tcp","8080","192.168.64.50","80"],["udp","8554",
 check "expose: loaded into the map" 'add element inet pulzr_lan expose_to { tcp . 8080 : 192.168.64.50 . 80, udp . 8554 : 192.168.64.50 . 8554 }' \
     "$(lastload | grep '^add element inet pulzr_lan expose_to')"
 check "expose: journalled" 'expose' "$(tail -n1 "${T}/lan/forwards.log" | jq -r .op)"
+lan expose-state udp 8554 off >/dev/null
+check "expose-state: off leaves the map" 'add element inet pulzr_lan expose_to { tcp . 8080 : 192.168.64.50 . 80 }' \
+    "$(lastload | grep '^add element inet pulzr_lan expose_to')"
+check "expose-state: off is kept, as off" '[{"port":8080,"enabled":true},{"port":8554,"enabled":false}]' \
+    "$(lan status | jq -c '[.exposed[] | {port, enabled}] | sort_by(.port)')"
+check "expose-state: journalled" 'expose-state false' "$(tail -n1 "${T}/lan/forwards.log" | jq -r '"\(.op) \(.enabled)"')"
+lan expose-state udp 8554 on >/dev/null
+check "expose-state: on puts it back" 'add element inet pulzr_lan expose_to { tcp . 8080 : 192.168.64.50 . 80, udp . 8554 : 192.168.64.50 . 8554 }' \
+    "$(lastload | grep '^add element inet pulzr_lan expose_to')"
+refuse_lan "a state for a port nothing is on" expose-state tcp 9999 off
+refuse_lan "a state other than on or off" expose-state udp 8554 maybe
 refuse_lan "moving a reservation an exposed port points at" reserve c2:6c:1d:d1:f7:b3 192.168.64.60
 refuse_lan "releasing it" unreserve c2:6c:1d:d1:f7:b3
 lan unexpose udp 8554 >/dev/null
 check "unexpose: gone from UCI and the map" 'add element inet pulzr_lan expose_to { tcp . 8080 : 192.168.64.50 . 80 }' \
     "$(lastload | grep '^add element inet pulzr_lan expose_to')"
-check "status: exposed and where" '[{"proto":"tcp","port":8080,"ip":"192.168.64.50","dport":80}] 3' \
+check "status: exposed and where" '[{"proto":"tcp","port":8080,"ip":"192.168.64.50","dport":80,"enabled":true}] 3' \
     "$(lan status | jq -c '.exposed' | tr -d '\n') $(lan status | jq '.exposedOn | length')"
 
 lan policy c2:6c:1d:d1:f7:b3 internet >/dev/null

@@ -750,6 +750,9 @@ export interface LanExposed {
   port: number;
   ip: string;
   dport: number;
+  /** Off keeps it and its client's reservation but answers nothing. Absent
+      from firmware before 0.7.22, where every one was on. */
+  enabled?: boolean;
 }
 
 // ── dns ─────────────────────────────────────────────────────────────────────

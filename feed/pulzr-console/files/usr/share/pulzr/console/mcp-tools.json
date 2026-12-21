@@ -214,12 +214,13 @@
   {
    "name": "expose_lan_port",
    "route": "POST /api/lan/expose",
-   "description": "Forward a port on the WAN to a LAN device (ip, port, dport, proto)",
+   "description": "Forward a port on the WAN to a LAN device (ip, port, dport, proto); no ip removes it; enabled alone switches it on or off",
    "kind": "write",
    "inputSchema": {
     "type": "object",
     "properties": {
      "dport": {},
+     "enabled": {},
      "ip": {},
      "port": {},
      "proto": {}

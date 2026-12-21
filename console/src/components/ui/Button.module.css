@@ -55,3 +55,6 @@
   font-size: 12px;
   line-height: 18px;
 }
+
+/* A link drawn as a button: one that leaves for another site. */
+a.btn { text-decoration: none; }

@@ -11,6 +11,14 @@
   white-space: nowrap;
 }
 
+/* An address and its lock on one line. */
+.address {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  white-space: nowrap;
+}
+
 /* Where a client is, its icon and its signal on one line. */
 .on {
   display: flex;
@@ -24,19 +32,3 @@
   vertical-align: middle;
   text-align: right;
 }
-
-/* The tunnel wizard's progress, as the WiFi join wizard's. */
-.steps {
-  display: flex;
-  gap: 6px;
-  margin-bottom: 16px;
-}
-
-.step {
-  flex: 1;
-  height: 3px;
-  border-radius: 2px;
-  background: var(--bg-tertiary);
-}
-
-.step.done { background: var(--accent); }

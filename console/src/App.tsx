@@ -26,7 +26,6 @@ const Forwarders = lazy(() => import('@/pages/lorawan/Forwarders'));
 const LorawanSettings = lazy(() => import('@/pages/lorawan/Settings'));
 const Tunnels = lazy(() => import('@/pages/network/Tunnels'));
 const Forwarding = lazy(() => import('@/pages/network/Forwarding'));
-const Captures = lazy(() => import('@/pages/network/Captures'));
 const Dns = lazy(() => import('@/pages/network/Dns'));
 const SpeedTest = lazy(() => import('@/pages/network/SpeedTest'));
 const Gnss = lazy(() => import('@/pages/Gnss'));
@@ -115,7 +114,9 @@ export default function App() {
         <Route path="network/cellular" element={<Gated feature="cellular"><Cellular /></Gated>} />
         <Route path="network/tunnels" element={<Gated feature="lan"><Tunnels /></Gated>} />
         <Route path="network/forwarding" element={<Gated feature="lan"><Forwarding /></Gated>} />
-        <Route path="network/captures" element={<Gated feature="lan"><Captures /></Gated>} />
+        {/* Captures left the Network tab (21 Dec 2026): a capture is started
+            from a port's right-click on the Network page. */}
+        <Route path="network/captures" element={<Navigate to="/network" replace />} />
         <Route path="network/dns" element={<Gated feature="dns"><Dns /></Gated>} />
         <Route path="network/speed" element={<Gated feature="speedtest"><SpeedTest /></Gated>} />
         <Route path="gnss" element={<Gated feature="gnss"><Gnss /></Gated>} />

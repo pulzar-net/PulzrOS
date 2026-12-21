@@ -1,30 +1,30 @@
 import { useState, type ReactNode } from 'react';
-import { Check, Copy, Plus, Waypoints } from 'lucide-react';
+import { Pencil, Plus, Waypoints } from 'lucide-react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { createColumnHelper, getCoreRowModel, useReactTable } from '@tanstack/react-table';
+import {
+  CopyHint, copyItem, Dialog, IconHint, removeItem, SettingsCard, SettingsList, SettingsRow, StatusDot, useContextMenu,
+} from '@pulzr/ui';
 import { api } from '@/services/api';
 import type { LanClient, LanStatus, LanTunnel } from '@/types';
-import Section from '@/components/ui/Section';
-import Badge from '@/components/ui/Badge';
 import Button from '@/components/ui/Button';
-import Dialog from '@/components/ui/Dialog';
 import Notice from '@/components/ui/Notice';
 import Segmented from '@/components/ui/Segmented';
 import { TextField } from '@/components/ui/Field';
-import Fact, { FactList } from '@/components/Fact';
 import DataTable from '@/components/DataTable';
 import Spinner from '@/components/ui/Spinner';
 import ErrorState from '@/components/ErrorState';
 import { bytes, duration, portLabel } from '@/lib/format';
 import { ipOrder, useLanStatus } from './Lan';
-import styles from '../Pages.module.css';
-import own from './Lan.module.css';
+import own from './Tunnels.module.css';
 
 /**
  * Network > Tunnels: WireGuard tunnels the gateway dials out to a customer's
- * own servers (pulzr-lan tunnel), what each server reaches on the LAN, and
- * whether the LAN's internet goes through it. Its own page since 23 Nov 2026;
- * it was a card under the LAN's clients.
+ * own servers (pulzr-lan tunnel), a card each: whether it is up, its server,
+ * what the server reaches on the LAN, and whether the LAN's internet goes
+ * through it. Its settings open in a dialog from the card; a new one is a
+ * wizard, since the gateway's key for the server exists only once the tunnel
+ * does.
  */
 export default function Tunnels() {
   const lan = useLanStatus();
@@ -69,96 +69,244 @@ function pinnedClients(state: LanStatus, clients: LanClient[]) {
   return clients.filter((c) => c.reserved || (c.ip && subnets.some((n) => inSubnet(c.ip!, n))));
 }
 
-// Tunnels the gateway dials out to a customer's servers (pulzr-lan tunnel).
+type Open = { kind: 'add' } | { kind: 'edit'; name: string } | { kind: 'remove'; name: string } | null;
+
 function TunnelList({ state, clients }: { state: LanStatus; clients: LanClient[] }) {
-  const queryClient = useQueryClient();
   const tunnels = state.tunnels ?? [];
-  const [wizard, setWizard] = useState<string | 'new' | null>(null);
+  const [open, setOpen] = useState<Open>(null);
   const pinned = pinnedClients(state, clients);
+  const close = () => setOpen(null);
+
+  const menu = useContextMenu<LanTunnel>((t) => [
+    { label: 'Edit…', icon: Pencil, onSelect: () => setOpen({ kind: 'edit', name: t.name }) },
+    ...(t.publicKey ? [copyItem('Public Key', t.publicKey)] : []),
+    removeItem(() => setOpen({ kind: 'remove', name: t.name })),
+  ]);
+
+  const find = (name: string) => tunnels.find((t) => t.name === name) ?? null;
+
+  return (
+    <>
+      <div className={own.bar}>
+        <Button onClick={() => setOpen({ kind: 'add' })}><Plus size={13} strokeWidth={2} />Add Tunnel</Button>
+      </div>
+      <SettingsList>
+        {tunnels.length === 0 && (
+          <SettingsCard title="Tunnels" icon={Waypoints}>
+            <SettingsRow label="Servers">None</SettingsRow>
+          </SettingsCard>
+        )}
+        {tunnels.map((t) => (
+          <div key={t.name} {...menu.bind(t)}>
+            <TunnelCard tunnel={t} onEdit={() => setOpen({ kind: 'edit', name: t.name })} />
+          </div>
+        ))}
+      </SettingsList>
+      {menu.menu}
+      {open?.kind === 'add' && <AddTunnel tunnels={tunnels} pinned={pinned} onClose={close} />}
+      {open?.kind === 'edit' && find(open.name) && (
+        <EditTunnel tunnel={find(open.name)!} pinned={pinned} onClose={close}
+                    onRemove={() => setOpen({ kind: 'remove', name: open.name })} />
+      )}
+      {open?.kind === 'remove' && find(open.name) && <RemoveTunnel tunnel={find(open.name)!} onClose={close} />}
+    </>
+  );
+}
+
+function reachText(t: LanTunnel) {
+  if (t.reach === 'lan') return 'Whole LAN';
+  if (t.reach === 'devices') return t.devices.length === 1 ? t.devices[0] : `${t.devices.length} Devices`;
+  return 'Nothing';
+}
+
+// One tunnel: its state in the corner, what it is set to in rows. Every row
+// it can change opens the same dialog.
+function TunnelCard({ tunnel: t, onEdit }: { tunnel: LanTunnel; onEdit: () => void }) {
+  const now = Math.floor(Date.now() / 1000);
+  const fresh = t.latestHandshake != null && now - t.latestHandshake < HANDSHAKE_FRESH;
+  return (
+    <SettingsCard
+      title={t.name}
+      icon={Waypoints}
+      actions={
+        <>
+          <StatusDot tone={fresh ? 'ok' : 'warn'}>{fresh ? 'Connected' : 'Not Connected'}</StatusDot>
+          <IconHint icon={Pencil} label="Edit" size={14} onClick={onEdit} />
+        </>
+      }
+    >
+      <SettingsRow label="Server" mono onClick={onEdit}>{t.endpoint}</SettingsRow>
+      <SettingsRow label="Address" mono onClick={onEdit}>{t.address}</SettingsRow>
+      <SettingsRow label="Reaches" onClick={onEdit}>{reachText(t)}</SettingsRow>
+      <SettingsRow label="Internet" onClick={onEdit}>{t.internet ? 'Through This Tunnel' : 'Not Through It'}</SettingsRow>
+      <SettingsRow label="Public Key" mono>{t.publicKey && <PublicKey value={t.publicKey} />}</SettingsRow>
+      <SettingsRow label="Traffic">{`${bytes(t.rxBytes)} in, ${bytes(t.txBytes)} out`}</SettingsRow>
+      {!fresh && t.latestHandshake != null && (
+        <SettingsRow label="Last Handshake">{`${duration(now - t.latestHandshake)} ago`}</SettingsRow>
+      )}
+    </SettingsCard>
+  );
+}
+
+// The gateway's key for the server's peer, and a copy beside it: it is
+// pasted into the server's config, never typed.
+function PublicKey({ value }: { value: string }) {
+  return (
+    <span className={own.key}>
+      <span className={own.keyText}>{value}</span>
+      <CopyHint value={value} label="Copy Public Key" />
+    </span>
+  );
+}
+
+function ServerFields({ name, setName, endpoint, setEndpoint, serverKey, setServerKey, address, setAddress, naming }: {
+  name: string; setName: (v: string) => void;
+  endpoint: string; setEndpoint: (v: string) => void;
+  serverKey: string; setServerKey: (v: string) => void;
+  address: string; setAddress: (v: string) => void;
+  naming: boolean;
+}) {
+  return (
+    <>
+      {naming && (
+        <TextField label="Name" mono value={name} placeholder="campo" onChange={(e) => setName(e.target.value)} />
+      )}
+      <TextField label="Server Endpoint" mono value={endpoint} placeholder="203.0.113.10:51820"
+                 onChange={(e) => setEndpoint(e.target.value)} />
+      <TextField label="Server Public Key" mono value={serverKey} onChange={(e) => setServerKey(e.target.value)} />
+      <TextField label="Address" mono value={address} placeholder="10.77.0.2/30"
+                 onChange={(e) => setAddress(e.target.value)} />
+    </>
+  );
+}
+
+function AccessFields({ reach, setReach, internet, setInternet, devices, setDevices, pinned, label }: {
+  reach: LanTunnel['reach']; setReach: (v: LanTunnel['reach']) => void;
+  internet: boolean; setInternet: (v: boolean) => void;
+  devices: string[]; setDevices: (v: string[]) => void;
+  pinned: LanClient[];
+  label: string;
+}) {
+  return (
+    <>
+      <div className={own.control}>
+        <span className={own.label}>Reaches</span>
+        <Segmented aria-label={`What ${label} reaches`} value={reach} options={[...REACH]} onChange={setReach} />
+      </div>
+      <div className={own.control}>
+        <span className={own.label}>Internet Through It</span>
+        <Segmented aria-label={`Internet through ${label}`} value={internet ? 'on' : 'off'}
+                   options={[...SWITCH]} onChange={(next) => setInternet(next === 'on')} />
+      </div>
+      {reach === 'devices' && <DevicePicker pinned={pinned} selected={devices} onChange={setDevices} />}
+    </>
+  );
+}
+
+// One change a request (lib/lan.uc): what it reaches, then the internet.
+async function applyAccess(t: LanTunnel, reach: LanTunnel['reach'], devices: string[], internet: boolean) {
+  const to = reach === 'devices' && devices.length === 0 ? 'none' : reach;
+  if (to !== t.reach || (to === 'devices' && devices.join(',') !== t.devices.join(','))) {
+    await postTunnel(to === 'devices' ? { name: t.name, reach: to, devices } : { name: t.name, reach: to });
+  }
+  if (internet !== t.internet) await postTunnel({ name: t.name, internet });
+}
+
+// A tunnel's settings, all in one dialog: the server, then what it reaches.
+function EditTunnel({ tunnel: t, pinned, onClose, onRemove }: {
+  tunnel: LanTunnel;
+  pinned: LanClient[];
+  onClose: () => void;
+  onRemove: () => void;
+}) {
+  const queryClient = useQueryClient();
+  const [endpoint, setEndpoint] = useState(t.endpoint ?? '');
+  const [serverKey, setServerKey] = useState(t.serverKey ?? '');
+  const [address, setAddress] = useState(t.address ?? '');
+  const [reach, setReach] = useState<LanTunnel['reach']>(t.reach);
+  const [devices, setDevices] = useState<string[]>(t.devices);
+  const [internet, setInternet] = useState(t.internet);
 
   const save = useMutation({
-    mutationFn: postTunnel,
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: ['lan'] }),
+    mutationFn: async () => {
+      const unchanged = endpoint.trim() === t.endpoint && serverKey.trim() === t.serverKey
+        && (address.trim() || t.address) === t.address;
+      if (!unchanged) {
+        await postTunnel({ name: t.name, endpoint: endpoint.trim(), publicKey: serverKey.trim(),
+                           address: address.trim() || undefined });
+      }
+      await applyAccess(t, reach, devices, internet);
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['lan'] });
+      onClose();
+    },
   });
 
   return (
-    <Section title="Tunnels" icon={Waypoints} wide
-             actions={<Button onClick={() => setWizard('new')}><Plus size={13} strokeWidth={2} />Add Tunnel</Button>}>
+    <Dialog
+      width="md"
+      title={t.name}
+      onClose={onClose}
+      footer={
+        <>
+          <Button variant="danger" onClick={onRemove}>Remove</Button>
+          <span className={own.spacer} />
+          <Button onClick={onClose}>Cancel</Button>
+          <Button variant="primary" loading={save.isPending} disabled={!endpoint.trim() || !serverKey.trim()}
+                  onClick={() => save.mutate()}>
+            Save
+          </Button>
+        </>
+      }
+    >
       {save.isError && <Notice tone="error">{(save.error as Error).message}</Notice>}
-      {tunnels.length === 0 && <Notice tone="info">No tunnels.</Notice>}
-      {tunnels.map((t, i) => (
-        <div key={t.name}>
-          {i > 0 && <div className={styles.divider} />}
-          <TunnelFacts
-            tunnel={t}
-            pinned={pinned}
-            pending={save.isPending}
-            change={(body) => save.mutate({ name: t.name, ...body })}
-            edit={() => setWizard(t.name)}
-          />
-        </div>
-      ))}
-      {wizard && (
-        <TunnelWizard
-          editing={wizard === 'new' ? null : tunnels.find((t) => t.name === wizard) ?? null}
-          tunnels={tunnels}
-          pinned={pinned}
-          onClose={() => setWizard(null)}
-        />
-      )}
-    </Section>
+      <ServerFields name={t.name} setName={() => undefined} endpoint={endpoint} setEndpoint={setEndpoint}
+                    serverKey={serverKey} setServerKey={setServerKey} address={address} setAddress={setAddress}
+                    naming={false} />
+      <AccessFields reach={reach} setReach={setReach} internet={internet} setInternet={setInternet}
+                    devices={devices} setDevices={setDevices} pinned={pinned} label={t.name} />
+    </Dialog>
   );
 }
 
 type WizardStep = 'server' | 'access' | 'key';
 const WIZARD_STEPS: WizardStep[] = ['server', 'access', 'key'];
 
-// Adding a tunnel one question at a time: the server, what it reaches, and
-// the gateway's key to give the server. The key exists only once the tunnel
+// A new tunnel one question at a time: the server, what it reaches, and the
+// gateway's key to give the server. The key exists only once the tunnel
 // does, so the first step creates it.
-function TunnelWizard({
-  editing, tunnels, pinned, onClose,
-}: {
-  editing: LanTunnel | null;
+function AddTunnel({ tunnels, pinned, onClose }: {
   tunnels: LanTunnel[];
   pinned: LanClient[];
   onClose: () => void;
 }) {
   const queryClient = useQueryClient();
   const [step, setStep] = useState<WizardStep>('server');
-  const [name, setName] = useState(editing?.name ?? '');
-  const [endpoint, setEndpoint] = useState(editing?.endpoint ?? '');
-  const [key, setKey] = useState(editing?.serverKey ?? '');
-  const [address, setAddress] = useState(editing?.address ?? '');
-  const [reach, setReach] = useState<LanTunnel['reach']>(editing?.reach ?? 'none');
-  const [devices, setDevices] = useState<string[]>(editing?.devices ?? []);
-  const [internet, setInternet] = useState(editing?.internet ?? false);
+  const [name, setName] = useState('');
+  const [endpoint, setEndpoint] = useState('');
+  const [serverKey, setServerKey] = useState('');
+  const [address, setAddress] = useState('');
+  const [reach, setReach] = useState<LanTunnel['reach']>('none');
+  const [devices, setDevices] = useState<string[]>([]);
+  const [internet, setInternet] = useState(false);
+  const [created, setCreated] = useState(false);
 
   const live = tunnels.find((t) => t.name === name.trim());
-  const taken = !editing && live !== undefined;
+  const taken = !created && live !== undefined;
 
   const server = useMutation({
-    mutationFn: async () => {
-      const unchanged = editing && endpoint.trim() === editing.endpoint && key.trim() === editing.serverKey
-        && (address.trim() || editing.address) === editing.address;
-      if (!unchanged) {
-        await postTunnel({ name: name.trim(), endpoint: endpoint.trim(), publicKey: key.trim(),
-                           address: address.trim() || undefined });
-      }
+    mutationFn: () => postTunnel({ name: name.trim(), endpoint: endpoint.trim(), publicKey: serverKey.trim(),
+                                   address: address.trim() || undefined }),
+    onSuccess: () => {
+      setCreated(true);
+      queryClient.invalidateQueries({ queryKey: ['lan'] });
+      setStep('access');
     },
-    onSuccess: () => { queryClient.invalidateQueries({ queryKey: ['lan'] }); setStep('access'); },
   });
 
-  // One change a request (lib/lan.uc): what it reaches, then the internet.
   const access = useMutation({
-    mutationFn: async () => {
-      const t = live!;
-      const to = reach === 'devices' && devices.length === 0 ? 'none' : reach;
-      if (to !== t.reach || (to === 'devices' && devices.join(',') !== t.devices.join(','))) {
-        await postTunnel(to === 'devices' ? { name: t.name, reach: to, devices } : { name: t.name, reach: to });
-      }
-      if (internet !== t.internet) await postTunnel({ name: t.name, internet });
-    },
+    mutationFn: () => applyAccess(live!, reach, devices, internet),
     onSuccess: () => { queryClient.invalidateQueries({ queryKey: ['lan'] }); setStep('key'); },
   });
 
@@ -169,20 +317,16 @@ function TunnelWizard({
       <>
         {server.isError && <Notice tone="error">{(server.error as Error).message}</Notice>}
         {taken && <Notice tone="warning">A tunnel named {name.trim()} exists.</Notice>}
-        <TextField label="Name" mono value={name} placeholder="campo" disabled={editing !== null}
-                   onChange={(e) => setName(e.target.value)} />
-        <TextField label="Server endpoint" mono value={endpoint} placeholder="203.0.113.10:51820"
-                   onChange={(e) => setEndpoint(e.target.value)} />
-        <TextField label="Server public key" mono value={key} onChange={(e) => setKey(e.target.value)} />
-        <TextField label="Address" mono value={address} placeholder="10.77.0.2/30"
-                   onChange={(e) => setAddress(e.target.value)} />
+        <ServerFields name={name} setName={setName} endpoint={endpoint} setEndpoint={setEndpoint}
+                      serverKey={serverKey} setServerKey={setServerKey} address={address} setAddress={setAddress}
+                      naming />
       </>
     );
     footer = (
       <>
         <Button onClick={onClose}>Cancel</Button>
         <Button variant="primary" loading={server.isPending}
-                disabled={!name.trim() || !endpoint.trim() || !key.trim() || taken}
+                disabled={!name.trim() || !endpoint.trim() || !serverKey.trim() || taken}
                 onClick={() => server.mutate()}>
           Next
         </Button>
@@ -192,33 +336,25 @@ function TunnelWizard({
     body = (
       <>
         {access.isError && <Notice tone="error">{(access.error as Error).message}</Notice>}
-        <FactList>
-          <Fact label="Reaches"
-                value={<Segmented aria-label="What the server reaches" value={reach} options={[...REACH]} onChange={setReach} />} />
-          <Fact label="Internet"
-                value={<Segmented aria-label="Internet through the tunnel" value={internet ? 'on' : 'off'}
-                                  options={[...SWITCH]} onChange={(next) => setInternet(next === 'on')} />} />
-        </FactList>
-        {reach === 'devices' && <DevicePicker pinned={pinned} selected={devices} onChange={setDevices} />}
+        <AccessFields reach={reach} setReach={setReach} internet={internet} setInternet={setInternet}
+                      devices={devices} setDevices={setDevices} pinned={pinned} label={name.trim()} />
       </>
     );
     footer = (
-      <>
-        <Button onClick={() => setStep('server')}>Back</Button>
-        <Button variant="primary" loading={access.isPending} disabled={!live}
-                onClick={() => access.mutate()}>
-          Next
-        </Button>
-      </>
+      <Button variant="primary" loading={access.isPending} disabled={!live} onClick={() => access.mutate()}>
+        Next
+      </Button>
     );
   } else {
-    body = live && <TunnelKey tunnel={live} />;
+    body = live?.publicKey && (
+      <SettingsRow label="Public Key" mono><PublicKey value={live.publicKey} /></SettingsRow>
+    );
     footer = <Button variant="primary" onClick={onClose}>Done</Button>;
   }
 
   const reached = WIZARD_STEPS.indexOf(step);
   return (
-    <Dialog open onClose={onClose} size="compact" title={editing ? `Edit ${editing.name}` : 'Add Tunnel'} footer={footer}>
+    <Dialog width="md" title="Add Tunnel" onClose={onClose} footer={footer}>
       <div className={own.steps} aria-hidden>
         {WIZARD_STEPS.map((s, i) => <span key={s} className={`${own.step} ${i <= reached ? own.done : ''}`} />)}
       </div>
@@ -227,30 +363,30 @@ function TunnelWizard({
   );
 }
 
-// What the server is given on the gateway: its key for the server's peer.
-function TunnelKey({ tunnel: t }: { tunnel: LanTunnel }) {
-  const [copied, setCopied] = useState(false);
+function RemoveTunnel({ tunnel: { name, endpoint }, onClose }: { tunnel: LanTunnel; onClose: () => void }) {
+  const queryClient = useQueryClient();
+  const remove = useMutation({
+    mutationFn: () => postTunnel({ name, remove: true }),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['lan'] });
+      onClose();
+    },
+  });
   return (
-    <FactList>
-      <Fact
-        label="Public key"
-        value={
-          t.publicKey && (
-            <span className={styles.status}>
-              <span className="mono">{t.publicKey}</span>
-              {navigator.clipboard && (
-                <Button onClick={() => void navigator.clipboard.writeText(t.publicKey!).then(() => setCopied(true))}>
-                  {copied ? <Check size={14} strokeWidth={2} /> : <Copy size={14} strokeWidth={2} />}
-                  {copied ? 'Copied' : 'Copy'}
-                </Button>
-              )}
-            </span>
-          )
-        }
-      />
-      <Fact label="Address" value={t.address} mono />
-      <Fact label="Server" value={t.endpoint} mono />
-    </FactList>
+    <Dialog
+      width="sm"
+      title={`Remove ${name}?`}
+      onClose={onClose}
+      footer={
+        <>
+          <Button onClick={onClose}>Cancel</Button>
+          <Button variant="danger" loading={remove.isPending} onClick={() => remove.mutate()}>Remove</Button>
+        </>
+      }
+    >
+      {remove.isError ? <Notice tone="error">{(remove.error as Error).message}</Notice>
+        : <span className="mono">{endpoint}</span>}
+    </Dialog>
   );
 }
 
@@ -258,19 +394,16 @@ type PickRow = { ip: string; name: string | null; mac: string | null; port: stri
 const pick = createColumnHelper<PickRow>();
 
 // The devices a server may be given, as a table: name, address, MAC, port.
-function DevicePicker({
-  pinned, selected, disabled, onChange,
-}: {
+function DevicePicker({ pinned, selected, onChange }: {
   pinned: LanClient[];
   selected: string[];
-  disabled?: boolean;
   onChange: (devices: string[]) => void;
 }) {
   const rows: PickRow[] = [
     ...pinned.map((c) => ({ ip: (c.reserved ?? c.ip)!, name: c.hostname ?? null, mac: c.mac, port: c.port ?? null })),
     ...selected.filter((ip) => !pinned.some((c) => (c.reserved ?? c.ip) === ip))
       .map((ip) => ({ ip, name: null, mac: null, port: null })),
-  ];
+  ].sort((a, b) => ipOrder(a.ip) - ipOrder(b.ip));
   const toggle = (ip: string) =>
     onChange(selected.includes(ip) ? selected.filter((d) => d !== ip) : [...selected, ip]);
 
@@ -280,7 +413,7 @@ function DevicePicker({
       header: '',
       size: 36,
       cell: (info) => (
-        <input type="checkbox" aria-label={`Give ${info.row.original.ip}`} disabled={disabled}
+        <input type="checkbox" aria-label={`Give ${info.row.original.ip}`}
                checked={selected.includes(info.row.original.ip)}
                onChange={() => toggle(info.row.original.ip)} onClick={(e) => e.stopPropagation()} />
       ),
@@ -294,69 +427,9 @@ function DevicePicker({
 
   if (rows.length === 0) return <Notice tone="info">No reserved clients.</Notice>;
   return (
-    <DataTable table={table} fill="name" cellClassName={() => own.cell}
-               onRowClick={disabled ? undefined : (row) => toggle(row.original.ip)} />
-  );
-}
-
-function TunnelFacts({
-  tunnel: t, pinned, pending, change, edit,
-}: {
-  tunnel: LanTunnel;
-  pinned: LanClient[];
-  pending: boolean;
-  change: (body: Omit<TunnelChange, 'name'>) => void;
-  edit: () => void;
-}) {
-  // Devices chosen with none ticked yet is a choice the gateway has not
-  // heard: it reaches nothing until the first.
-  const [mode, setMode] = useState<LanTunnel['reach']>(t.reach);
-  const now = Math.floor(Date.now() / 1000);
-  const fresh = t.latestHandshake != null && now - t.latestHandshake < HANDSHAKE_FRESH;
-  const shown = mode === 'devices' && t.reach === 'none' ? 'devices' : t.reach;
-
-  return (
-    <>
-      <FactList>
-        <Fact
-          label="Tunnel"
-          value={
-            <span className={styles.status}>
-              <span className="mono">{t.name}</span>
-              {fresh ? <Badge tone="success">Connected</Badge> : <Badge tone="warning">Not connected</Badge>}
-              {!fresh && t.latestHandshake != null && (
-                <span className={styles.dim}>Last handshake {duration(now - t.latestHandshake)} ago</span>
-              )}
-              <Button onClick={edit}>Edit</Button>
-              <Button variant="danger" disabled={pending} onClick={() => change({ remove: true })}>Remove</Button>
-            </span>
-          }
-        />
-      </FactList>
-      <TunnelKey tunnel={t} />
-      <FactList>
-        <Fact label="Traffic" value={`${bytes(t.rxBytes)} in, ${bytes(t.txBytes)} out`} />
-        <Fact
-          label="Internet"
-          value={
-            <Segmented aria-label={`Internet through ${t.name}`} value={t.internet ? 'on' : 'off'}
-                       options={[...SWITCH]} disabled={pending}
-                       onChange={(next) => change({ internet: next === 'on' })} />
-          }
-        />
-        <Fact
-          label="Reaches"
-          value={
-            <Segmented aria-label={`What ${t.name} reaches`} value={shown} options={[...REACH]} disabled={pending}
-                       onChange={(next) => { setMode(next); if (next !== 'devices') change({ reach: next }); }} />
-          }
-        />
-      </FactList>
-      {shown === 'devices' && (
-        <DevicePicker pinned={pinned} selected={t.devices} disabled={pending}
-                      onChange={(devices) => change(devices.length ? { reach: 'devices', devices } : { reach: 'none' })} />
-      )}
-    </>
+    <div className={own.picker}>
+      <DataTable table={table} fill="name" cellClassName={() => own.cell} onRowClick={(row) => toggle(row.original.ip)} />
+    </div>
   );
 }
 

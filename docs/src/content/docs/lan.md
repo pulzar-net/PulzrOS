@@ -119,6 +119,7 @@ pulzr-lan forward <ip> <port> <seconds>
 pulzr-lan unforward <tunnel port>
 pulzr-lan expose tcp|udp <port> <ip> [<client port>]
 pulzr-lan unexpose tcp|udp <port>
+pulzr-lan expose-state tcp|udp <port> on|off  kept, but closed while off
 pulzr-lan tunnel set <name> <endpoint> <server public key> [<address>]
 pulzr-lan tunnel remove <name>
 pulzr-lan tunnel internet <name> on|off
@@ -172,7 +173,7 @@ to stay under the agent's 8KB answer.
                  "tunnel": { "txBytes": 2109, "rxBytes": 927 } }
   }],
   "forwards": [{ "port": 40000, "ip": "192.168.64.50", "dport": 8080, "expiresIn": 3598 }],
-  "exposed": [{ "proto": "tcp", "port": 8080, "ip": "192.168.64.50", "dport": 80 }],
+  "exposed": [{ "proto": "tcp", "port": 8080, "ip": "192.168.64.50", "dport": 80, "enabled": true }],
   "exposedOn": [{ "uplink": "wwifi", "address": "192.168.1.40" }],
   "journal": [{ "at": 1793051648, "op": "open", "port": 40000, "ip": "192.168.64.50",
                 "dport": 8080, "seconds": 3600, "id": "<request id>" }],
@@ -217,10 +218,12 @@ to stay under the agent's 8KB answer.
   PulzrOS's own nftables table, so a firewall reload does not zero it.
 - `prefix` is the bridge's prefix length; `address` stays bare, a host to
   connect to.
+- An exposed port with `enabled` false keeps its place and its client's
+  reservation, and answers nothing until switched back on.
 - `exposedOn` is where exposed ports answer now: each wired and WiFi
   uplink's address. A private one is behind a site router.
 - `journal` is the last twenty forwards opened and closed, ports exposed
-  and removed (`op` `expose`, `unexpose`), and tunnel changes (`op`
+  and removed (`op` `expose`, `unexpose`, `expose-state`), and tunnel changes (`op`
   `tunnel-set`, `tunnel-remove`, `tunnel-internet`, `tunnel-reach`).
 - `tunnels`: see [Tunnels](#tunnels). Never a private key.
 - `services` is the management ports the client answered on at the last scan

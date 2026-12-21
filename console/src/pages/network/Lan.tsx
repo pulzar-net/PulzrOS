@@ -1,5 +1,6 @@
 import { useMemo, useState } from 'react';
-import { EthernetPort, MonitorSmartphone, Wifi } from 'lucide-react';
+import { EthernetPort, Lock, MonitorSmartphone, Wifi } from 'lucide-react';
+import { IconHint } from '@pulzr/ui';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   createColumnHelper,
@@ -192,12 +193,20 @@ export default function Clients({ lan: hasLan, radios }: { lan: boolean; radios:
         header: 'Address',
         size: 150,
         sortingFn: (a, b) => ipOrder(a.original.client?.ip ?? null) - ipOrder(b.original.client?.ip ?? null),
-        cell: (info) => (
-          <>
-            <span className="mono">{info.getValue() || '—'}</span>{' '}
-            {info.row.original.client?.reserved && <Badge tone="neutral">Reserved</Badge>}
-          </>
-        ),
+        // Reserved is a lock after the address, not a badge that wrapped
+        // the cell onto a second line (owner, 21 Dec 2026).
+        cell: (info) => {
+          const reserved = info.row.original.client?.reserved;
+          return (
+            <span className={own.address}>
+              <span className="mono">{info.getValue() || '—'}</span>
+              {reserved && (
+                <IconHint icon={Lock} label="Reserved"
+                          tip={reserved === info.getValue() ? 'Reserved' : `Reserved: ${reserved}`} />
+              )}
+            </span>
+          );
+        },
       }),
       column.accessor('mac', {
         header: 'MAC',

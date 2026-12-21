@@ -1,0 +1,67 @@
+/* The page's one command, over the right edge of its cards. */
+.bar {
+  display: flex;
+  justify-content: flex-end;
+  max-width: 860px;
+  margin-bottom: 14px;
+}
+
+/* The public key, cut short, and its copy button on one line. */
+.key {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.keyText {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* A dialog's labeled switch: label over control, as a field. */
+.control { margin-bottom: 12px; }
+
+.label {
+  display: block;
+  margin-bottom: 5px;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--text-secondary);
+}
+
+.spacer { flex: 1; }
+
+.picker {
+  max-height: 280px;
+  overflow: auto;
+  border: 1px solid var(--border-primary);
+  border-radius: var(--radius-md);
+}
+
+.cell { vertical-align: middle; }
+
+.name {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* The wizard's progress, as the WiFi join wizard's. */
+.steps {
+  display: flex;
+  gap: 6px;
+  margin-bottom: 16px;
+}
+
+.step {
+  flex: 1;
+  height: 3px;
+  border-radius: 2px;
+  background: var(--bg-tertiary);
+}
+
+.step.done { background: var(--accent); }

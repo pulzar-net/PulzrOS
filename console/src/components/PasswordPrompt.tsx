@@ -1,13 +1,12 @@
 import { useState } from 'react';
 import { useMutation } from '@tanstack/react-query';
-import { KeyRound } from 'lucide-react';
+import { StepPage } from '@pulzr/ui';
 import { api } from '@/services/api';
 import { useSession } from '@/contexts/SessionContext';
 import Button from './ui/Button';
 import Notice from './ui/Notice';
 import { TextField } from './ui/Field';
 import Brand from './Brand';
-import styles from '@/pages/Login.module.css';
 
 /**
  * Forced password change on first sign-in.
@@ -37,47 +36,25 @@ export default function PasswordPrompt() {
   });
 
   return (
-    <div className={styles.wrap}>
-      <div className={`${styles.card} fade-in`}>
-        <div className={styles.brand}>
-          <Brand size="md" sub="Gateway console" />
-        </div>
-
-        <h1 className={styles.title}>Choose a password</h1>
-
-        <TextField
-          label="New password"
-          type="password"
-          autoComplete="new-password"
-          autoFocus
-          value={password}
-          onChange={(event) => setPassword(event.target.value)}
-        />
-        <TextField
-          label="Confirm"
-          type="password"
-          autoComplete="new-password"
-          value={confirm}
-          onChange={(event) => setConfirm(event.target.value)}
-        />
-
-        {mismatch && <Notice tone="error">The two passwords do not match.</Notice>}
-        {save.isError && <Notice tone="error">{(save.error as Error).message}</Notice>}
-
-        <div className={styles.row}>
-          <Button
-            variant="primary"
-            disabled={!password || mismatch || tooShort}
-            loading={save.isPending}
-            onClick={() => save.mutate()}
-          >
-            <KeyRound size={14} strokeWidth={2} />
-            Set password
+    <StepPage
+      brand={<Brand size="sm" />}
+      title="Choose a Password"
+      actions={
+        <>
+          <Button onClick={signOut}>Sign Out</Button>
+          <Button variant="primary" disabled={!password || mismatch || tooShort} loading={save.isPending}
+                  onClick={() => save.mutate()}>
+            Set Password
           </Button>
-          <div className={styles.spacer} />
-          <Button onClick={signOut}>Sign out</Button>
-        </div>
-      </div>
-    </div>
+        </>
+      }
+    >
+      <TextField label="New Password" type="password" autoComplete="new-password" autoFocus value={password}
+                 onChange={(event) => setPassword(event.target.value)} />
+      <TextField label="Confirm" type="password" autoComplete="new-password" value={confirm}
+                 onChange={(event) => setConfirm(event.target.value)} />
+      {mismatch && <Notice tone="error">The two passwords do not match.</Notice>}
+      {save.isError && <Notice tone="error">{(save.error as Error).message}</Notice>}
+    </StepPage>
   );
 }

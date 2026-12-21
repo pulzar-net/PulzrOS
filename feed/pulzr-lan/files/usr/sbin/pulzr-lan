@@ -11,6 +11,7 @@
 //   pulzr-lan unforward <tunnel port> [<request id>]
 //   pulzr-lan expose tcp|udp <port> <ip> [<client port>]
 //   pulzr-lan unexpose tcp|udp <port>
+//   pulzr-lan expose-state tcp|udp <port> on|off   kept, but closed while off
 //   pulzr-lan tunnel set <name> <endpoint> <server public key> [<address>]
 //   pulzr-lan tunnel remove <name>
 //   pulzr-lan tunnel internet <name> on|off
@@ -779,7 +780,7 @@ let blockEntry = (text) => {
 let exposed = () => {
     let out = [];
     cursor.foreach('pulzr', 'lan_expose', (s) =>
-        push(out, { proto: s.proto, port: int(s.port), ip: s.ip, dport: int(s.dport) }));
+        push(out, { proto: s.proto, port: int(s.port), ip: s.ip, dport: int(s.dport), enabled: s.enabled != '0' }));
     return sort(out, (a, b) => a.port - b.port || (a.proto < b.proto ? -1 : 1));
 };
 
@@ -819,7 +820,9 @@ let loadSets = () => {
     fill('cellular_if', map(uniq(l.cellular), (d) => sprintf('"%s"', d)));
 
     let open = [], to = [];
-    for (let e in exposed()) {
+    // One switched off keeps its place (and its client's reservation) but
+    // answers nothing until switched back on.
+    for (let e in filter(exposed(), (e) => e.enabled)) {
         push(open, sprintf('%s . %d', e.proto, e.port));
         push(to, sprintf('%s . %d : %s . %d', e.proto, e.port, e.ip, e.dport));
     }
@@ -1599,6 +1602,19 @@ let commands = {
         journal({ at: time(), op: 'expose', proto, port, ip, dport });
         log(sprintf('exposed %s %d -> %s:%d', proto, port, ip, dport));
         printf('%J\n', { proto, port, ip, dport });
+    },
+
+    'expose-state': (proto, port, state) => {
+        let name = sprintf('expose_%s_%d', proto ?? '', int(port ?? 0));
+        cursor.get_all('pulzr', name) ?? die('nothing exposed on that port', 3);
+        (state == 'on' || state == 'off') || die('on or off', 2);
+        if (state == 'on') cursor.delete('pulzr', name, 'enabled');
+        else cursor.set('pulzr', name, 'enabled', '0');
+        cursor.commit('pulzr');
+        ensureTable() && loadSets() || die('could not load the exposed ports');
+        journal({ at: time(), op: 'expose-state', proto, port: int(port), enabled: state == 'on' });
+        log(sprintf('%s %d %s', proto, int(port), state == 'on' ? 'opened' : 'closed'));
+        printf('%J\n', { proto, port: int(port), enabled: state == 'on' });
     },
 
     unexpose: (proto, port) => {

@@ -65,10 +65,12 @@ setCellular = function(req) {
     return lan(['cellular', mac, req.mode, ...(req.mode == 'allow' ? blocks : [])]);
 };
 
-// No ip removes it.
+// No ip removes it; `enabled` alone switches it on or off and keeps it.
 expose = function(req) {
     const proto = req.proto ?? '', port = sprintf('%d', int(req.port ?? 0));
     if (proto != 'tcp' && proto != 'udp') return { error: 'TCP or UDP.' };
+    if (type(req.enabled) == 'bool' && (req.ip == null || req.ip == ''))
+        return lan(['expose-state', proto, port, req.enabled ? 'on' : 'off']);
     if (req.ip == null || req.ip == '') return lan(['unexpose', proto, port]);
     if (!match(req.ip, IPV4)) return { error: 'An IPv4 address on the LAN.' };
     const args = ['expose', proto, port, req.ip];

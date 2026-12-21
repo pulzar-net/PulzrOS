@@ -1,6 +1,6 @@
 import { Suspense, type CSSProperties } from 'react';
 import { Link, NavLink, Outlet, useLocation } from 'react-router';
-import { LogOut, Network, RefreshCw, ShieldAlert } from 'lucide-react';
+import { LogOut, Network, ShieldAlert } from 'lucide-react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '@/services/api';
 import type { IoStatus } from '@/types';
@@ -13,8 +13,8 @@ import { useCellular } from '@/hooks/useCellular';
 import { countdown } from '@/lib/format';
 import ErrorBoundary from './ErrorBoundary';
 import Spinner from './ui/Spinner';
-import Button from './ui/Button';
 import Brand from './Brand';
+import { IconHint } from '@pulzr/ui';
 import styles from './Layout.module.css';
 
 export default function Layout({
@@ -98,42 +98,31 @@ export default function Layout({
           ))}
         </nav>
 
+        {/* Who is signed in, and the way out: the session's own controls
+            belong with the session, not in a bar of their own across the
+            page. Refresh went (21 Dec 2026): every page polls what moves. */}
         <div className={styles.foot}>
           {session?.kind === 'lan' && <LanAccess />}
-          <div>{session?.subject}</div>
-          {session?.kind !== 'lan' && (
-            <div className={styles.footMeta}>
-              {session?.kind === 'sso'
-                ? 'via Pulzr'
-                : session?.kind === 'recovery'
-                  ? 'recovery session'
-                  : 'local sign-in'}
+          <div className={styles.who}>
+            <div className={styles.whoText}>
+              <div className={styles.subject}>{session?.subject}</div>
+              {session?.kind !== 'lan' && (
+                <div className={styles.footMeta}>
+                  {session?.kind === 'sso'
+                    ? 'Via Pulzr'
+                    : session?.kind === 'recovery'
+                      ? 'Recovery Session'
+                      : 'Local Sign-In'}
+                </div>
+              )}
             </div>
-          )}
+            <IconHint icon={LogOut} label="Sign Out" onClick={signOut} size={15} />
+          </div>
         </div>
       </aside>
 
       <div className={styles.main}>
         <div className={styles.top}>
-          <header className={styles.topbar}>
-            <div className={styles.topbarActions}>
-              <Button
-                variant="quiet"
-                onClick={() => queryClient.invalidateQueries()}
-                title="Re-read everything from the gateway"
-              >
-                <RefreshCw size={14} strokeWidth={2} />
-                Refresh
-              </Button>
-              <Button variant="quiet" onClick={signOut}>
-                <LogOut size={14} strokeWidth={2} />
-                Sign out
-              </Button>
-            </div>
-          </header>
-
-          {/* Under the top bar, not over it: above, they pushed the bar down
-              and its rule stopped lining up with the one under the logo. */}
           {session?.kind === 'recovery' && <RecoveryBanner />}
           {unadopted && <UnadoptedBanner />}
           {reclaiming && <ReclaimBanner />}

@@ -142,7 +142,7 @@ TOOLS = {
     'POST /api/radios/uplink/remove': ('remove_radio_uplink', "Stop a radio's Wi-Fi uplink (radio)", 'destructive'),
     'GET /api/lan/status': ('lan', 'Every device on the LAN: MAC, address, hostname, vendor, traffic, and its policy', 'read'),
     'POST /api/lan/cellular': ('set_lan_cellular', "Whether a LAN device may use the cellular uplink (mac, mode)", 'write'),
-    'POST /api/lan/expose': ('expose_lan_port', 'Forward a port on the WAN to a LAN device (ip, port, dport, proto)', 'write'),
+    'POST /api/lan/expose': ('expose_lan_port', 'Forward a port on the WAN to a LAN device (ip, port, dport, proto); no ip removes it; enabled alone switches it on or off', 'write'),
     'POST /api/lan/policy': ('set_lan_policy', "A LAN device's internet access: internet, pulzr-only or blocked (mac, policy)", 'write'),
     'POST /api/lan/reserve': ('reserve_lan_address', 'Keep a LAN device on one address (mac, ip, name)', 'write'),
     'POST /api/lan/tunnel': ('set_lan_tunnel', 'A site-to-site tunnel for LAN devices', 'write'),

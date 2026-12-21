@@ -1,0 +1,10 @@
+/* A dialog's switch, spaced as a field. */
+.control { margin-bottom: 12px; }
+
+.notice { padding: 12px 14px 0; }
+
+.empty {
+  padding: 12px 14px;
+  font-size: 13px;
+  color: var(--text-tertiary);
+}

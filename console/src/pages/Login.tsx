@@ -1,16 +1,15 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { useMutation, useQuery } from '@tanstack/react-query';
-import { LogIn, ShieldCheck } from 'lucide-react';
+import { ShieldCheck } from 'lucide-react';
+import { StepLink, StepPage } from '@pulzr/ui';
 import { api } from '@/services/api';
 import { useSession } from '@/contexts/SessionContext';
 import type { LoginMethods, Session } from '@/types';
 import Button from '@/components/ui/Button';
 import Notice from '@/components/ui/Notice';
-import Spinner from '@/components/ui/Spinner';
 import { TextField } from '@/components/ui/Field';
 import Recovery from './Recovery';
 import Brand from '@/components/Brand';
-import styles from './Login.module.css';
 
 /**
  * The way in.
@@ -95,35 +94,16 @@ export default function Login() {
     retry: false,
   });
 
-  if (handoffToken && !handoff.isError) {
-    return (
-      <div className={styles.wrap}>
-        <div className={styles.card}>
-          <Spinner label="Signing in" />
-        </div>
-      </div>
-    );
-  }
+  const brand = <Brand size="sm" />;
 
-  if (methods.isLoading) {
-    return (
-      <div className={styles.wrap}>
-        <div className={styles.card}>
-          <Spinner label="Contacting the gateway" />
-        </div>
-      </div>
-    );
-  }
-
+  if (handoffToken && !handoff.isError) return <StepPage brand={brand} state="wait" title="Signing In" />;
+  if (methods.isLoading) return <StepPage brand={brand} state="wait" title="Contacting the Gateway" />;
   if (methods.isError) {
     return (
-      <div className={styles.wrap}>
-        <div className={styles.card}>
-          <Notice tone="error">
-            Cannot reach the gateway API: {(methods.error as Error).message}
-          </Notice>
-        </div>
-      </div>
+      <StepPage brand={brand} state="error" title="Gateway Unreachable"
+                actions={<Button onClick={() => methods.refetch()}>Retry</Button>}>
+        {(methods.error as Error).message}
+      </StepPage>
     );
   }
 
@@ -141,37 +121,33 @@ export default function Login() {
   const ssoError = handoffToken?.kind === 'sso' ? handoffError : null;
   const ticketError = handoffToken?.kind === 'ticket' ? handoffError : null;
 
-  return (
-    <div className={styles.wrap}>
-      <div className={`${styles.card} fade-in`}>
-        <div className={styles.brand}>
-          <Brand size="md" sub="Gateway console" />
-        </div>
-
-        {ticketError && <Notice tone="error">{ticketError}</Notice>}
-
-        {effective === 'recovery' ? (
-          <Recovery
-            canGoBack={available.local || available.sso}
-            onBack={() => setMode(available.local ? 'password' : 'pulzr')}
-            notice={unreachable ? 'This browser cannot reach Pulzr.' : null}
-          />
-        ) : effective === 'pulzr' ? (
-          <PulzarSignIn
-            methods={available}
-            error={ssoError}
-            onRecovery={() => setMode('recovery')}
-            onUnreachable={() => {
-              setUnreachable(true);
-              setMode('recovery');
-            }}
-          />
-        ) : (
-          <PasswordForm methods={available} onRecovery={() => setMode('recovery')} />
-        )}
-      </div>
-    </div>
-  );
+  const notice = ticketError && <Notice tone="error">{ticketError}</Notice>;
+  if (effective === 'recovery') {
+    return (
+      <Recovery
+        brand={brand}
+        canGoBack={available.local || available.sso}
+        onBack={() => setMode(available.local ? 'password' : 'pulzr')}
+        notice={<>{notice}{unreachable && <Notice tone="warning">This browser cannot reach Pulzr.</Notice>}</>}
+      />
+    );
+  }
+  if (effective === 'pulzr') {
+    return (
+      <PulzarSignIn
+        brand={brand}
+        notice={notice}
+        methods={available}
+        error={ssoError}
+        onRecovery={() => setMode('recovery')}
+        onUnreachable={() => {
+          setUnreachable(true);
+          setMode('recovery');
+        }}
+      />
+    );
+  }
+  return <PasswordForm brand={brand} notice={notice} methods={available} onRecovery={() => setMode('recovery')} />;
 }
 
 /**
@@ -195,11 +171,15 @@ export default function Login() {
  * yet.
  */
 function PulzarSignIn({
+  brand,
+  notice,
   methods,
   error,
   onRecovery,
   onUnreachable,
 }: {
+  brand: ReactNode;
+  notice: ReactNode;
   methods: LoginMethods;
   error: string | null;
   onRecovery: () => void;
@@ -231,35 +211,34 @@ function PulzarSignIn({
   };
 
   return (
-    <>
-      <h1 className={styles.title}>Sign in</h1>
-      {error && <Notice tone="error">{error}</Notice>}
-      <div className={styles.row}>
-        <Button
-          variant="primary"
-          disabled={!target}
-          loading={checking}
-          onClick={() => void go()}
-        >
-          <LogIn size={14} strokeWidth={2} />
-          Sign in with Pulzr
+    <StepPage
+      brand={brand}
+      title="Sign In"
+      actions={
+        <Button variant="primary" disabled={!target} loading={checking} onClick={() => void go()}>
+          Sign In with Pulzr
         </Button>
-        <div className={styles.spacer} />
-        {methods.recovery && (
-          <Button onClick={onRecovery}>
-            <ShieldCheck size={14} strokeWidth={2} />
-            Recovery access
-          </Button>
-        )}
-      </div>
-    </>
+      }
+      links={methods.recovery && <RecoveryLink onClick={onRecovery} />}
+    >
+      {notice}
+      {error && <Notice tone="error">{error}</Notice>}
+    </StepPage>
   );
 }
 
+function RecoveryLink({ onClick }: { onClick: () => void }) {
+  return <StepLink icon={<ShieldCheck size={13} strokeWidth={2} />} onClick={onClick}>Recovery Access</StepLink>;
+}
+
 function PasswordForm({
+  brand,
+  notice,
   methods,
   onRecovery,
 }: {
+  brand: ReactNode;
+  notice: ReactNode;
   methods: LoginMethods;
   onRecovery: () => void;
 }) {
@@ -279,46 +258,23 @@ function PasswordForm({
         login.mutate();
       }}
     >
-      <h1 className={styles.title}>Sign in</h1>
-
-      {/* Only when the gateway has something non-obvious to say. An unadopted
-          gateway says nothing here: the form is in front of you and the adopt
-          route is one click away. */}
-      {methods.note && (
-        <Notice tone={methods.state === 'adopted' && methods.local ? 'warning' : 'info'}>
-          {methods.note}
-        </Notice>
-      )}
-
-      <TextField
-        label="Username"
-        autoComplete="username"
-        value={username}
-        onChange={(event) => setUsername(event.target.value)}
-      />
-      <TextField
-        label="Password"
-        type="password"
-        autoComplete="current-password"
-        autoFocus
-        value={password}
-        onChange={(event) => setPassword(event.target.value)}
-      />
-
-      {login.isError && <Notice tone="error">{(login.error as Error).message}</Notice>}
-
-      <div className={styles.row}>
-        <Button variant="primary" type="submit" loading={login.isPending}>
-          Sign in
-        </Button>
-        <div className={styles.spacer} />
-        {methods.recovery && (
-          <Button onClick={onRecovery}>
-            <ShieldCheck size={14} strokeWidth={2} />
-            Recovery access
-          </Button>
+      <StepPage
+        brand={brand}
+        title="Sign In"
+        actions={<Button variant="primary" type="submit" loading={login.isPending}>Sign In</Button>}
+        links={methods.recovery && <RecoveryLink onClick={onRecovery} />}
+      >
+        {notice}
+        {/* Only when the gateway has something non-obvious to say. */}
+        {methods.note && (
+          <Notice tone={methods.state === 'adopted' && methods.local ? 'warning' : 'info'}>{methods.note}</Notice>
         )}
-      </div>
+        <TextField label="Username" autoComplete="username" value={username}
+                   onChange={(event) => setUsername(event.target.value)} />
+        <TextField label="Password" type="password" autoComplete="current-password" autoFocus value={password}
+                   onChange={(event) => setPassword(event.target.value)} />
+        {login.isError && <Notice tone="error">{(login.error as Error).message}</Notice>}
+      </StepPage>
     </form>
   );
 }

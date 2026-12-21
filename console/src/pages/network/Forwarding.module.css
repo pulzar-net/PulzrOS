@@ -1,0 +1,27 @@
+/* A table row's text sits level with the switch beside it. */
+.cell { vertical-align: middle; }
+
+/* A host's name, then its address, on one line. */
+.host {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 8px;
+  min-width: 0;
+  white-space: nowrap;
+}
+
+.name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.notice { padding: 12px 14px 0; }
+.notice:last-of-type { padding-bottom: 12px; }
+
+.empty {
+  padding: 12px 14px;
+  font-size: 13px;
+  color: var(--text-tertiary);
+}
+
+.field { margin-bottom: 12px; }
