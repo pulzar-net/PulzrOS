@@ -867,5 +867,11 @@ check "seen: a client gone two weeks is not reported, a reserved one is" '["aa:0
 lan seen aa:00:00:00:00:03 192.168.64.122
 check "seen: a new contact prunes the journal, keeping the reserved" \
     '["aa:00:00:00:00:02","aa:00:00:00:00:03","c2:6c:1d:d1:f7:b3"]' "$(jq -c 'keys' "${T}/lan/seen.json")"
+lan ignore AA:00:00:00:00:02 >/dev/null
+check "ignore: kept in the journal, so a reboot does not bring it back" 'true' \
+    "$(jq '.["aa:00:00:00:00:02"].ignored > 0' "${T}/lan/seen.json")"
+check "ignore: status reports when" 'true' \
+    "$(lan status | jq '[.clients[] | select(.mac == "aa:00:00:00:00:02")][0].ignoredAt > 0')"
+refuse_lan "ignoring something that is not a MAC" ignore not-a-mac
 
 exit "${fail}"
