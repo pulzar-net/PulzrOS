@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { EthernetPort } from 'lucide-react';
+import { linkRate } from '@pulzr/ui';
 import { useQuery } from '@tanstack/react-query';
 import { api } from '@/services/api';
 import type { Addressing, NetworkStatus, Port, PortUplink, PortsStatus } from '@/types';
@@ -115,7 +116,7 @@ function Uplink({
       <FactList>
         <Fact label="Address" value={addressList(wired.uplink.state)} mono />
         <Fact label="Gateway" value={wired.uplink.state.gateway} mono />
-        <Fact label="Link" value={link.up ? (link.speed ? speed(link.speed) : 'Up') : 'No cable'} />
+        <Fact label="Link" value={link.up ? (linkRate(link.speed) ?? 'Up') : 'No cable'} />
         {net && <Fact label="Console address" value={addressList(net.console)} mono />}
         {net && <Fact label="Link-local" value={addressList(net.linkLocal)} mono />}
       </FactList>
@@ -165,8 +166,4 @@ function leaseOf(state: PortUplink['state']): Addressing | null {
   const mask = (0xffffffff << (32 - prefix)) >>> 0;
   const netmask = [24, 16, 8, 0].map((shift) => (mask >>> shift) & 255).join('.');
   return { mode: 'static', address, netmask, gateway: state.gateway, dns: (state.dns ?? []).slice(0, 3) };
-}
-
-function speed(mbps: number) {
-  return mbps >= 1000 ? `${mbps / 1000} Gb/s` : `${mbps} Mb/s`;
 }

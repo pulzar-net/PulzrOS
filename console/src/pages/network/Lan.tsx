@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react';
-import { EthernetPort, Lock, MonitorSmartphone, Wifi } from 'lucide-react';
-import { IconHint } from '@pulzr/ui';
+import { EthernetPort, EyeOff, Lock, MonitorSmartphone, Pencil, Wifi } from 'lucide-react';
+import { bandName, clientActive, copyItem, IconHint, portName, useContextMenu } from '@pulzr/ui';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   createColumnHelper,
@@ -12,7 +12,7 @@ import {
 import { api } from '@/services/api';
 import { useVendor } from '@/lib/oui';
 import type { LanClient, LanStatus, LanTraffic, UplinksStatus } from '@/types';
-import { BAND_NAMES, type RadiosStatus } from '@/pages/radios/model';
+import type { RadiosStatus } from '@/pages/radios/model';
 import Section from '@/components/ui/Section';
 import Badge from '@/components/ui/Badge';
 import Button from '@/components/ui/Button';
@@ -23,7 +23,7 @@ import { TextField } from '@/components/ui/Field';
 import { useCellular } from '@/hooks/useCellular';
 import DataTable from '@/components/DataTable';
 import ErrorState from '@/components/ErrorState';
-import { bytes, duration, portLabel } from '@/lib/format';
+import { bytes, duration } from '@/lib/format';
 import styles from '../Pages.module.css';
 import own from './Lan.module.css';
 
@@ -86,23 +86,18 @@ function VendorCell({ mac }: { mac: string }) {
   return <span className={own.name} title={vendor.name}>{vendor.name}</span>;
 }
 
-// How long a client stays listed after the gateway last heard from it,
-// unless it is configured: the same hour as Pulzr Cloud's Devices on LAN
-// (net-api gateway_lan.ACTIVE_SECONDS).
-const ACTIVE_SECONDS = 3600;
-
 const SHOW = [
   { value: 'active', label: 'Active' },
   { value: 'all', label: 'All' },
 ] as const;
 
-/** Heard from within the hour (online, on the bridge, learned from its ARP),
- *  or configured, which stays while off: reserved, or an exposed port's
- *  target. */
-function listed(c: LanClient, exposed: Set<string>, now: number): boolean {
-  if (c.online || c.port || c.learned) return true;
-  if (c.lastSeen != null && now - c.lastSeen < ACTIVE_SECONDS) return true;
-  return !!c.reserved || exposed.has(c.ip ?? '') || exposed.has(c.reserved ?? '');
+/** Listed as a router lists them, the rule Pulzr Cloud's Clients uses too
+ *  (@pulzr/ui clientActive, net-api gateway_lan.listed): heard within the
+ *  hour, whatever is configured for it, unless somebody ignored it since.
+ *  On the bridge or learned off ARP is heard now. A reservation or a forward
+ *  stays on its own page; All shows the client again. */
+function listed(c: LanClient, station: boolean, now: number): boolean {
+  return clientActive({ online: c.online || station || !!c.port || !!c.learned, lastSeen: c.lastSeen, ignoredAt: c.ignoredAt }, now);
 }
 
 /** pulzr-lan's state, which the LAN, Tunnels and Port Forwarding pages all
@@ -137,6 +132,19 @@ export default function Clients({ lan: hasLan, radios }: { lan: boolean; radios:
   const setPolicy = policy.mutate;
   const policyPending = policy.isPending;
 
+  const ignore = useMutation({
+    mutationFn: (mac: string) => api.post('/lan/ignore', { mac }),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: ['lan'] }),
+  });
+  // Ignore is for one that is gone: one online would be back at its next
+  // packet, so it is not offered.
+  const menu = useContextMenu<Row>((r) => [
+    ...(hasLan && r.client ? [{ label: r.client.reserved ? 'Edit Reservation…' : 'Reserve…', icon: Pencil, onSelect: () => setEditing(r.client) }] : []),
+    ...(hasLan && r.client && !r.online ? [{ label: 'Ignore', icon: EyeOff, onSelect: () => ignore.mutate(r.mac) }] : []),
+    ...(r.client?.ip ? [copyItem('Address', r.client.ip)] : []),
+    copyItem('MAC', r.mac),
+  ]);
+
   const rows = useMemo<Row[]>(() => {
     const now = Math.floor(Date.now() / 1000);
     // Each AP interface's network and band, and its stations by MAC.
@@ -145,7 +153,7 @@ export default function Clients({ lan: hasLan, radios }: { lan: boolean; radios:
     for (const radio of radios?.radios ?? []) {
       for (const iface of radio.interfaces) {
         if (iface.role !== 'ap' || !iface.ifname) continue;
-        const on = `${iface.ssid ?? iface.ifname} · ${BAND_NAMES[radio.band] ?? radio.band}`;
+        const on = `${iface.ssid ?? iface.ifname} · ${bandName(radio.band)}`;
         apOf.set(iface.ifname, on);
         for (const c of iface.clients ?? []) {
           stations.set(c.mac.toLowerCase(), {
@@ -154,17 +162,16 @@ export default function Clients({ lan: hasLan, radios }: { lan: boolean; radios:
         }
       }
     }
-    const exposed = new Set((lan.data?.exposed ?? []).map((e) => e.ip));
     const out = new Map<string, Row>();
     for (const c of lan.data?.clients ?? []) {
       const mac = c.mac.toLowerCase();
       const station = stations.get(mac);
-      if (show === 'active' && !station && !listed(c, exposed, now)) continue;
+      if (show === 'active' && !listed(c, Boolean(station), now)) continue;
       const ap = station?.on ?? (c.port ? apOf.get(c.port) : undefined);
       out.set(mac, {
         mac,
         client: c,
-        on: ap ?? (c.port ? portLabel(c.port) : null),
+        on: ap ?? (c.port ? portName(c.port) : null),
         wifi: Boolean(ap),
         signal: station?.signal ?? null,
         online: c.online || Boolean(station),
@@ -271,8 +278,8 @@ export default function Clients({ lan: hasLan, radios }: { lan: boolean; radios:
           );
         },
       }),
-      // Online is a client answering ARP or associated now; otherwise its
-      // last DHCP contact.
+      // Online is a client the neighbor table holds as present or associated
+      // now; otherwise when it was last heard, by DHCP or on the LAN.
       column.accessor((r) => (r.online ? Number.MAX_SAFE_INTEGER : (r.lastSeen ?? 0)), {
         id: 'seen',
         header: 'Seen',
@@ -326,9 +333,12 @@ export default function Clients({ lan: hasLan, radios }: { lan: boolean; radios:
     >
       {lan.isError && <ErrorState error={lan.error} onRetry={lan.refetch} />}
       {policy.isError && <Notice tone="error">{(policy.error as Error).message}</Notice>}
+      {ignore.isError && <Notice tone="error">{(ignore.error as Error).message}</Notice>}
       {/* The fixed columns and room for a name: narrower scrolls. */}
       <DataTable table={table} fill="name" minWidth={cellularShown && hasLan ? 1140 : 1060}
-                 cellClassName={(id) => (id === 'reserve' ? own.reserve : own.cell)} />
+                 cellClassName={(id) => (id === 'reserve' ? own.reserve : own.cell)}
+                 rowProps={(row) => menu.bind(row.original)} />
+      {menu.menu}
       {editing && <ReserveDialog client={editing} cellular={cellularShown} onClose={() => setEditing(null)} />}
     </Section>
   );

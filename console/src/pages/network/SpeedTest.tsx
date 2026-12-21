@@ -13,7 +13,7 @@ import DataTable from '@/components/DataTable';
 import TimeChart, { Legend, type Series } from '@/components/TimeChart';
 import Spinner from '@/components/ui/Spinner';
 import ErrorState from '@/components/ErrorState';
-import { uplinkName } from '@/lib/format';
+import { useUplinkNames, type UplinkNamer } from '@/lib/names';
 import styles from '../Pages.module.css';
 import own from './SpeedTest.module.css';
 
@@ -32,7 +32,7 @@ const SCHEDULES = [
 const COLORS = ['var(--chart-down)', 'var(--chart-1)', 'var(--text-tertiary)'];
 const TUNNEL_COLOR = 'var(--chart-up)';
 
-const name = (r: SpeedResult) => (r.test === 'tunnel' ? 'Tunnel' : uplinkName(r.iface ?? '', r.device));
+const named = (uplink: UplinkNamer) => (r: SpeedResult) => (r.test === 'tunnel' ? 'Tunnel' : uplink(r.iface ?? '', r.device));
 const mbps = (v: number | null | undefined) => (v == null ? '—' : `${v >= 100 ? v.toFixed(0) : v.toFixed(1)} Mb/s`);
 const when = (t: number) => new Date(t * 1000).toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
 
@@ -40,6 +40,8 @@ const column = createColumnHelper<SpeedResult>();
 
 export default function SpeedTest() {
   const queryClient = useQueryClient();
+  const uplink = useUplinkNames();
+  const name = useMemo(() => named(uplink), [uplink]);
   const status = useQuery({
     queryKey: ['speedtest'],
     queryFn: () => api.get<SpeedtestStatus>('/speedtest/status'),
@@ -59,7 +61,7 @@ export default function SpeedTest() {
     const by = new Map<string, SpeedResult>();
     for (const r of history) by.set(r.test === 'tunnel' ? 'tunnel' : `direct:${r.iface}`, r);
     return [...by.values()].sort((a, b) => (a.test === b.test ? name(a).localeCompare(name(b)) : a.test === 'direct' ? -1 : 1));
-  }, [history]);
+  }, [history, name]);
 
   // One point per run: a run's tests land within a few minutes of each other.
   const chart = useMemo(() => {
@@ -84,7 +86,7 @@ export default function SpeedTest() {
       download: series((r) => r.downloadMbps),
       upload: series((r) => r.uploadMbps),
     };
-  }, [history]);
+  }, [history, name]);
 
   const columns = useMemo(() => [
     column.accessor('at', { header: 'When', size: 150, cell: (info) => when(info.getValue()) }),
@@ -101,7 +103,7 @@ export default function SpeedTest() {
         return r.test === 'tunnel' ? 'Pulzr Cloud' : r.server ?? '—';
       },
     }),
-  ], []);
+  ], [name]);
 
   const rows = useMemo(() => [...history].reverse(), [history]);
   const table = useReactTable({ data: rows, columns, getRowId: (r, i) => `${r.at}-${i}`, getCoreRowModel: getCoreRowModel() });
@@ -168,9 +170,11 @@ export default function SpeedTest() {
 
 /** One test's latest result: down and up large, ping and where small. */
 function Result({ result: r }: { result: SpeedResult }) {
+  const uplink = useUplinkNames();
+  const name = named(uplink);
   const Icon = r.test === 'tunnel' ? ArrowDownUp : Gauge;
   const where = r.test === 'tunnel'
-    ? `over ${uplinkName(r.iface ?? (r.via === 'wifi' ? 'wwifi' : 'wan'), r.device)}`
+    ? `over ${uplink(r.iface ?? (r.via === 'wifi' ? 'wwifi' : 'wan'), r.device)}`
     : r.server;
   return (
     <div className={own.tile}>
@@ -212,6 +216,7 @@ function Figure({ icon: Icon, label, value, tone }: {
 
 /** Each result's down and up as bars on one scale. */
 function Compare({ results }: { results: SpeedResult[] }) {
+  const name = named(useUplinkNames());
   const top = Math.max(1, ...results.flatMap((r) => [r.downloadMbps ?? 0, r.uploadMbps ?? 0]));
   return (
     <div className={own.compare}>

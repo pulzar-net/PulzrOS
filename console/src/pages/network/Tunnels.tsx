@@ -3,7 +3,7 @@ import { Pencil, Plus, Waypoints } from 'lucide-react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { createColumnHelper, getCoreRowModel, useReactTable } from '@tanstack/react-table';
 import {
-  CopyHint, copyItem, Dialog, IconHint, removeItem, SettingsCard, SettingsList, SettingsRow, StatusDot, useContextMenu,
+  CopyHint, copyItem, Dialog, IconHint, portName, removeItem, SettingsCard, SettingsList, SettingsRow, StatusDot, useContextMenu,
 } from '@pulzr/ui';
 import { api } from '@/services/api';
 import type { LanClient, LanStatus, LanTunnel } from '@/types';
@@ -14,7 +14,7 @@ import { TextField } from '@/components/ui/Field';
 import DataTable from '@/components/DataTable';
 import Spinner from '@/components/ui/Spinner';
 import ErrorState from '@/components/ErrorState';
-import { bytes, duration, portLabel } from '@/lib/format';
+import { bytes, duration } from '@/lib/format';
 import { ipOrder, useLanStatus } from './Lan';
 import own from './Tunnels.module.css';
 
@@ -421,7 +421,7 @@ function DevicePicker({ pinned, selected, onChange }: {
     pick.accessor('name', { header: 'Name', cell: (info) => <span className={own.name}>{info.getValue() || '—'}</span> }),
     pick.accessor('ip', { header: 'Address', size: 130, cell: (info) => <span className="mono">{info.getValue()}</span> }),
     pick.accessor('mac', { header: 'MAC', size: 140, cell: (info) => <span className="mono">{info.getValue() ?? '—'}</span> }),
-    pick.accessor('port', { header: 'Port', size: 72, cell: (info) => (info.getValue() ? portLabel(info.getValue()!) : '—') }),
+    pick.accessor('port', { header: 'Port', size: 72, cell: (info) => (info.getValue() ? portName(info.getValue()!) : '—') }),
   ];
   const table = useReactTable({ data: rows, columns, getRowId: (r) => r.ip, getCoreRowModel: getCoreRowModel() });
 

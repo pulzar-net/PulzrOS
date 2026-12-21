@@ -16,7 +16,8 @@ import Spinner from '@/components/ui/Spinner';
 import ErrorState from '@/components/ErrorState';
 import ApplyChangeNotice from '@/components/ApplyChangeNotice';
 import { useApplyChange, type Pending } from '@/hooks/useApplyChange';
-import { duration, uplinkName } from '@/lib/format';
+import { duration } from '@/lib/format';
+import { useUplinkNames } from '@/lib/names';
 import { ipOrder } from './Lan';
 import own from './Dns.module.css';
 
@@ -255,6 +256,7 @@ function RebindDialog({ state, onClose, onApplied }: { state: DnsStatus; onClose
 }
 
 function Ddns({ ddns, onEdit }: { ddns: DdnsStatus; onEdit: () => void }) {
+  const uplinkName = useUplinkNames();
   const now = Math.floor(Date.now() / 1000);
   return (
     <SettingsCard title="Dynamic DNS" icon={RefreshCw}
@@ -288,6 +290,7 @@ const SWITCH = [
 ] as const;
 
 function DdnsDialog({ ddns, onClose, onApplied }: { ddns: DdnsStatus; onClose: () => void; onApplied: () => void }) {
+  const uplinkName = useUplinkNames();
   const [on, setOn] = useState<'on' | 'off'>(ddns.enabled ? 'on' : 'off');
   const [name, setName] = useState(ddns.name ?? '');
   const [zone, setZone] = useState(ddns.zone ?? '');

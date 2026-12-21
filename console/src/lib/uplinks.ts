@@ -12,7 +12,9 @@ import type {
 } from '@/types';
 import type { Tone } from '@/components/ui/Badge';
 import type { RadiosStatus } from '@/pages/radios/model';
-import { modemKind, portLabel, uplinkName } from '@/lib/format';
+import { linkRate, portName } from '@pulzr/ui';
+import { modemKind } from '@/lib/format';
+import { uplinkNamer } from '@/lib/names';
 
 /**
  * Every backhaul connection as one row each, for Overview's Uplinks card and
@@ -78,11 +80,6 @@ const KIND_ICONS: Record<Uplink['kind'], LucideIcon> = {
   'usb-cellular': Signal,
 };
 
-export function linkSpeed(mbps: number | null | undefined) {
-  if (!mbps) return null;
-  return mbps >= 1000 ? `${mbps / 1000} Gb/s` : `${mbps} Mb/s`;
-}
-
 function pageFor(kind: Uplink['kind'], iface: string) {
   // The first WiFi uplink is the WiFi page's; a second radio's is joined and
   // removed on the Network page.
@@ -123,7 +120,7 @@ function wiredPort(ports: PortsStatus | undefined, iface: string) {
 
 function wiredFacts(uplink: PortUplink | null | undefined, speed: number | null | undefined): Facts {
   return {
-    link: linkSpeed(speed),
+    link: linkRate(speed),
     signal: null,
     address: bare(uplink?.state.address),
     addressing: uplink ? (uplink.addressing.mode === 'static' ? 'Static' : 'DHCP') : null,
@@ -168,6 +165,7 @@ export function uplinkRows(
   const { paths, order, ports, network } = sources;
   const withCellular = sources.cellular !== false;
   if (order) {
+    const uplinkName = uplinkNamer(order, sources.radios);
     const byIface = new Map(order.uplinks.map((u) => [u.iface, u]));
     const ordered = [
       ...order.order.map((iface) => byIface.get(iface)).filter((u): u is Uplink => !!u),
@@ -181,7 +179,7 @@ export function uplinkRows(
         const wired = wiredPort(ports, u.iface);
         if (wired) facts = wiredFacts(wired.uplink, wired.port.link.up ? wired.port.link.speed : null);
         else if (u.device && u.device === paths?.wired.device) {
-          facts = { ...NO_FACTS, link: linkSpeed(paths.wired.speed), address: bare(paths.wired.address) };
+          facts = { ...NO_FACTS, link: linkRate(paths.wired.speed), address: bare(paths.wired.address) };
         }
       }
       if (u.kind === 'wifi') facts = wifiFacts(sources, u.iface);
@@ -212,7 +210,7 @@ export function uplinkRows(
   const port = wired.iface ? wiredPort(ports, wired.iface) : null;
   rows.push({
     key: 'wired',
-    name: wired.device ? portLabel(wired.device) : 'Ethernet',
+    name: portName(wired.device),
     icon: EthernetPort,
     device: wired.device,
     active: carrying === 'wired',
@@ -221,7 +219,7 @@ export function uplinkRows(
     ...withFacts(port
       ? wiredFacts(port.uplink, wired.speed)
       : {
-          link: linkSpeed(wired.speed),
+          link: linkRate(wired.speed),
           signal: null,
           address: bare(wired.address),
           addressing: wired.proto === 'static' ? 'Static' : wired.proto === 'dhcp' ? 'DHCP' : null,

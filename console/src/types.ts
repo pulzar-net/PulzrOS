@@ -666,9 +666,14 @@ export interface LanClient {
   /** `parkeze` is the cloud's name for the Pulzr-only policy; it stays. */
   policy: 'parkeze' | 'internet';
   online: boolean;
-  /** Unix seconds; DHCP contact, kept across reboots. */
+  /** Unix seconds, kept across reboots. firstSeen is its first DHCP
+      contact; lastSeen the later of its last DHCP contact and the last time
+      the neighbor table held it present. */
   firstSeen: number | null;
   lastSeen: number | null;
+  /** Unix seconds: when somebody ignored it. Clients hides it until it is
+      heard from after that. */
+  ignoredAt?: number | null;
   leaseExpires?: number;
   traffic: LanTraffic;
   /** The LAN port it is behind, from the bridge's forwarding table. */

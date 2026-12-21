@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { Trash2 } from 'lucide-react';
+import { linkRate } from '@pulzr/ui';
 import type { LanClient, Port, PortRole, PortsLayout, PortsStatus } from '@/types';
 import Button from '@/components/ui/Button';
 import Dialog from '@/components/ui/Dialog';
@@ -22,11 +23,6 @@ import styles from './Ports.module.css';
 export type Draft = PortsLayout['ports'];
 type DraftPort = Draft[number];
 type VlanRole = Exclude<PortRole, 'none'>;
-
-export function speed(mbps: number | null | undefined) {
-  if (!mbps) return null;
-  return mbps >= 1000 ? `${mbps / 1000} Gb/s` : `${mbps} Mb/s`;
-}
 
 export const toDraft = (state: PortsStatus): Draft =>
   state.ports.map((p) => ({
@@ -155,7 +151,7 @@ function PortDetails({ port, clients, consoleAddress }: {
         <div>
           <div className={styles.heading}>Link</div>
           <FactList>
-            <Fact label="State" value={port.link.up ? (speed(port.link.speed) ?? 'Up') : 'No cable'} />
+            <Fact label="State" value={port.link.up ? (linkRate(port.link.speed) ?? 'Up') : 'No cable'} />
             <Fact label="MAC" value={port.link.mac} mono />
             {consoleAddress && <Fact label="Console" value={consoleAddress} mono />}
           </FactList>

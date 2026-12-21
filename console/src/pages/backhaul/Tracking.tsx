@@ -12,7 +12,7 @@ import Spinner from '@/components/ui/Spinner';
 import ErrorState from '@/components/ErrorState';
 import type { Pending, useApplyChange } from '@/hooks/useApplyChange';
 import { useCellular } from '@/hooks/useCellular';
-import { uplinkName } from '@/lib/format';
+import { useUplinkNames } from '@/lib/names';
 import pages from '../Pages.module.css';
 import styles from './Backhaul.module.css';
 
@@ -32,6 +32,7 @@ const SWITCH = [
 export default function Tracking({ change }: { change: ReturnType<typeof useApplyChange> }) {
   const queryClient = useQueryClient();
   const cellular = useCellular();
+  const uplinkName = useUplinkNames();
   const status = useQuery({
     queryKey: ['uplinks'],
     queryFn: () => api.get<UplinksStatus>('/uplinks/status'),
