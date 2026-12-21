@@ -367,6 +367,9 @@ dispatch() {
             out="$(lan announce answer "$(field mac)" "$(field answer)")" || { echo "${out}"; return 1; } ;;
         lan-policy)
             out="$(lan policy "$(field mac)" "$(field policy)")" || { echo "${out}"; return 1; } ;;
+        # Off the client lists until it is heard from again (pulzr-lan ignore).
+        lan-ignore)
+            out="$(lan ignore "$(field mac)")" || { echo "${out}"; return 1; } ;;
         # A reservation, or with no ip, the end of one.
         lan-reserve)
             name="$(field name)"
@@ -480,7 +483,7 @@ dispatch() {
 # 95-pulzr-push) and from pulzr-uplinks' own tracker, through --push-changed:
 # a burst of events is one job five seconds on, which sends only when the
 # document differs from the last one sent (pushed.<kind>, the signature). A
-# signal in dBm and a tracker's last look move every few seconds and are left
+# signal in dBm, a station's rate and a tracker's last look move every few seconds and are left
 # out of the comparison, so they are only as fresh as the last real change. On the response topic, unsolicited, with id "push": it is the one this
 # gateway may publish on besides its retained state, and anything that asks
 # requests drops an answer whose id it did not send. Tunnel and broker byte
@@ -497,9 +500,9 @@ push() {
 }
 
 # A document's signature for --push-changed, without the readings that move by
-# themselves: a station's signal, the tracker's last look.
+# themselves: a station's signal and rate, the tracker's last look.
 signature() {
-    printf '%s' "$1" | sed -E 's/"(signal|checkedAt)": *-?[0-9]+//g' | md5sum | cut -d' ' -f1
+    printf '%s' "$1" | sed -E 's/"(signal|rate|checkedAt)": *-?[0-9]+//g' | md5sum | cut -d' ' -f1
 }
 
 # Push each kind named only if it changed since the last push, five seconds

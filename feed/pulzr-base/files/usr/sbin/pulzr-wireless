@@ -14,8 +14,8 @@
 //
 // The MQTT agent pushes it when it changes (pulzr-mqtt-agent --push-changed
 // wireless): a station or an AP coming up or going down, a lease changing
-// hands. The signal is carried and left out of that comparison, as it moves
-// every second.
+// hands. The signal and the station's rate are carried and left out of that
+// comparison, as they move every second.
 //
 // No key ever: the configuration's `key` is not read.
 
@@ -82,6 +82,9 @@ let status = () => {
                     out.clients = length(ubus('iwinfo', 'assoclist', { device: ifname })?.results ?? []);
                 } else {
                     out.signal = info.signal ?? null;
+                    // The rate it joined at, Mb/s: the link speed beside
+                    // its state on both consoles. iwinfo says kbit/s.
+                    out.rate = info.bitrate ? int(info.bitrate / 1000) : null;
                     out.ssid ??= info.ssid ?? null;
                 }
                 // An AP's address is the gateway's on the network it serves;

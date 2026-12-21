@@ -15,7 +15,7 @@
 let _m_util = loadfile('/usr/share/pulzr/console/lib/util.uc', { raw_mode: true })();
 
 // ucode does not hoist function declarations; see util.uc.
-let lan, status, setPolicy, reserve, setCellular, expose, tunnel;
+let lan, status, setPolicy, reserve, ignore, setCellular, expose, tunnel;
 
 let runJson = _m_util.runJson;
 
@@ -53,6 +53,15 @@ reserve = function(req) {
     const args = ['reserve', mac, req.ip];
     if (req.name) push(args, req.name);
     return lan(args);
+};
+
+// Hides a client that is gone for good from Clients until it is heard again,
+// here and in Pulzr Cloud (its report's ignoredAt), as lan-ignore does over
+// MQTT. Listing is @pulzr/ui clientActive in both consoles.
+ignore = function(req) {
+    const mac = req.mac ?? '';
+    if (!match(mac, MAC)) return { error: 'A MAC address, like 00:11:22:33:44:55.' };
+    return lan(['ignore', mac]);
 };
 
 // allow with no ports is the default; allow with ports blocks those on
@@ -99,4 +108,4 @@ tunnel = function(req) {
     return lan(args);
 };
 
-return { expose, reserve, setCellular, setPolicy, status, tunnel };
+return { expose, ignore, reserve, setCellular, setPolicy, status, tunnel };

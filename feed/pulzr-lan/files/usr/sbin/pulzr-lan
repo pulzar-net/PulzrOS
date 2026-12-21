@@ -875,15 +875,56 @@ let leases = () => {
     return out;
 };
 
-// Who is answering right now: a complete ARP entry on the bridge.
+// Who is answering now: a neighbour the kernel has confirmed in the last
+// CONFIRMED_ONLINE seconds. Not "a complete ARP entry": /proc/net/arp flags a
+// STALE entry complete too, and below gc_thresh1 (128 entries, any small
+// LAN) the kernel never collects one, so a phone that left in November read
+// online until the gateway rebooted (Campo's, 21 Dec 2026). A client with
+// traffic through the gateway is confirmed every few seconds; one silent for
+// five minutes is not online, as a router's client list would say. The scan
+// every fifteen minutes reconfirms a quiet one that is still there.
+const CONFIRMED_ONLINE = 300;
+const PRESENT = ['REACHABLE', 'DELAY', 'PROBE', 'PERMANENT', 'NOARP'];
+
 let online = () => {
     let out = {}, dev = bridge();
+    let table = captureJson(['ip', '-j', '-s', '-4', 'neigh', 'show', 'dev', dev]);
+    if (type(table) == 'array') {
+        for (let n in table) {
+            let mac = normalMac(n.lladdr), state = n.state ?? [];
+            if (!mac || !n.dst) continue;
+            let confirmed = type(n.confirmed) == 'int' ? n.confirmed : null;
+            if (length(filter(state, (x) => x in PRESENT))
+                || ('STALE' in state && confirmed != null && confirmed <= CONFIRMED_ONLINE))
+                out[mac] = n.dst;
+        }
+        return out;
+    }
+    // No iproute2 answer: the kernel's table, complete entries only.
     for (let line in split(fs.readfile(ARP) ?? '', '\n')) {
         let f = split(trim(line), /\s+/);
         if (length(f) >= 6 && f[5] == dev && f[2] == '0x2')
             out[normalMac(f[3])] = f[0];
     }
     return out;
+};
+
+// When each client was last online, in RAM: the seen file holds DHCP
+// contacts only (it is on flash, written per lease), so without this a client
+// that left was reported last seen at its last lease renewal, earlier than
+// the minutes it was online after, and Pulzr Cloud kept the later `online`.
+const PRESENCE = SCAN_DIR + '/lan-presence.json';
+
+let presence = (now, at) => {
+    let was = {};
+    try { was = json(fs.readfile(PRESENCE) ?? '{}') ?? {}; } catch (e) { was = {}; }
+    if (length(now)) {
+        for (let mac in keys(now)) was[mac] = at;
+        fs.mkdir(SCAN_DIR);
+        fs.writefile(PRESENCE + '.tmp', sprintf('%J', was));
+        fs.rename(PRESENCE + '.tmp', PRESENCE);
+    }
+    return was;
 };
 
 // The port each client is behind, from the bridge's own forwarding table.
@@ -1222,17 +1263,22 @@ let status = () => {
         c.cellularBlock = filter(s.cellular_block ?? [], (t) => blockEntry(t));
     });
     let seen = readSeen(), now = online(), at = time();
+    let heard = presence(now, at);
     for (let mac in keys(seen)) {
-        if (at - (seen[mac].last ?? 0) > SEEN_KEEP && !clients[mac]) continue;
+        if (at - ((heard[mac] ?? 0) > (seen[mac].last ?? 0) ? heard[mac] : (seen[mac].last ?? 0)) > SEEN_KEEP && !clients[mac]) continue;
         let c = client(mac);
         c.firstSeen = seen[mac].first;
         c.lastSeen = seen[mac].last;
+        // Ignored from a console (`ignore`): hidden until heard after it.
+        if (seen[mac].ignored) c.ignoredAt = seen[mac].ignored;
     }
+    for (let mac in keys(clients))
+        if (heard[mac] && heard[mac] > (clients[mac].lastSeen ?? 0)) clients[mac].lastSeen = heard[mac];
     for (let mac in keys(now)) {
         let c = client(mac);
         c.online = true;
         c.ip ??= now[mac];
-        c.lastSeen = time();
+        c.lastSeen = at;
     }
 
     // On the wire but never in DHCP or ARP: a camera with a static address
@@ -1553,6 +1599,20 @@ let commands = {
     },
 
     status: () => printf('%J\n', status()),
+
+    // Off both consoles' client lists until it is heard from again, as a
+    // router forgets a client: the list already drops one an hour after it
+    // was last heard (CLIENT_ACTIVE_SECONDS in @pulzr/ui), and this is the
+    // same, now. Kept in the seen file so a reboot does not bring it back.
+    ignore: (mac) => {
+        mac = normalMac(mac) ?? die('a MAC address, like 00:11:22:33:44:55', 2);
+        let seen = readSeen(), at = time();
+        seen[mac] ??= {};
+        seen[mac].ignored = at;
+        writeSeen(seen);
+        log(sprintf('%s ignored', mac));
+        printf('%J\n', { mac, ignoredAt: at });
+    },
 
     policy: (mac, policy) => {
         mac = normalMac(mac) ?? die('a MAC address, like 00:11:22:33:44:55', 2);

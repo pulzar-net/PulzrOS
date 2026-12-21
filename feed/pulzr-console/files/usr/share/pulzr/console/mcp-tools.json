@@ -272,6 +272,19 @@
    }
   },
   {
+   "name": "ignore_lan_client",
+   "route": "POST /api/lan/ignore",
+   "description": "Hide a LAN device that is gone from Clients until it is heard again (mac)",
+   "kind": "write",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "mac": {}
+    },
+    "additionalProperties": false
+   }
+  },
+  {
    "name": "install_addon",
    "route": "POST /api/system/addons",
    "description": "Install an offered add-on package",

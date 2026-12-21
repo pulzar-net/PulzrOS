@@ -143,6 +143,7 @@ const ACTIONS = {
     setLanReserve: (req, s) => audited('lan.reserve',
         { by: s.subject, mac: req.mac, ip: req.ip || null, name: req.name || null },
         lan.reserve(req)),
+    setLanIgnore: (req, s) => audited('lan.ignore', { by: s.subject, mac: req.mac }, lan.ignore(req)),
     setLanCellular: (req, s) => audited('lan.cellular',
         { by: s.subject, mac: req.mac, mode: req.mode, blocks: req.blocks ?? [] },
         lan.setCellular(req)),

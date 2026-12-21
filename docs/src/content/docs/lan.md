@@ -146,6 +146,7 @@ Over MQTT (`parkeze/gateway/<eui>/mgmt/request`, see `pulzr-mqtt-agent`):
 |---|---|---|
 | `lan` | | the status below |
 | `lan-policy` | `mac`, `policy` | `{mac, policy}` |
+| `lan-ignore` | `mac` | `{mac, ignoredAt}` |
 | `lan-reserve` | `mac`, `ip`, optional `name`; no `ip` releases it | `{mac, ip, name}` |
 | `lan-forward` | `ip`, `port`, `seconds` | `{port, ip, dport, expires}` |
 | `lan-unforward` | `port` | `{port, closed}` |
@@ -202,14 +203,23 @@ to stay under the agent's 8KB answer.
   hardware table too, which on the GL-SFT1200 takes six seconds a port under
   RTNL. Null until the client has sent something through the bridge, and
   again once the bridge ages it out, five minutes after its last frame.
-- `firstSeen` and `lastSeen` are DHCP contact, kept across reboots and
-  upgrades. A device answering ARP right now is `online`, and its `lastSeen`
-  is now. A client with no contact for a week is forgotten (`SEEN_KEEP`),
+- `online` is a neighbour the kernel confirmed in the last five minutes
+  (`ip -s neigh`: reachable, or stale and confirmed within 300 s). Not a
+  complete ARP entry: a STALE entry is flagged complete too, and on a LAN
+  under 128 neighbours the kernel never collects one, so a phone that left
+  read online until a reboot.
+- `firstSeen` is the first DHCP contact. `lastSeen` is the later of the last
+  DHCP contact and the last time the client was online (kept in RAM,
+  `/var/run/pulzr/lan-presence.json`), so it never goes back when a client
+  leaves. A client with no contact for a week is forgotten (`SEEN_KEEP`),
   unless it is reserved; Pulzr Cloud keeps its own record of it.
-- The Network page lists clients heard from in the last hour (online, on the
-  bridge, learned from their ARP) and configured ones, which stay while off:
-  reserved, or an exposed port's target. **All** shows the rest. Pulzr
-  Cloud's Devices on LAN uses the same hour.
+- `ignoredAt` is when a console ignored it (`pulzr-lan ignore <mac>`, op
+  `lan-ignore`).
+- Both consoles list a client as a router does (`clientActive` in
+  @pulzr/ui): heard from in the last hour (online, on the bridge, learned
+  from its ARP), unless it was ignored and not heard since. A reservation or
+  an exposed port does not keep one that left on the list; **All** shows
+  the rest.
 - `traffic` is per uplink, by the netifd interface that carried it (`wan`,
   `wan_<port>`, `wwifi`, `wwan`, `usbwan`), and `tunnel` for a forward's
   traffic. The console's Cellular column is `wwan` and `usbwan` together.

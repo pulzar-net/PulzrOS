@@ -679,6 +679,10 @@ const ROUTES = {
         const result = actions.setLanExpose(req, s);
         return result.error ? error(400, result.error) : respond(200, result);
     },
+    'POST /api/lan/ignore':  (env, req, s) => {
+        const result = actions.setLanIgnore(req, s);
+        return result.error ? error(400, result.error) : respond(200, result);
+    },
     'POST /api/lan/policy':  (env, req, s) => {
         const result = actions.setLanPolicy(req, s);
         return result.error ? error(400, result.error) : respond(200, result);
