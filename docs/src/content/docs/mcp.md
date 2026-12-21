@@ -60,9 +60,6 @@ The device tools:
 | `capture_start`, `capture_stop`, `captures`, `capture_read`, `capture_pcap`, `capture_delete` | tcpdump on the LAN by device, port and protocol, up to 600 s and 10,000 packets, one at a time, and never more than a quarter of the memory free when it starts (none below 16 MB, so a firmware update keeps its room); read as text or taken as a pcap |
 | `shell` | A command in the root shell, up to 120 s, where the gateway gives one |
 
-**Network > Captures** in the console starts, reads and downloads the same
-captures.
-
 ## Bringing a device into Pulzr
 
 The server carries a skill, `pulzros://skills/device-onboarding` (an MCP
