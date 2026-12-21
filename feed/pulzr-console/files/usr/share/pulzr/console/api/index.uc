@@ -607,6 +607,11 @@ const ROUTES = {
         const result = apply.guard(APPLY_WINDOW, s, () => actions.setRadioAp(req, s), named('Access point', req.ssid));
         return result.error ? error(400, result.error) : respond(200, result);
     },
+    // Not a network change: nothing on the gateway moves, so no window.
+    'POST /api/radios/ap/save':   (env, req, s) => {
+        const result = actions.saveRadioAp(req, s);
+        return result.error ? error(400, result.error) : respond(200, result);
+    },
     'POST /api/radios/ap/remove': (env, req, s) => {
         const result = apply.guard(APPLY_WINDOW, s, () => actions.removeRadioAp(req, s), 'Access point removed');
         return result.error ? error(400, result.error) : respond(200, result);

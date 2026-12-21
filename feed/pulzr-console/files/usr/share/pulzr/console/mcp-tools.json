@@ -771,6 +771,19 @@
    }
   },
   {
+   "name": "save_access_point_network",
+   "route": "POST /api/radios/ap/save",
+   "description": "Keep an access point's network in the organization's Wi-Fi networks (ssid)",
+   "kind": "write",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "ssid": {}
+    },
+    "additionalProperties": false
+   }
+  },
+  {
    "name": "scan_device_ports",
    "route": "POST /api/lan/ports",
    "description": "Which TCP ports a device on the LAN accepts, with the first thing each says. Without ports, the ones devices are usually on (web, RTSP, MQTT, Tuya 6668, ONVIF)",

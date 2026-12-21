@@ -11,7 +11,7 @@ import type {
   UplinksStatus,
 } from '@/types';
 import type { Tone } from '@/components/ui/Badge';
-import type { RadiosStatus } from '@/pages/radios/model';
+import type { RadiosStatus } from '@pulzr/ui/wifi';
 import { linkRate, portName } from '@pulzr/ui';
 import { modemKind } from '@/lib/format';
 import { uplinkNamer } from '@/lib/names';

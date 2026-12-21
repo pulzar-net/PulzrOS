@@ -23,43 +23,30 @@ Internet ── WAN        (No cable)                   ── gateway ── LA
 
 A WiFi card and its line are in its band's colour (2.4 GHz amber, 5 GHz indigo, 6 GHz violet). A port opens its role and VLANs; a WiFi card opens its radio's settings.
 
-## The WiFi uplink
-
-Below the client list, the network the uplink is on, with its band, channel, signal and address:
-
-- **Disconnect** leaves it and keeps it saved (`POST /api/access/wifi/forget` with `keep`). Nothing rejoins it on its own: roaming needs a station. **Join** with its name then puts it back without the password.
-- **Change Network** scans, lists what is in range, and joins the one picked with the password typed (the join wizard, as on Network > WiFi).
-- **Sign In** while the network wants a sign-in page or answers nothing.
-
 ## Each radio
 
-Below the uplink there is one card per radio. Each card shows:
+Below the client list there is one card per radio, drawn by `@pulzr/ui`'s `Radios`, the same part Pulzr Cloud's Wi-Fi page draws (there a change is staged for its Apply bar; here it is made at once, with the page's undo). Each radio does one job, chosen by the switch at the top of its card:
 
-- the band, channel, width and transmit power;
-- the chip, as iwinfo names it;
-- every interface on the radio, with its role.
+- **Access Point:** it hosts networks. **Add Network** (the plus) adds one.
+- **Uplink:** it joins one. Switching a radio that hosts networks to Uplink is refused until they are removed; switching a joined radio to Access Point takes its station off in the same change as the new access point, so one undo brings the uplink back.
+
+The card's head shows the band, channel, width, transmit power and chip, its state, and **Settings** (the sliders). Under it, every interface on the radio with its role:
 
 | Role | What it is | Changed from |
 |---|---|---|
-| Uplink | the WiFi uplink's station (`pulzr_sta`) | Network > WiFi |
-| Uplink | a second radio's WiFi uplink (`pulzr_sta2`, interface `wwifi2`) | this page: **Use for Uplink**, remove |
-| Access point | an SSID onto a LAN-side network (`pulzr_ap_<n>`) | this page: edit, remove |
+| Uplink | the WiFi uplink's station (`pulzr_sta`) | **Change Network**, **Disconnect** on its row; saved networks on Network > WiFi |
+| Uplink | a second radio's WiFi uplink (`pulzr_sta2`, interface `wwifi2`) | **Change Network**, **Disconnect** on its row |
+| Access point | an SSID onto a LAN-side network (`pulzr_ap_<n>`) | **Edit**, **Remove** on its row |
 | Setup network | the setup AP (`pulzr_setup_ap`, `pulzr-ap`) | Setup Access Point, on Network > WiFi |
 | Mesh, monitor, client | anything made by hand | shown only |
 
+An uplink's row shows its network, signal and address; **Sign In** while the network wants a sign-in page or answers nothing. **Disconnect** on the first uplink leaves its network and keeps it saved (`POST /api/access/wifi/forget` with `keep`): nothing rejoins it on its own, since roaming needs a station. **Change Network** scans that radio, lists what is in range, and joins the one picked (the join wizard, as on Network > WiFi).
+
 An access point's row opens to its clients: MAC address, maker (looked up only while the uplink in use is not metered, as in the client list), signal and rate.
-
-**Settings** on a radio sets:
-
-- **Radio on or off.**
-- **Channel:** automatic, or one the radio allows in this country. A channel that cannot carry the chosen width cannot be picked. DFS channels are marked.
-- **Width:** 20, 40, 80 or 160 MHz, as far as the radio and band go. Wider widths use the radio's newest standard (HE, else VHT, else HT).
-- **Transmit power:** maximum, or a fixed dBm up to the channel's limit.
-- **Country:** set on every radio at once. Linux has one regulatory domain, however many radios there are.
 
 ## Access points
 
-**Add Access Point** asks for:
+**Add Network** asks for:
 
 - a name;
 - the security: WPA2, WPA2/WPA3, WPA3 or open (the WPA3 options appear only when the gateway's wpad supports SAE);
@@ -74,17 +61,19 @@ An open access point puts the LAN in reach of anybody in range: the PLC, the cam
 
 When you edit an access point, a blank passphrase keeps the current one. The gateway never sends a passphrase back to the console.
 
+**Save to Organization** (on by default) keeps the network in the organization's Wi-Fi networks on Pulzr Cloud, one row per SSID with its key sealed there (`POST /api/radios/ap/save`). The gateway queues it, and once it is adopted sends it marked `hosted`, its key read from the access point: Pulzr Cloud keeps it granted to no gateway, so this one never joins its own network as an uplink. Grant it to other gateways from the Wi-Fi networks page there.
+
 ## Repeater
 
-A repeater is a network joined on one radio and another broadcast on a different radio. Join the site's network (Network > WiFi, or **Use for Uplink** on a radio), then **Add Access Point** on a radio that is not joined to anything. There is no separate repeater button.
+A repeater is a network joined on one radio and another broadcast on a different radio. Join the site's network (Network > WiFi, or **Uplink** on a radio's switch), then **Add Network** on a radio set to **Access Point**. There is no separate repeater button.
 
-### Switch to Access Point
+### A joined radio to Access Point
 
-A radio carrying a WiFi uplink offers **Switch to Access Point** instead of **Add Access Point**. It asks what an access point does, and then takes the uplink's station off that radio and writes the access point in one change (`POST /api/radios/ap` with `replace`), so one undo brings the uplink back. As two changes, the first would cut off a gateway whose only way home is that WiFi before the second was asked for. The network stays saved. The station goes to the back of the uplink order first, so the traffic is on whatever is next before it lets go. On a two-radio router, 2.4 GHz for the uplink usually reaches further, and 5 GHz for the access point gives its clients more throughput.
+Setting a radio that carries a WiFi uplink to **Access Point** asks what the access point does, and then takes the uplink's station off that radio and writes the access point in one change (`POST /api/radios/ap` with `replace`), so one undo brings the uplink back. As two changes, the first would cut off a gateway whose only way home is that WiFi before the second was asked for. The network stays saved. The station goes to the back of the uplink order first, so the traffic is on whatever is next before it lets go. On a two-radio router, 2.4 GHz for the uplink usually reaches further, and 5 GHz for the access point gives its clients more throughput.
 
 ### Another radio as the uplink
 
-**Use for Uplink** on a radio with no station joins that radio as a second WiFi uplink, onto the network the uplink is on now or another one (**Another network** opens the join wizard for that radio). The network the uplink is on now is offered only when that radio hears it (`GET /api/radios/scan?radio=`). A site whose 5 GHz network has a name of its own gets "Charter is not heard on 5 GHz." and the join wizard, listing what the 5 GHz radio hears. Without a WiFi uplink yet, it opens the join wizard. The wizard for a chosen radio always lists that radio's scan. A rejoin from Network > WiFi, and a roam, keep the uplink on the radio it is on.
+Setting a radio with no station to **Uplink** joins that radio as a second WiFi uplink, onto the network the uplink is on now or another one (**Another network** opens the join wizard for that radio). The network the uplink is on now is offered only when that radio hears it (`GET /api/radios/scan?radio=`). A site whose 5 GHz network has a name of its own gets "Charter is not heard on 5 GHz." and the join wizard, listing what the 5 GHz radio hears. Without a WiFi uplink yet, it opens the join wizard. The wizard for a chosen radio always lists that radio's scan. A rejoin from Network > WiFi, and a roam, keep the uplink on the radio it is on.
 
 The old uplink keeps carrying the traffic until the new one is proven. This is make-before-break:
 
@@ -117,7 +106,7 @@ Every change on this page goes through `pulzr-apply`, the same window that prote
 
 1. The API arms the window, which keeps `/etc/config/wireless`, `network`, `firewall`, `dhcp` and `pulzr` as they were.
 2. The change is written, and the radios reload two seconds later, so the answer reaches the browser before the radio it is on goes down.
-3. The console confirms once it reaches the gateway again over a new connection, no sooner than 15 seconds after. A join (**Use for Uplink**, **Change Network**) is also kept by the gateway as soon as the new station's portal check says open.
+3. The console confirms once it reaches the gateway again over a new connection, no sooner than 15 seconds after. A join (**Uplink** on a radio's switch, **Change Network**) is also kept by the gateway as soon as the new station's portal check says open.
 4. If nothing confirms within 90 seconds (150 for a join), the old configuration comes back and the radios reload. A reboot inside the window undoes the change at boot. **Undo Now** puts it back at once.
 
 So a channel change that drops the laptop you are working from, or an uplink moved onto a radio that cannot reach the site's network, undoes itself.
@@ -130,6 +119,7 @@ So a channel change that drops the laptop you are working from, or an uplink mov
 | `POST /api/radios/radio` | `{radio, channel, width, txpower, country, enabled}` |
 | `POST /api/radios/ap` | `{id?, radio, ssid, security, key, network, hidden, isolate, enabled, allowOpen, replace?}`; `replace` takes the WiFi uplink off that radio in the same change |
 | `POST /api/radios/ap/remove` | `{id}` |
+| `POST /api/radios/ap/save` | `{ssid}`; keeps the network an access point here hosts in the organization's Wi-Fi networks, granted to no gateway, once the gateway is adopted |
 | `GET /api/radios/scan?radio=` | the networks that radio hears, as `GET /api/access/scan` answers |
 | `POST /api/radios/uplink` | a join (as `POST /api/access/wifi`) with `radio`; onto a radio with no station while another has one, a second uplink and a handover. `ap` still writes an access point with it (no page sends it now) |
 | `POST /api/radios/uplink/remove` | `{radio}`: the second WiFi uplink off that radio |

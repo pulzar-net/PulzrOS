@@ -4,7 +4,7 @@ import { useQuery } from '@tanstack/react-query';
 import { Network as NetworkIcon } from 'lucide-react';
 import { api } from '@/services/api';
 import type { PortsStatus, UplinksStatus } from '@/types';
-import type { RadiosStatus } from '@/pages/radios/model';
+import type { RadiosStatus } from '@pulzr/ui/wifi';
 import WifiSettings from '@/pages/radios/Radios';
 import Section from '@/components/ui/Section';
 import Button from '@/components/ui/Button';

@@ -12,7 +12,7 @@ import {
 import { api } from '@/services/api';
 import { useVendor } from '@/lib/oui';
 import type { LanClient, LanStatus, LanTraffic, UplinksStatus } from '@/types';
-import type { RadiosStatus } from '@/pages/radios/model';
+import type { RadiosStatus } from '@pulzr/ui/wifi';
 import Section from '@/components/ui/Section';
 import Badge from '@/components/ui/Badge';
 import Button from '@/components/ui/Button';

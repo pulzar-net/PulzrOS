@@ -31,7 +31,7 @@ if (cmd == 'pending') {
     let now = time();
     for (let p in orgwifi.pending()) {
         let at = int(split(substr(p.file, length(orgwifi.SAVE_DIR) + 1), '-')[0]);
-        let state = orgwifi.check(p.ssid);
+        let state = orgwifi.check(p.ssid, p.hosted);
         if (state == 'wait' && now - at > GIVE_UP) state = 'drop';
         print(sprintf('%s %s\n', p.file, state));
     }
@@ -42,7 +42,7 @@ if (cmd == 'body') {
     let file = ARGV[1], out = ARGV[2];
     let p = null;
     for (let q in orgwifi.pending()) if (q.file == file) p = q;
-    let b = p ? orgwifi.body(p.ssid, p.by) : null;
+    let b = p ? orgwifi.body(p.ssid, p.by, p.hosted) : null;
     if (!b) exit(1);
     let fd = fs.open(out, 'w', 0o600);
     if (!fd) exit(1);

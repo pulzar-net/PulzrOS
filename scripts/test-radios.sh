@@ -87,13 +87,16 @@ done
 cat > "${T}/drive.uc" <<EOF
 let radios = loadfile('${LIB}/radios.uc', { raw_mode: true })();
 let access = loadfile('${LIB}/access.uc', { raw_mode: true })();
+let orgwifi = loadfile('${LIB}/orgwifi.uc', { raw_mode: true })();
 let call = json(ARGV[0]);
 let fns = { status: radios.status, setRadio: radios.setRadio, setAp: radios.setAp,
             removeAp: radios.removeAp, joinUplink: radios.joinUplink, joinWifi: access.joinWifi,
             forgetWifi: access.forgetWifi,
             handover: radios.handover, removeUplink: radios.removeUplink, scan: radios.scan,
             parsePhy: radios.parsePhy, fits: radios.fits, channelOk: radios.channelOk,
-            widthsOf: radios.widthsOf };
+            widthsOf: radios.widthsOf,
+            hostedCheck: (r) => orgwifi.check(r.ssid, true),
+            hostedBody: (r) => orgwifi.body(r.ssid, 'tester', true) };
 let out;
 if (call.fn == 'parsePhy') out = radios.parsePhy(call.req);
 else if (call.fn == 'fits') out = radios.fits(radios.parsePhy(call.phy), call.req);
@@ -195,6 +198,16 @@ check "status: the uplink, its network and signal" '{"role":"uplink","owner":"up
 check "status: the AP, its network and its two clients" '{"role":"ap","owner":"console","ssid":"Shop","security":"sae-mixed","net":"LAN","clients":2}' \
     "$(jq -c '.radios[1].interfaces[0] | {role, owner, ssid, security, net: .networks[0].label, clients: (.clients | length)}' <<< "${st}")"
 check "status: the key is never in it" "no" "$(grep -q 'shop-secret\|upstream-pass' <<< "${st}" && echo yes || echo no)"
+
+# An access point's network kept in the organization (lib/orgwifi.uc): sent
+# marked hosted with the access point's own key, so Pulzr Cloud grants it to
+# no gateway; a station's network or a name nothing hosts is not one.
+check "hosted: an access point here is ready to send" '"ready"' "$(call hostedCheck '{"ssid":"Shop"}')"
+check "hosted: the body, its key from the access point" \
+    '{"network":{"ssid":"Shop","hidden":false,"security":"sae-mixed","hosted":true,"key":"shop-secret"},"by":"tester"}' \
+    "$(call hostedBody '{"ssid":"Shop"}' | jq -c .)"
+check "hosted: the uplink's network is not hosted" '"wait"' "$(call hostedCheck '{"ssid":"Site-Ops"}')"
+check "hosted: no body for a network nothing hosts" "null" "$(call hostedBody '{"ssid":"Site-Ops"}' | jq -c .)"
 check "status: the route is the WiFi" '{"via":"wifi","iface":"wwifi"}' "$(jq -c .route <<< "${st}")"
 check "status: widths each radio does" '[[20,40],[20,40,80,160]]' "$(jq -c '[.radios[].capabilities.widths]' <<< "${st}")"
 check "status: 2.4 GHz channels open here, power cap" "11 23" "$(jq -r '.radios[0] | [(.capabilities.channels | length), .txpower.max] | join(" ")' <<< "${st}")"
@@ -455,8 +468,10 @@ check "no LAN: nowhere to put an AP" "[]" "$(call status '{}' | jq -c .networks)
 
 API="${ROOT}/feed/pulzr-console/files/usr/share/pulzr/console/api/index.uc"
 unguarded="$(grep -A1 "'POST /api/radios" "${API}" | grep -c 'apply.guard' || true)"
+# Keeping an access point's network in the organization changes nothing on
+# the gateway, so it alone is outside the window.
 check "routes: every radios setter is inside the rollback window" \
-    "$(grep -c "'POST /api/radios" "${API}")" "${unguarded}"
+    "$(grep "'POST /api/radios" "${API}" | grep -vc "'POST /api/radios/ap/save'")" "${unguarded}"
 check "routes: the radios belong to the wifi feature" "1" "$(grep -c "\['/api/radios', *'wifi'\]" "${API}")"
 check "routes: both WiFi joins are kept once they reach the internet" "2" \
     "$(grep -c "named('Wi-Fi uplink', req.ssid), true)" "${API}")"

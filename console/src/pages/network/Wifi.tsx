@@ -13,10 +13,10 @@ import Spinner from '@/components/ui/Spinner';
 import ErrorState from '@/components/ErrorState';
 import ApplyChangeNotice from '@/components/ApplyChangeNotice';
 import { useApplyChange, type Pending } from '@/hooks/useApplyChange';
-import WifiFailure, { explain, useFailurePopup, type WifiFailureInfo } from './WifiFailure';
-import JoinWizard from './JoinWizard';
+import { JoinWizard, SECURITY_NAMES, commonName, explain, signalBars, type WifiFailureInfo } from '@pulzr/ui/wifi';
+import WifiFailure, { useFailurePopup } from './WifiFailure';
 import { useWifiSignIn } from './signin';
-import { SECURITY_NAMES, commonName, signalBars } from './wifiFormat';
+import { useWifiBackend } from '@/pages/radios/backend';
 import styles from './Wifi.module.css';
 import SetupAccessPoint from './SetupAccessPoint';
 
@@ -123,6 +123,7 @@ export default function Wifi() {
   });
 
   const signIn = useWifiSignIn();
+  const backend = useWifiBackend(change);
 
   // A check now rather than at the next minute; the answer arrives with the
   // two-second polling refresh() starts.
@@ -294,18 +295,22 @@ export default function Wifi() {
           setting is on this page. */}
       <SetupAccessPoint />
 
-      <JoinWizard
-        open={!!wizard}
-        rejoin={wizard?.rejoin}
-        wifi={wifi}
-        failure={info?.failure}
-        onClose={() => setWizard(null)}
-        onJoined={(pending) => {
-          change.watch(pending);
-          refresh(4000);
-        }}
-        onFailureShown={failure.close}
-      />
+      {wizard && (
+        <JoinWizard
+          backend={backend}
+          radio={null}
+          rejoin={wizard.rejoin}
+          current={wifi.configured
+            ? { ssid: wifi.ssid, up: wifi.up, address: wifi.address ?? null, reach: wifi.up ? wifi.uplink : null }
+            : null}
+          failure={info?.failure}
+          onClose={() => {
+            setWizard(null);
+            failure.close();
+          }}
+          onSent={() => refresh(4000)}
+        />
+      )}
     </div>
   );
 }

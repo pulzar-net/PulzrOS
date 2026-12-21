@@ -138,6 +138,7 @@ TOOLS = {
     'POST /api/radios/radio': ('set_wifi_radio', 'A Wi-Fi radio: enabled, channel, width, txpower, country', 'destructive'),
     'POST /api/radios/ap': ('set_access_point', 'Add or change an access point (id to change; radio, ssid, security, network)', 'write'),
     'POST /api/radios/ap/remove': ('remove_access_point', 'Remove an access point (id)', 'destructive'),
+    'POST /api/radios/ap/save': ('save_access_point_network', "Keep an access point's network in the organization's Wi-Fi networks (ssid)", 'write'),
     'POST /api/radios/uplink': ('set_radio_uplink', 'Make a radio a Wi-Fi uplink or repeater (radio, ssid, key)', 'destructive'),
     'POST /api/radios/uplink/remove': ('remove_radio_uplink', "Stop a radio's Wi-Fi uplink (radio)", 'destructive'),
     'GET /api/lan/status': ('lan', 'Every device on the LAN: MAC, address, hostname, vendor, traffic, and its policy', 'read'),

@@ -15,7 +15,7 @@ export default defineConfig({
   },
   // @pulzr/ui ships TypeScript and CSS modules; pre-bundling would skip the
   // CSS-module step, so it goes through the normal pipeline like our own src.
-  optimizeDeps: { exclude: ['@pulzr/ui'] },
+  optimizeDeps: { exclude: ['@pulzr/ui', '@pulzr/ui/wifi'] },
   build: {
     // build.sh points this straight at the package payload.
     outDir: process.env.PULZR_CONSOLE_OUT || 'dist',

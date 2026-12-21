@@ -1,26 +1,9 @@
-import { useState, type CSSProperties } from 'react';
+import { useState } from 'react';
 import { Link } from 'react-router';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import {
-  DndContext,
-  KeyboardSensor,
-  PointerSensor,
-  closestCenter,
-  useSensor,
-  useSensors,
-  type Announcements,
-  type DragEndEvent,
-} from '@dnd-kit/core';
-import {
-  SortableContext,
-  arrayMove,
-  sortableKeyboardCoordinates,
-  useSortable,
-  verticalListSortingStrategy,
-} from '@dnd-kit/sortable';
-import { restrictToParentElement, restrictToVerticalAxis } from '@dnd-kit/modifiers';
-import { CSS } from '@dnd-kit/utilities';
-import { ArrowDown, ArrowUp, ChevronRight, Gauge, GripVertical, Network } from 'lucide-react';
+import { ArrowDown, ArrowUp, Gauge } from 'lucide-react';
+import { UplinkOrder, type OrderedUplink, type UplinkColumn } from '@pulzr/ui';
+import type { RadiosStatus } from '@pulzr/ui/wifi';
 import { api } from '@/services/api';
 import type {
   AccessStatus,
@@ -32,7 +15,6 @@ import type {
   UplinkIface,
   UplinksStatus,
 } from '@/types';
-import Section from '@/components/ui/Section';
 import Badge from '@/components/ui/Badge';
 import Button from '@/components/ui/Button';
 import Dialog from '@/components/ui/Dialog';
@@ -42,7 +24,6 @@ import ErrorState from '@/components/ErrorState';
 import ApplyChangeNotice from '@/components/ApplyChangeNotice';
 import { useApplyChange, type Pending } from '@/hooks/useApplyChange';
 import { useFeatures } from '@/hooks/useFeatures';
-import type { RadiosStatus } from '@/pages/radios/model';
 import { useCellular } from '@/hooks/useCellular';
 import { duration } from '@/lib/format';
 import { uplinkRows, type LinkRow } from '@/lib/uplinks';
@@ -51,8 +32,9 @@ import Tracking from './Tracking';
 import styles from './Backhaul.module.css';
 
 /**
- * Every backhaul connection on one card, in the order failover tries them,
- * each the way into its own settings page. Dragging one sets the order.
+ * Every backhaul connection on one card (@pulzr/ui's UplinkOrder, which Pulzr
+ * Cloud's Backhaul draws too), in the order failover tries them, each the way
+ * into its own settings page. Dragging one sets the order.
  *
  * The order is pulzr-uplinks' (POST /uplinks/order), the one that sets each
  * uplink's route metric and that tracking ranks on; scripts/test-router.sh
@@ -128,10 +110,6 @@ export default function Backhaul() {
   // The metered connection whose cost is being asked about.
   const [confirm, setConfirm] = useState<LinkRow | null>(null);
 
-  // The order as dropped, shown until the gateway's answer replaces it, so a
-  // row does not jump back for the length of a round trip.
-  const [dropped, setDropped] = useState<UplinkIface[] | null>(null);
-
   const refresh = () => {
     queryClient.invalidateQueries({ queryKey: ['uplinks'] });
     queryClient.invalidateQueries({ queryKey: ['backhaul'] });
@@ -144,13 +122,7 @@ export default function Backhaul() {
       change.watch(pending);
       refresh();
     },
-    onSettled: () => setDropped(null),
   });
-
-  const sensors = useSensors(
-    useSensor(PointerSensor, { activationConstraint: { distance: 4 } }),
-    useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates }),
-  );
 
   const loading = failover ? order.isLoading : paths.isLoading;
   const failed = failover ? order : paths;
@@ -169,36 +141,23 @@ export default function Backhaul() {
     },
     features,
   );
-  const byKey = new Map(rows.map((row) => [row.key, row]));
-  const shown = dropped ? dropped.map((key) => byKey.get(key)).filter((row): row is LinkRow => !!row) : rows;
   const busy = save.isPending || change.phase === 'confirming';
-  const sortable = failover && rows.length > 1;
-  const nameOf = (id: string | number) => byKey.get(String(id))?.name ?? String(id);
-  const announcements: Announcements = {
-    onDragStart: ({ active }) => `Picked up ${nameOf(active.id)}.`,
-    onDragOver: ({ active, over }) =>
-      over ? `${nameOf(active.id)} is at position ${shown.findIndex((r) => r.key === over.id) + 1}.` : undefined,
-    onDragEnd: ({ active, over }) =>
-      over ? `${nameOf(active.id)} dropped at position ${shown.findIndex((r) => r.key === over.id) + 1}.` : undefined,
-    onDragCancel: ({ active }) => `${nameOf(active.id)} put back.`,
-  };
 
-  const onDragEnd = ({ active, over }: DragEndEvent) => {
-    if (!over || active.id === over.id) return;
-    const keys = shown.map((row) => row.key);
-    const next = arrayMove(keys, keys.indexOf(String(active.id)), keys.indexOf(String(over.id)));
-    setDropped(next);
-    // An uplink left off the list (cellular with no modem in) keeps its
-    // place: the dropped order fills the places of the ones shown.
+  // The order card shows only the rows drawn: an uplink left off the list
+  // (cellular with no modem in) keeps its place, the dropped order filling
+  // the places of the ones shown.
+  const reorder = (keys: string[]) => {
     const visible = new Set(keys);
-    const queue = [...next];
-    const full = order.data?.order ?? keys;
-    save.mutate(full.map((key) => (visible.has(key) ? queue.shift()! : key)));
+    const queue = [...keys];
+    const full = order.data?.order ?? (keys as UplinkIface[]);
+    return save.mutateAsync(full.map((key) => (visible.has(key) ? queue.shift()! : key)) as UplinkIface[])
+      .catch(() => undefined);
   };
 
   const latest = new Map<string, SpeedResult>();
   for (const r of speed.data?.history ?? []) if (r.test === 'direct' && r.iface) latest.set(r.iface, r);
   const running = speed.data?.running ?? null;
+  const now = Math.floor(Date.now() / 1000);
   const cost = confirm && speed.data?.metered.find((m) => m.iface === confirm.iface);
   const test = (row: LinkRow) => {
     if (!row.iface) return;
@@ -214,59 +173,48 @@ export default function Backhaul() {
       <ApplyChangeNotice change={change} />
       {!anyUp && <Notice tone="error">No uplink is up.</Notice>}
 
-      <Section title="Connections" icon={Network} wide>
-        {mutationError && <Notice tone="error">{mutationError.message}</Notice>}
-        <DndContext
-          sensors={sensors}
-          collisionDetection={closestCenter}
-          modifiers={[restrictToVerticalAxis, restrictToParentElement]}
-          accessibility={{
-            announcements,
-            screenReaderInstructions: {
-              draggable: 'Space picks a connection up, the arrow keys move it, space drops it, escape puts it back.',
+      {mutationError && <Notice tone="error">{mutationError.message}</Notice>}
+      <UplinkOrder
+        rows={rows.map((row): OrderedUplink => {
+          const u = row.uplink;
+          return {
+            key: row.key,
+            name: row.name,
+            icon: row.icon,
+            active: row.active,
+            metered: row.metered,
+            state: <Badge tone={row.tone}>{row.state}</Badge>,
+            since: u?.state === 'offline' && u.since ? duration(now - u.since) : null,
+            to: row.to,
+            cells: {
+              link: row.link,
+              signal: row.signal,
+              address: row.address && (
+                <>{row.address}{row.addressing && <span className={styles.dim}> {row.addressing}</span>}</>
+              ),
+              speed: row.iface && latest.get(row.iface) ? <SpeedLine result={latest.get(row.iface)!} /> : null,
+              checked: u?.checkedAt ? `${duration(Math.max(0, now - u.checkedAt))} ago` : null,
             },
-          }}
-          onDragEnd={onDragEnd}
-        >
-          <SortableContext items={shown.map((row) => row.key)} strategy={verticalListSortingStrategy}>
-            <div className={styles.head} aria-hidden>
-              {sortable && <span className={styles.handleSpace} />}
-              {failover && <span className={styles.position} />}
-              <span className={`${styles.cols} ${styles.headCols}`} style={extraCols(speedtests, failover)}>
-                <span>Connection</span>
-                <span>Link</span>
-                <span className={styles.optional}>Signal</span>
-                <span className={styles.optional}>Address</span>
-                {speedtests && <span className={styles.optional}>Speed</span>}
-                {failover && <span className={styles.optional}>Checked</span>}
-                <span className={styles.stateCol}>State</span>
-              </span>
-              {speedtests && <span className={styles.testSpace} />}
-            </div>
-            <ol className={styles.rows}>
-              {shown.map((row, i) => (
-                <Connection
-                  key={row.key}
-                  row={row}
-                  failover={failover}
-                  speedtests={speedtests}
-                  position={failover ? i + 1 : null}
-                  sortable={sortable}
-                  disabled={busy}
-                  speed={speedtests ? {
-                    latest: row.iface ? latest.get(row.iface) : undefined,
-                    testing: !!running && (running.iface ? running.iface === row.iface : !row.metered && row.tone !== 'neutral'),
-                    // One test at a time, and only out of a connection that is up.
-                    disabled: !!running || runTest.isPending || !row.iface || row.state === 'Down' || row.state === 'No modem'
-                      || row.uplink?.state === 'portal',
-                    onTest: () => test(row),
-                  } : undefined}
-                />
-              ))}
-            </ol>
-          </SortableContext>
-        </DndContext>
-      </Section>
+            action: speedtests && (
+              <SpeedButton
+                row={row}
+                testing={!!running && (running.iface ? running.iface === row.iface : !row.metered && row.tone !== 'neutral')}
+                // One test at a time, and only out of a connection that is up.
+                disabled={!!running || runTest.isPending || !row.iface || row.state === 'Down' || row.state === 'No modem'
+                  || row.uplink?.state === 'portal'}
+                onTest={() => test(row)}
+              />
+            ),
+          };
+        })}
+        columns={columns(speedtests, failover)}
+        sortable={failover}
+        numbered={failover}
+        disabled={busy}
+        onOrder={reorder}
+        link={Link}
+        actions={speedtests}
+      />
 
       {failover && <Tracking change={change} />}
 
@@ -301,104 +249,33 @@ export default function Backhaul() {
   );
 }
 
-// The grid both the header and every row share, so the header lines up over
-// rows that move: Connection, Link, Signal, Address, Speed, Checked, State.
-// Connection and Link take the slack; the speed and checked columns are there
-// only on a board that has them.
-const extraCols = (speedtests: boolean, failover: boolean) =>
-  ({
-    '--cols': ['minmax(140px, 1.2fr)', 'minmax(90px, 1fr)', '72px', '140px',
-               speedtests && '200px', failover && '90px', '120px'].filter(Boolean).join(' '),
-  }) as CSSProperties;
+// Connection, Link, Signal, Address, Speed, Checked, State: the speed and
+// checked columns only on a board that has them.
+const columns = (speedtests: boolean, failover: boolean): UplinkColumn[] => [
+  { id: 'link', header: 'Link', width: 'minmax(90px, 1fr)' },
+  { id: 'signal', header: 'Signal', width: '72px', optional: true },
+  { id: 'address', header: 'Address', width: '140px', optional: true, mono: true },
+  ...(speedtests ? [{ id: 'speed', header: 'Speed', width: '200px', optional: true }] : []),
+  ...(failover ? [{ id: 'checked', header: 'Checked', width: '90px', optional: true }] : []),
+];
 
-interface RowSpeed {
-  latest?: SpeedResult;
+function SpeedButton({ row, testing, disabled, onTest }: {
+  row: LinkRow;
   testing: boolean;
   disabled: boolean;
   onTest: () => void;
-}
-
-function Connection({
-  row, failover, speedtests, position, sortable, disabled, speed,
-}: {
-  row: LinkRow;
-  failover: boolean;
-  speedtests: boolean;
-  /** Its place in the failover order; null on fixed paths. */
-  position: number | null;
-  sortable: boolean;
-  disabled: boolean;
-  /** Absent on a board without speed tests. */
-  speed?: RowSpeed;
 }) {
-  const { attributes, listeners, setNodeRef, setActivatorNodeRef, transform, transition, isDragging } =
-    useSortable({ id: row.key, disabled: !sortable || disabled });
-  const u = row.uplink;
-  const now = Math.floor(Date.now() / 1000);
-  const since = u?.state === 'offline' && u.since ? duration(now - u.since) : null;
-  const dash = <span className={styles.dim}>—</span>;
-
   return (
-    <li
-      ref={setNodeRef}
-      style={{ transform: CSS.Translate.toString(transform), transition }}
-      className={`${styles.row} ${row.active ? styles.inUse : ''} ${isDragging ? styles.dragging : ''}`}
+    <Button
+      className={styles.test}
+      aria-label={`Test the speed of ${row.name}`}
+      title="Speed test"
+      loading={testing}
+      disabled={disabled}
+      onClick={onTest}
     >
-      {sortable && (
-        <button
-          type="button"
-          ref={setActivatorNodeRef}
-          className={styles.handle}
-          aria-label={`Move ${row.name}`}
-          disabled={disabled}
-          {...attributes}
-          {...listeners}
-        >
-          <GripVertical size={16} strokeWidth={1.9} />
-        </button>
-      )}
-      {position != null && <span className={styles.position}>{position}</span>}
-      <Link to={row.to} className={`${styles.main} ${styles.cols}`} style={extraCols(speedtests, failover)}
-            aria-label={`${row.name} settings`}>
-        <span className={styles.name}>
-          <row.icon size={16} strokeWidth={1.9} className={styles.icon} />
-          {row.name}
-          {row.active && <span className={styles.tag}>In use</span>}
-          {row.metered && <Badge tone="neutral">Metered</Badge>}
-        </span>
-        <span className={styles.cell}>{row.link ?? dash}</span>
-        <span className={`${styles.cell} ${styles.optional}`}>{row.signal ?? dash}</span>
-        <span className={`${styles.cell} ${styles.optional} mono`}>
-          {row.address ?? dash}
-          {row.address && row.addressing && <span className={styles.dim}> {row.addressing}</span>}
-        </span>
-        {speedtests && (
-          <span className={`${styles.cell} ${styles.optional}`}>{speed?.latest ? <SpeedLine result={speed.latest} /> : dash}</span>
-        )}
-        {failover && (
-          <span className={`${styles.cell} ${styles.optional}`}>
-            {u?.checkedAt ? `${duration(Math.max(0, now - u.checkedAt))} ago` : dash}
-          </span>
-        )}
-        <span className={styles.state}>
-          {since && <span className={styles.since}>for {since}</span>}
-          <Badge tone={row.tone}>{row.state}</Badge>
-          <ChevronRight size={16} strokeWidth={1.9} className={styles.go} />
-        </span>
-      </Link>
-      {speed && (
-        <Button
-          className={styles.test}
-          aria-label={`Test the speed of ${row.name}`}
-          title="Speed test"
-          loading={speed.testing}
-          disabled={speed.disabled}
-          onClick={speed.onTest}
-        >
-          {!speed.testing && <Gauge size={14} strokeWidth={2} />}
-        </Button>
-      )}
-    </li>
+      {!testing && <Gauge size={14} strokeWidth={2} />}
+    </Button>
   );
 }
 

@@ -8,7 +8,7 @@ import { useQuery } from '@tanstack/react-query';
 import { interfaceNames, portName, type Nameable } from '@pulzr/ui';
 import { api } from '@/services/api';
 import type { UplinkIface, UplinksStatus } from '@/types';
-import type { RadiosStatus } from '@/pages/radios/model';
+import type { RadiosStatus } from '@pulzr/ui/wifi';
 
 const KIND: Record<string, Nameable['kind']> = { wwan: 'cellular', usbwan: 'usb-cellular' };
 

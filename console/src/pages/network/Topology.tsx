@@ -15,7 +15,7 @@ import { Cable, Globe, RadioTower, Router, Signal, Wifi, type LucideIcon } from 
 import { bandName, linkRate, TopologyNode, topologyNodeSize, type Tone } from '@pulzr/ui';
 import type { LanClient, Port, PortRole, UplinksStatus } from '@/types';
 import { uplinkNamer } from '@/lib/names';
-import { ROLE_NAMES, channelText, joiningIface, type RadiosStatus } from '@/pages/radios/model';
+import { ROLE_NAMES, channelText, joiningIface, type RadiosStatus } from '@pulzr/ui/wifi';
 import styles from './Topology.module.css';
 
 /**

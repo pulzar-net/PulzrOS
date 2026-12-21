@@ -125,6 +125,11 @@ const ACTIONS = {
           network: req.network, enabled: req.enabled, replace: !!req.replace },
         radios.setAp(req)),
     removeRadioAp: (req, s) => audited('radio.ap.remove', { by: s.subject, id: req.id }, radios.removeAp(req)),
+    // An access point's network kept in the organization's Wi-Fi networks;
+    // see lib/orgwifi.uc. Its key is read from the access point when sent.
+    saveRadioAp: (req, s) => audited('radio.ap.save', { by: s.subject, ssid: req.ssid },
+        !orgwifi.hostedAp(req.ssid) ? { error: 'No access point hosts that network.' }
+        : orgwifi.queueSave(req.ssid, s.subject, true) ? { ok: true } : { error: 'Could not queue the save.' }),
     joinRadioUplink: (req, s) => audited(req.ap ? 'radio.repeater' : 'radio.uplink',
         { by: s.subject, radio: req.radio, ssid: req.ssid, saved: !!req.saved,
           security: req.eap ? 'eap' : (req.key ? 'psk' : (req.saved ? 'saved' : 'open')),

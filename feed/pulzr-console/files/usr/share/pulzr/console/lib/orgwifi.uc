@@ -29,6 +29,11 @@
 // Cloud adds it for this gateway alone, or grants it this gateway if the
 // organization already has it with the same secret; it never changes one.
 // A join from the setup wizard, before adoption, is sent after it.
+//
+// A network this gateway hosts (an access point of the Wi-Fi page, Save to
+// Organization) goes the same way marked `hosted`, its secret read from the
+// access point's section: Pulzr Cloud keeps it and grants it to no gateway,
+// so this one never joins its own network as an uplink.
 
 let fs = require('fs');
 let _m_uci = require('uci');
@@ -36,7 +41,7 @@ let cursor = _m_uci.cursor;
 let _m_util = loadfile('/usr/share/pulzr/console/lib/util.uc', { raw_mode: true })();
 let access = loadfile('/usr/share/pulzr/console/lib/access.uc', { raw_mode: true })();
 
-let apply, body, queueSave, pending, check, fromOrg, sameCredentials;
+let apply, body, queueSave, pending, check, fromOrg, sameCredentials, hostedAp;
 
 let run = _m_util.run;; let runJson = _m_util.runJson;
 
@@ -141,14 +146,27 @@ apply = function(doc) {
     return counts;
 };
 
+// The access point the console made that hosts `ssid`, enabled, or null.
+hostedAp = function(ssid, uci) {
+    uci ??= cursor();
+    let found = null;
+    uci.foreach('wireless', 'wifi-iface', (s) => {
+        if (!found && match(s['.name'], /^pulzr_ap_/) && (s.mode ?? 'ap') == 'ap' && s.ssid == ssid && s.disabled != '1')
+            found = s;
+    });
+    return found;
+};
+
 // Remember to send this network once it can be: a file naming it and who
-// joined it, nothing secret. `by` is the console session's subject.
-queueSave = function(ssid, by) {
+// joined it, nothing secret. `by` is the console session's subject; `hosted`,
+// a network an access point here hosts rather than one it joined.
+queueSave = function(ssid, by, hosted) {
     if (type(ssid) != 'string' || !length(ssid) || length(ssid) > 32) return false;
     fs.mkdir(SAVE_DIR, 0o700);
     const name = sprintf('%s/%d-%09d.json', SAVE_DIR, time(), clock()[1]);
     const fd = fs.open(name, 'w', 0o600);
-    const ok = fd && fd.write(sprintf('%J', { ssid, by: type(by) == 'string' ? substr(by, 0, 128) : null }));
+    const ok = fd && fd.write(sprintf('%J', { ssid, by: type(by) == 'string' ? substr(by, 0, 128) : null,
+                                             hosted: hosted === true }));
     if (fd) fd.close();
     // Now, in the background, if it can go now; else the next report sends it.
     if (ok && cursor().get('pulzr', 'adoption', 'state') == 'adopted')
@@ -165,15 +183,17 @@ pending = function() {
         let doc = null;
         try { doc = json(fs.readfile(path) ?? 'null'); } catch (e) { doc = null; }
         if (type(doc) != 'object' || type(doc.ssid) != 'string') { fs.unlink(path); continue; }
-        push(out, { file: path, ssid: doc.ssid, by: doc.by });
+        push(out, { file: path, ssid: doc.ssid, by: doc.by, hosted: doc.hosted === true });
     }
     return out;
 };
 
-// Whether a queued network can be sent now: saved, and up on a station.
-// 'drop' when it never will be (forgotten since).
-check = function(ssid) {
+// Whether a queued network can be sent now: saved, and up on a station, or
+// hosted by an access point here. 'drop' when it never will be (forgotten
+// since); an access point not there yet may be inside its apply window.
+check = function(ssid, hosted) {
     const uci = cursor();
+    if (hosted) return hostedAp(ssid, uci) ? 'ready' : 'wait';
     if (!access.findSaved(uci, ssid)) return 'drop';
     for (let slot in [{ section: 'pulzr_sta', iface: 'wwifi' }, { section: 'pulzr_sta2', iface: 'wwifi2' }]) {
         if (uci.get('wireless', slot.section, 'ssid') != ssid) continue;
@@ -183,10 +203,21 @@ check = function(ssid) {
     return 'wait';
 };
 
-// The body of a save, from the saved section: the network and its secret,
-// as POST /api/v1/gateway-ops/wifi-networks/save takes it (without the
-// claim, which pulzr-claim puts in front). Null when it is not saved.
-body = function(ssid, by) {
+// The body of a save, from the saved section (or the access point's): the
+// network and its secret, as POST /api/v1/gateway-ops/wifi-networks/save
+// takes it (without the claim, which pulzr-claim puts in front). Null when it
+// is not saved, or hosted with a security Pulzr Cloud does not keep.
+body = function(ssid, by, hosted) {
+    if (hosted) {
+        const ap = hostedAp(ssid);
+        const enc = ap?.encryption ?? 'none';
+        const security = enc == 'none' ? 'none' : enc in ['sae', 'sae-mixed'] ? enc
+            : match(enc, /^psk2(\+|$)/) ? 'psk2' : null;
+        if (!ap || !security || (security != 'none' && !ap.key)) return null;
+        const network = { ssid: ap.ssid, hidden: ap.hidden == '1', security, hosted: true };
+        if (security != 'none') network.key = ap.key;
+        return { network, by: by ?? null };
+    }
     const s = access.findSaved(cursor(), ssid);
     if (!s) return null;
     const network = { ssid: s.ssid, hidden: s.hidden == '1' };
@@ -199,4 +230,4 @@ body = function(ssid, by) {
     return { network, by: by ?? null };
 };
 
-return { apply, body, check, pending, queueSave, SAVE_DIR };
+return { apply, body, check, hostedAp, pending, queueSave, SAVE_DIR };
