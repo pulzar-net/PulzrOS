@@ -57,12 +57,14 @@ EXCLUDED = {
     'POST /api/agent-tokens': "an agent's access is a person's to grant",
     'POST /api/agent-tokens/revoke': "an agent's access is a person's to grant",
     'GET /api/agent-access': 'the Agent Access page',
-    'GET /api/lan/captures/download': 'the pcap for a browser to save; capture_pcap gives it to an agent',
+    'POST /api/capture': "the capture dialog's live stream; capture_start is an agent's",
+    'GET /api/capture/download': "the pcap's download, with a session or capture_link's key",
 }
 
 # (tool name, what it does, kind): kind is read, write, destructive for a
-# change that can cut the gateway off or lose state, or device for working with
-# a device on the LAN (its requests, page, ports and traffic).
+# change that can cut the gateway off or lose state, device for working with
+# a device on the LAN (its requests, page and ports), or capture for a packet
+# capture, an admin's alone since it reads whatever crosses a port.
 TOOLS = {
     'GET /api/system/summary': ('system_summary', 'Model, board, firmware, uptime, adoption and the radios this gateway has', 'read'),
     'GET /api/system/features': ('system_features', 'What this board and image can do (lorawan, wifi, cellular, lan, thread, ...)', 'read'),
@@ -156,16 +158,17 @@ TOOLS = {
                            'endpoint, a login form. Learn how the device is driven before writing its codec', 'device'),
     'POST /api/lan/ports': ('scan_device_ports', 'Which TCP ports a device on the LAN accepts, with the first thing each '
                             'says. Without ports, the ones devices are usually on (web, RTSP, MQTT, Tuya 6668, ONVIF)', 'device'),
-    'GET /api/lan/captures': ('captures', 'Packet captures on the gateway: running or done, and their size', 'device'),
-    'POST /api/lan/captures': ('capture_start', 'Capture packets on the LAN with tcpdump while the device does something '
-                               "(its app, its button, a command): by address or MAC, port and protocol, up to 600 s and "
-                               '10,000 packets. One at a time', 'device'),
-    'POST /api/lan/captures/stop': ('capture_stop', 'Stop a running capture (id)', 'device'),
-    'POST /api/lan/captures/read': ('capture_read', "A capture as tcpdump reads it, a line a packet (id, limit); hex: true "
-                                    "adds each packet's bytes", 'device'),
-    'POST /api/lan/captures/pcap': ('capture_pcap', 'A capture as a pcap file, base64, up to 3 MB (id), for Wireshark '
-                                    'or tshark', 'device'),
-    'POST /api/lan/captures/delete': ('capture_delete', 'Delete a capture (id)', 'device'),
+    'GET /api/capture/interfaces': ('capture_interfaces', 'What a capture can run on: each port and interface, and any',
+                                     'capture'),
+    'POST /api/capture/start': ('capture_start', 'Capture packets on an interface (a port by its name, a bridge, any) with '
+                                'tcpdump while something happens: a tcpdump filter, up to 300 s and 100,000 packets, '
+                                'and a size cap from free memory. One at a time; kept 10 minutes after it ends, then '
+                                'deleted', 'capture'),
+    'POST /api/capture/stop': ('capture_stop', 'Stop a running capture (id)', 'capture'),
+    'POST /api/capture/read': ('capture_read', "A capture's summary (view: summary), or its packets as tcpdump reads "
+                               "them (view: packets; limit; hex: true adds each packet's bytes)", 'capture'),
+    'POST /api/capture/link': ('capture_link', 'A link to download the capture as a pcap file, for Wireshark or tshark, '
+                               'good while the capture is kept (id)', 'capture'),
     'GET /api/dns/status': ('dns', 'DNS: upstream servers, local names, rebind protection, dynamic DNS', 'read'),
     'POST /api/dns/upstream': ('set_dns_upstream', 'Upstream DNS servers (servers)', 'write'),
     'POST /api/dns/host': ('set_dns_host', 'A local name for an address (name, ip)', 'write'),
@@ -201,11 +204,24 @@ def routes():
     for m in re.finditer(r'^    ([a-zA-Z]+): \(req', acts, re.M):
         nxt = re.search(r'^    [a-zA-Z]+: \(', acts[m.end():], re.M)
         bodies[m.group(1)] = acts[m.start(): m.end() + (nxt.start() if nxt else 0)]
-    dev = (CONSOLE / 'lib/devtools.uc').read_text()
-    devfns = {}
-    for m in re.finditer(r'^([a-zA-Z]+) = function\(', dev, re.M):
-        nxt = re.search(r'^[a-zA-Z]+ = (function|\()', dev[m.end():], re.M)
-        devfns[m.group(1)] = dev[m.start(): m.end() + (nxt.start() if nxt else len(dev))]
+    # The lib functions a route hands its request to, as `args`, and the
+    # ones they hand it on to (capture.start to launch).
+    libs = {}
+    for lib in ('devtools', 'capture'):
+        src = (CONSOLE / f'lib/{lib}.uc').read_text()
+        fns = {}
+        for m in re.finditer(r'^([a-zA-Z]+) = function\(', src, re.M):
+            nxt = re.search(r'^[a-zA-Z]+ = (function|\()', src[m.end():], re.M)
+            fns[m.group(1)] = src[m.start(): m.end() + (nxt.start() if nxt else len(src))]
+        libs[lib] = fns
+
+    def lib_fields(lib, fn, seen=()):
+        body = libs[lib].get(fn, '')
+        out = set(re.findall(r'\bargs\.([a-zA-Z_]+)', body))
+        for inner in re.findall(r'\b([a-zA-Z]+)\(args\b', body):
+            if inner in libs[lib] and inner not in seen and inner != fn:
+                out |= lib_fields(lib, inner, seen + (fn,))
+        return out
     table = idx[idx.index('const ROUTES'):]
     found = {}
     for m in re.finditer(r"^    '((?:GET |POST) +/api/[^']+)':", table, re.M):
@@ -216,8 +232,8 @@ def routes():
         fields = set(re.findall(r'\breq\.([a-zA-Z_]+)', handler))
         for action in re.findall(r'actions\.([a-zA-Z]+)\(', handler):
             fields |= set(re.findall(r'\breq\.([a-zA-Z_]+)', bodies.get(action, '')))
-        for fn in re.findall(r'devtools\.([a-zA-Z]+)\(req', handler):
-            fields |= set(re.findall(r'\bargs\.([a-zA-Z_]+)', devfns.get(fn, '')))
+        for lib, fn in re.findall(r'\b(devtools|capture)\.([a-zA-Z]+)\(req', handler):
+            fields |= lib_fields(lib, fn)
         found[f'{method} {path}'] = {'method': method, 'path': path, 'fields': sorted(fields - {'index'}),
                                      'query': 'QUERY_STRING' in handler}
     return found

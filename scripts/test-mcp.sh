@@ -71,7 +71,7 @@ for f in "${CONSOLE}"/lib/*.uc; do
         -e "s#/usr/sbin/pulzr-edge-ip#${T}/bin/pulzr-edge-ip#g" \
         -e "s#/usr/sbin/tcpdump#${T}/bin/tcpdump#g" \
         -e "s#/usr/bin/tcpdump#${T}/bin/tcpdump#g" \
-        -e "s#/tmp/pulzr-captures#${T}/captures#g" \
+        -e "s#/tmp/pulzr-capture#${T}/capture#g" \
         -e "s#/tmp/pulzr-mcp-#${T}/mcp-#g" \
         -e "s#/usr/bin/logger#/usr/bin/true#g" \
         "${f}" > "${T}/lib/$(basename "${f}")"
@@ -81,6 +81,7 @@ done
 cat > "${T}/drive.uc" <<EOF
 let mcp = loadfile('${T}/lib/mcp.uc', { raw_mode: true })();
 let devtools = loadfile('${T}/lib/devtools.uc', { raw_mode: true })();
+let capture = loadfile('${T}/lib/capture.uc', { raw_mode: true })();
 let call = json(ARGV[0]);
 // As api/index.uc answers them.
 let answer = (r) => ({ status: r.error ? 400 : 200, body: sprintf('%J', r) });
@@ -90,7 +91,7 @@ let routes = {
     'POST /api/lan/request': (env, req, s) => answer(devtools.deviceRequest(req.op, req.params)),
     'POST /api/lan/page': (env, req, s) => answer(devtools.fetchPage(req)),
     'POST /api/lan/ports': (env, req, s) => answer(devtools.scanPorts(req)),
-    'POST /api/lan/captures': (env, req, s) => answer(devtools.captureStart(req, s)),
+    'POST /api/capture/start': (env, req, s) => answer(capture.start(req, s)),
 };
 let session = call.session;
 if (call.bearer) session = mcp.tokenSession(call.bearer);
@@ -153,6 +154,7 @@ op_token="$(run '{"make":{"name":"op","role":"operate"}}' | jq -r .token)"
 op="$(run "{\"bearer\":\"${op_token}\",\"msg\":{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/list\"}}" | jq -r '[.result.tools[].name] | join(",")')"
 check 'an operate token changes things and works with devices, no shell, nothing destructive' 'yes yes no no' \
       "$(has "${op}" reserve_lan_address) $(has "${op}" device_request) $(has "${op}" shell) $(has "${op}" reboot)"
+check 'and no capture, which reads anybody'"'"'s traffic' 'no no' "$(has "${op}" capture_start) $(has "${op}" capture_read)"
 check 'a role is read, operate or admin' 'The role is read, operate or admin.' "$(run '{"make":{"name":"x","role":"root"}}' | jq -r .error)"
 id="$(jq -r '.[0].id' "${T}/etc/console/agent-tokens.json")"
 run "$(jq -cn --arg id "${id}" '{revoke: $id}')" >/dev/null
@@ -167,7 +169,7 @@ check 'open ports, with what each says first' '22:SSH-2.0-dropbear 80:' \
       "$(echo "${out}" | jq -r '[.result.structuredContent.open[] | "\(.port):\(.banner // "")"] | join(" ")')"
 out="$(run "$(rpc "${ADMIN}" tools/call '{"name":"device_request","arguments":{"op":"ip.ssh","params":{}}}')")"
 check 'a request is one of the three ops' 'op is ip.http, ip.tcp or ip.udp.' "$(echo "${out}" | jq -r '.result.structuredContent.error')"
-out="$(run "$(rpc "${ADMIN}" tools/call '{"name":"capture_start","arguments":{"address":"192.168.64.20"}}')")"
+out="$(run "$(rpc "${ADMIN}" tools/call '{"name":"capture_start","arguments":{"interface":"any"}}')")"
 check 'a capture needs tcpdump in the image' 'tcpdump is not in this image.' "$(echo "${out}" | jq -r '.result.structuredContent.error')"
 
 # Adopted: the shell is staff's, as the terminal's `!` is.

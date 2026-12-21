@@ -10,15 +10,15 @@
 //   console is a tool, or excluded with a reason, before it ships.
 // - Native tools, for working with a device on the LAN: a request to it as a
 //   codec makes one (pulzr-edge-ip, fenced to the LAN), its web page, its
-//   open ports, a packet capture of its traffic, and a root shell where this
-//   gateway gives one.
+//   open ports, and a root shell where this gateway gives one.
 //
 // Who: a console session (a person signed in, or Pulzr Cloud signed in as one
 // through the management tunnel, cookie and CSRF header as the SPA sends), or
 // an agent token made on the console's Agent Access page (Bearer pzg_...).
 // A token is read, operate or admin: read reaches the read tools; operate
 // also changes what is not destructive and works with LAN devices (requests,
-// pages, ports, captures); admin reaches everything. A root shell is staff's
+// pages, ports); admin reaches everything, packet captures among it: a
+// capture reads whatever crosses a port. A root shell is staff's
 // on an adopted gateway, as the terminal's `!` is, and the local admin's on a
 // gateway nobody has adopted: an open-source install is its owner's.
 
@@ -167,6 +167,9 @@ const KIND_HINTS = {
     destructive: { readOnlyHint: false, destructiveHint: true, openWorldHint: false },
     device: { readOnlyHint: false, destructiveHint: false, openWorldHint: true },
     shell: { readOnlyHint: false, destructiveHint: true, openWorldHint: true },
+    // Not read-only even to read one: Pulzr Cloud gives a tool not marked
+    // read-only to org admins alone, and a capture holds anybody's traffic.
+    capture: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
 };
 
 // What the caller may call on this board.

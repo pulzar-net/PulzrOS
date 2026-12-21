@@ -64,6 +64,9 @@ features = function() {
     // Every image with pulzr-lock can lock its ports; which ports, and how,
     // is the gateway's own answer (pulzr-lock status).
     if (_m_fs.access('/usr/sbin/pulzr-lock') && !('lock' in out)) push(out, 'lock');
+    // A capture on a port (lib/capture.uc) wherever tcpdump is.
+    if ((_m_fs.access('/usr/sbin/tcpdump') || _m_fs.access('/usr/bin/tcpdump')) && !('capture' in out))
+        push(out, 'capture');
     // gnss is the board's receiver, and pulzr-lorawan drives it: concentratord
     // holds the port for GPS time and PPS (pulzr-gps). A Pi without the add-on
     // has the word and nothing behind its page.

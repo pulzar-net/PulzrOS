@@ -63,8 +63,10 @@ let setup = loadfile('/usr/share/pulzr/console/lib/setup.uc', { raw_mode: true }
 let actions = loadfile('/usr/share/pulzr/console/lib/actions.uc', { raw_mode: true })();
 // The gateway's MCP server and its agent tokens; see mcp.uc.
 let mcp = loadfile('/usr/share/pulzr/console/lib/mcp.uc', { raw_mode: true })();
-// A device on the LAN: requests, its page, its ports, captures; see devtools.uc.
+// A device on the LAN: requests, its page, its ports; see devtools.uc.
 let devtools = loadfile('/usr/share/pulzr/console/lib/devtools.uc', { raw_mode: true })();
+// Packet capture on a port; see capture.uc.
+let capture = loadfile('/usr/share/pulzr/console/lib/capture.uc', { raw_mode: true })();
 
 const SESSION_COOKIE = 'pulzr_session';
 
@@ -92,6 +94,8 @@ const PUBLIC = {
     'POST /api/auth/recovery/challenge': true,
     'POST /api/auth/recovery/verify': true,
     'GET  /api/health': true,
+    // Checks its own session or link key: see the route.
+    'GET  /api/capture/download': true,
 
     // An SDK device on the LAN that is not enrolled says it is here
     // (/usr/share/pulzr/lan/announce.uc). Believed only from the LAN bridge,
@@ -629,9 +633,9 @@ const ROUTES = {
     // ── lan: the devlan zone; no tunnel forwards, see lib/lan.uc ───────────
     'GET  /api/lan/status':  () => respond(200, lan.status()),
 
-    // ── a device on the LAN: what its codec would ask of it, its page, its
-    // ports, and its traffic (lib/devtools.uc). The MCP's device tools are
-    // these routes; an agent reaches them with an operate token.
+    // ── a device on the LAN: what its codec would ask of it, its page and
+    // its ports (lib/devtools.uc). The MCP's device tools are these routes;
+    // an agent reaches them with an operate token.
     'POST /api/lan/request': (env, req, s) => {
         auth.audit('lan.request', { by: s.subject, op: req.op, address: req.params?.address });
         const r = devtools.deviceRequest(req.op, req.params);
@@ -645,36 +649,42 @@ const ROUTES = {
         const r = devtools.scanPorts(req);
         return r.error ? error(400, r.error) : respond(200, r);
     },
-    'GET  /api/lan/captures':        () => respond(200, devtools.captures()),
-    'POST /api/lan/captures':        (env, req, s) => {
-        const r = devtools.captureStart(req, s);
-        return r.error ? error(409, r.error) : respond(201, r);
+    // ── packet capture on a port, see lib/capture.uc ──
+    'GET  /api/capture/interfaces': () => respond(200, capture.interfaces()),
+    // The capture dialog's: the pcap streamed while tcpdump writes it.
+    'POST /api/capture':          (env, req, s) => {
+        const r = capture.stream(req, s);
+        return r.streamed ? r : error(r.status ?? 400, r.error);
     },
-    'POST /api/lan/captures/stop':   (env, req) => {
-        const r = devtools.captureStop(req);
-        return r.error ? error(404, r.error) : respond(200, r);
+    'POST /api/capture/start':    (env, req, s) => {
+        const r = capture.start(req, s);
+        return r.error ? error(r.status ?? 400, r.error) : respond(201, r);
     },
-    'POST /api/lan/captures/read':   (env, req) => {
-        const r = devtools.captureRead(req);
-        return r.error ? error(404, r.error) : respond(200, r);
+    'POST /api/capture/stop':     (env, req, s) => {
+        const r = capture.stop(req, s);
+        return r.error ? error(r.status ?? 400, r.error) : respond(200, r);
     },
-    'POST /api/lan/captures/pcap':   (env, req) => {
-        const r = devtools.capturePcap(req);
-        return r.error ? error(404, r.error) : respond(200, r);
+    'POST /api/capture/read':     (env, req) => {
+        const r = capture.read(req);
+        return r.error ? error(r.status ?? 400, r.error) : respond(200, r);
     },
-    'POST /api/lan/captures/delete': (env, req) => {
-        const r = devtools.captureDelete(req);
-        return r.error ? error(404, r.error) : respond(200, r);
+    'POST /api/capture/link':     (env, req, s) => {
+        const host = env.headers?.host ?? '';
+        if (!match(host, /^[A-Za-z0-9.:\[\]-]{1,100}$/)) return error(400, 'No Host to link to.');
+        const r = capture.link(req, s, (env.SERVER_PORT == '8080' ? 'http://' : 'https://') + host);
+        return r.error ? error(r.status ?? 400, r.error) : respond(200, r);
     },
-    // The pcap itself, for the browser to save and Wireshark to open.
-    'GET  /api/lan/captures/download': (env) => {
-        const m = match(env.QUERY_STRING ?? '', /(^|&)id=([0-9a-f]{8})(&|$)/);
-        const file = m ? devtools.captureFile(m[2]) : null;
-        if (!file) return error(404, 'No such capture.');
-        return { status: 200, body: readfile(file) ?? '',
-                 headers: { 'Content-Type': 'application/vnd.tcpdump.pcap', 'Cache-Control': 'no-store',
-                            'X-Content-Type-Options': 'nosniff',
-                            'Content-Disposition': sprintf('attachment; filename="capture-%s.pcap"', m[2]) } };
+    // A session's, or a link's from capture/link: an agent's download needs
+    // no cookie, so the key in the link stands in for one.
+    'GET  /api/capture/download': (env) => {
+        const q = env.QUERY_STRING ?? '';
+        const id = match(q, /(^|&)id=([0-9a-f]{8})(&|$)/)?.[2];
+        const key = match(q, /(^|&)key=([0-9a-f]{32})(&|$)/)?.[2];
+        const jar = cookies(env);
+        const signedIn = !!auth.readSession(jar[SESSION_COOKIE] ?? jar['parkeze_session']);
+        if (!id || !(key ? capture.keyed(id, key) : signedIn)) return error(401, 'Not signed in.');
+        const r = capture.download({ id: id });
+        return r.streamed ? r : error(r.status ?? 404, r.error);
     },
     'POST /api/lan/cellular': (env, req, s) => {
         const result = actions.setLanCellular(req, s);
@@ -814,6 +824,7 @@ const FEATURE_PREFIXES = [
     ['/api/access/key',        'wifi'],
     ['/api/radios',            'wifi'],
     ['/api/lan/',              'lan'],
+    ['/api/capture',           'capture'],
     ['/api/dns/',              'dns'],
     ['/api/uplinks/',          'failover'],
     ['/api/speedtest/',        'speedtest'],

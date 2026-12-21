@@ -61,6 +61,7 @@ export type Feature =
   | 'dns'
   | 'failover'
   | 'speedtest'
+  | 'capture'
   | 'modbus';
 
 export interface SystemSummary {

@@ -144,6 +144,24 @@ export function upload<T>(
   });
 }
 
+/**
+ * A POST whose answer is read as it streams (a packet capture's pcap), so
+ * the Response itself: same CSRF and 401 handling as `request`, the error
+ * body left for the caller to read.
+ */
+export async function stream(path: string, body: unknown, signal?: AbortSignal): Promise<Response> {
+  const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+  if (csrfToken) headers['X-Pulzr-CSRF'] = csrfToken;
+  const response = await fetch(`/api${path}`, {
+    method: 'POST', headers, credentials: 'same-origin', body: JSON.stringify(body), signal,
+  });
+  if (response.status === 401) {
+    onUnauthenticated?.();
+    throw new ApiError('Your session has ended. Sign in again.', 401);
+  }
+  return response;
+}
+
 export const api = {
   get: <T>(path: string) => request<T>(path),
   post: <T>(path: string, body?: unknown) => request<T>(path, { method: 'POST', body }),

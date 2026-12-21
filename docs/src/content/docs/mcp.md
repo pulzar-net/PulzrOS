@@ -31,8 +31,8 @@ needs the gateway's address added as trusted, or the console's certificate
 | Role | What it reaches |
 |---|---|
 | **Read** | Every read tool: status, interfaces, the LAN, logs, radios, uplinks |
-| **Operate** | Read, every change that is not destructive, and the device tools: requests to LAN devices, their pages and ports, packet captures |
-| **Admin** | Everything, including changes that can cut the gateway off (ports, uplinks, Wi-Fi, a reboot) |
+| **Operate** | Read, every change that is not destructive, and the device tools: requests to LAN devices, their pages and ports |
+| **Admin** | Everything, including changes that can cut the gateway off (ports, uplinks, Wi-Fi, a reboot) and packet captures, which read whatever crosses a port |
 
 The **shell** tool, a root shell, is Pulzr staff's on an adopted gateway, as
 the terminal's root shell is, and an Admin token's or the local admin's on a
@@ -57,8 +57,22 @@ The device tools:
 | `device_request` | One request to a LAN device exactly as its codec makes one (`ip.http`, `ip.tcp`, `ip.udp`), through pulzr-edge-ip, only to an address on the LAN |
 | `fetch_device_page` | A device's web page or API over HTTP, as text |
 | `scan_device_ports` | Which TCP ports a device accepts, and what each says first |
-| `capture_start`, `capture_stop`, `captures`, `capture_read`, `capture_pcap`, `capture_delete` | tcpdump on the LAN by device, port and protocol, up to 600 s and 10,000 packets, one at a time, and never more than a quarter of the memory free when it starts (none below 16 MB, so a firmware update keeps its room); read as text or taken as a pcap |
 | `shell` | A command in the root shell, up to 120 s, where the gateway gives one |
+
+The capture tools, an Admin token's:
+
+| Tool | What it does |
+|---|---|
+| `capture_interfaces` | What a capture runs on: each port by its name (`lan1`, `wan`), the bridges, the radios' interfaces, and `any` |
+| `capture_start` | tcpdump on one of them with a tcpdump filter, up to 300 s and 100,000 packets, one at a time, and never more than a quarter of the memory free when it starts (none below 8 MB, so a firmware update keeps its room) |
+| `capture_read` | Its summary, or its packets as tcpdump reads them (`hex: true` for their bytes) |
+| `capture_link` | A link to download it as a pcap, for Wireshark or tshark |
+| `capture_stop` | Stop it before its limits do |
+
+A capture is kept in memory for 10 minutes after it ends, then deleted;
+nothing is stored. In the console a capture is run from a port: right-click
+it (or hold it) and **Capture Packets**, and its packets show as they arrive, with
+Download for the pcapng.
 
 ## Bringing a device into Pulzr
 

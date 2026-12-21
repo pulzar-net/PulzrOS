@@ -3,13 +3,15 @@ import type { Port, PortRole } from '@/types';
 import { useHardware } from '@/hooks/useHardware';
 import { useFeatures } from '@/hooks/useFeatures';
 import { useCellular } from '@/hooks/useCellular';
+import { usePortCapture } from './PortCapture';
 import styles from './Ports.module.css';
 
 /**
  * The gateway's face, as on the case (@pulzr/ui's PortsDiagram, the same one
  * Pulzr Cloud draws, from the board's hardware.json): its antennas, modem and
  * power, then its jacks, each named, lit by its link and marked with its
- * role. On the Network page above the topology; a jack opens its port.
+ * role. On the Network page above the topology; a jack opens its port, and
+ * its right-click menu captures on it.
  */
 export default function PortStrip({
   ports, roleOf = (port) => port.role, selected, hovered, onSelect, onHover,
@@ -25,6 +27,7 @@ export default function PortStrip({
   const hardware = useHardware();
   const features = useFeatures();
   const cellular = useCellular();
+  const capture = usePortCapture();
   return (
     <div className={styles.face}>
       <PortsDiagram
@@ -35,7 +38,9 @@ export default function PortStrip({
         hovered={hovered}
         onSelect={onSelect}
         onHover={onHover}
+        menu={(port) => capture.menu(port.name, port.label)}
       />
+      {capture.dialog}
     </div>
   );
 }

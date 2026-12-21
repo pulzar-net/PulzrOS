@@ -35,23 +35,21 @@
    }
   },
   {
-   "name": "capture_delete",
-   "route": "POST /api/lan/captures/delete",
-   "description": "Delete a capture (id)",
-   "kind": "device",
+   "name": "capture_interfaces",
+   "route": "GET /api/capture/interfaces",
+   "description": "What a capture can run on: each port and interface, and any",
+   "kind": "capture",
    "inputSchema": {
     "type": "object",
-    "properties": {
-     "id": {}
-    },
+    "properties": {},
     "additionalProperties": false
    }
   },
   {
-   "name": "capture_pcap",
-   "route": "POST /api/lan/captures/pcap",
-   "description": "A capture as a pcap file, base64, up to 3 MB (id), for Wireshark or tshark",
-   "kind": "device",
+   "name": "capture_link",
+   "route": "POST /api/capture/link",
+   "description": "A link to download the capture as a pcap file, for Wireshark or tshark, good while the capture is kept (id)",
+   "kind": "capture",
    "inputSchema": {
     "type": "object",
     "properties": {
@@ -62,32 +60,31 @@
   },
   {
    "name": "capture_read",
-   "route": "POST /api/lan/captures/read",
-   "description": "A capture as tcpdump reads it, a line a packet (id, limit); hex: true adds each packet's bytes",
-   "kind": "device",
+   "route": "POST /api/capture/read",
+   "description": "A capture's summary (view: summary), or its packets as tcpdump reads them (view: packets; limit; hex: true adds each packet's bytes)",
+   "kind": "capture",
    "inputSchema": {
     "type": "object",
     "properties": {
      "hex": {},
      "id": {},
-     "limit": {}
+     "limit": {},
+     "view": {}
     },
     "additionalProperties": false
    }
   },
   {
    "name": "capture_start",
-   "route": "POST /api/lan/captures",
-   "description": "Capture packets on the LAN with tcpdump while the device does something (its app, its button, a command): by address or MAC, port and protocol, up to 600 s and 10,000 packets. One at a time",
-   "kind": "device",
+   "route": "POST /api/capture/start",
+   "description": "Capture packets on an interface (a port by its name, a bridge, any) with tcpdump while something happens: a tcpdump filter, up to 300 s and 100,000 packets, and a size cap from free memory. One at a time; kept 10 minutes after it ends, then deleted",
+   "kind": "capture",
    "inputSchema": {
     "type": "object",
     "properties": {
-     "address": {},
+     "filter": {},
      "interface": {},
      "packets": {},
-     "port": {},
-     "protocol": {},
      "seconds": {}
     },
     "additionalProperties": false
@@ -95,25 +92,14 @@
   },
   {
    "name": "capture_stop",
-   "route": "POST /api/lan/captures/stop",
+   "route": "POST /api/capture/stop",
    "description": "Stop a running capture (id)",
-   "kind": "device",
+   "kind": "capture",
    "inputSchema": {
     "type": "object",
     "properties": {
      "id": {}
     },
-    "additionalProperties": false
-   }
-  },
-  {
-   "name": "captures",
-   "route": "GET /api/lan/captures",
-   "description": "Packet captures on the gateway: running or done, and their size",
-   "kind": "device",
-   "inputSchema": {
-    "type": "object",
-    "properties": {},
     "additionalProperties": false
    }
   },

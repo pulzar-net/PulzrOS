@@ -32,10 +32,12 @@ plugs and lights): then the codec is a few lines that require its modules.
   ONVIF, a vendor port.
 - `fetch_device_page`: its web UI and the scripts and JSON endpoints that UI
   calls. The UI's own requests are usually the API.
-- `capture_start` with its address, then have the person use the vendor's app
-  or the device's button, then `capture_stop` and `capture_read` (hex: true for
-  the bytes). What the app sends is what the codec must send. A capture holds
-  10,000 packets at most; narrow it by port.
+- `capture_start` on the port it is plugged into (`capture_interfaces` names
+  them) with a filter for its address (`host 192.168.64.20`), then have the
+  person use the vendor's app or the device's button, then `capture_stop` and
+  `capture_read` (view: packets, hex: true for the bytes). What the app sends
+  is what the codec must send. Needs an Admin token; `capture_link` gives the
+  pcap for Wireshark.
 - `device_request` tries one request exactly as the codec will make it, and
   answers what the device sent back. Try each command by hand before writing it.
 - `shell`, where this gateway gives one, for anything else (`nmap` is not
