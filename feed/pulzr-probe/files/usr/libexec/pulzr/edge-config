@@ -87,8 +87,9 @@ edge_firmware() {
 #             (12 hex). A sensor on a random static address (an nRF's)
 #             matches no maker's prefix. Pulzr Net writes the list.
 #   active    1: active scanning, so scan responses reach the codecs.
-#   long_range  1: scan the LE Coded PHY as well as 1M (a BU840XE has it),
-#             half the time on each; off, 1M only.
+#   long_range  0: 1M only. Unset or 1: the LE Coded PHY as well as 1M,
+#             half the time on each, where the controller has it (a
+#             BU840XE does): pulzr-edge's default.
 #   min_rssi  min_rssi.
 #   interval  interval_secs.
 #
@@ -149,7 +150,10 @@ edge_ble() {
     printf '[ble]\nenabled = true\ntransport = "%s"\n' "${transport}"
     printf 'interval_secs = %s\nmin_rssi = %s\n' "${interval}" "${min_rssi}"
     [ "$(uci -q get pulzr.ble.active)" = 1 ] && printf 'active = true\n'
-    [ "$(uci -q get pulzr.ble.long_range)" = 1 ] && printf 'long_range = true\n'
+    case "$(uci -q get pulzr.ble.long_range)" in
+        0) printf 'long_range = false\n' ;;
+        1) printf 'long_range = true\n' ;;
+    esac
     if [ -n "${list}" ]; then
         printf 'admit = [%s]\n' "${list}"
     else

@@ -35,8 +35,9 @@ status = function() {
         minRssi: +(uci.get('pulzr', 'ble', 'min_rssi') ?? -100),
         interval: +(uci.get('pulzr', 'ble', 'interval') ?? 10),
         active: uci.get('pulzr', 'ble', 'active') == '1',
-        // The LE Coded PHY (long range) scanned as well as 1M.
-        longRange: uci.get('pulzr', 'ble', 'long_range') == '1',
+        // The LE Coded PHY (long range) scanned as well as 1M, where the
+        // controller has it: on unless turned off.
+        longRange: uci.get('pulzr', 'ble', 'long_range') != '0',
         macs: macs(uci.get('pulzr', 'ble', 'mac')),
     };
 };

@@ -125,11 +125,12 @@ check "good values kept" "interval_secs=30 min_rssi=-85" \
 
 # --- long range ----------------------------------------------------------------
 clear_uci; adopted; set_uci ble.oui BC5729
-check "long range off by default" "" "$(config | validate 2>&1 | grep '^long_range=')"
+check "long range unset: pulzr-edge's default, Coded where the controller has it" "" \
+    "$(config | validate 2>&1 | grep '^long_range=')"
 set_uci ble.long_range 1
 check "long_range 1 scans Coded too" "long_range=True" "$(config | validate 2>&1 | grep '^long_range=')"
 set_uci ble.long_range 0
-check "long_range 0 is off" "" "$(config | validate 2>&1 | grep '^long_range=')"
+check "long_range 0 opts out: 1M only" "long_range=False" "$(config | validate 2>&1 | grep '^long_range=')"
 
 # --- the controller -----------------------------------------------------------
 clear_uci; adopted; set_uci ble.oui BC5729
