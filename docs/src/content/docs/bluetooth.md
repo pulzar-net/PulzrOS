@@ -25,6 +25,7 @@ a firmware change here. GATT reads and writes and advertising come as intents.
 | `pulzr.ble.oui` | MAC prefixes to send (KKM's `BC5729` by default; empty sends every device) |
 | `pulzr.ble.mac` | Whole MACs to send as well: the devices registered in Pulzr Net, which writes the list. A sensor on a random static address (an nRF's) matches no maker's prefix. Ignored when `oui` is empty, which already sends everything. |
 | `pulzr.ble.active` | `1`: active scanning. Scan requests cost airtime, and the scan responses (an S7 counter's recent events) reach the codec, appended to the advertising data. |
+| `pulzr.ble.long_range` | On by default: scan the LE Coded PHY (Bluetooth Long Range) as well as 1M, half of every 100 ms on each, on a controller that has it (the BU840XE). An `up` heard on Coded carries `link.ble.phy` `coded`. `0`: 1M only, all the time. |
 
 Pulzr Net decides what a gateway it manages sends, with `ble.filter` on the
 controller's key (pulzr-edge 0.5.32): from then on `pulzr.ble.oui` admits
@@ -34,9 +35,9 @@ only while the gateway's owner has sniffing on, within the rules they set
 (signal floor, company ids, name and MAC prefixes). A gateway that has not
 heard from Pulzr Net yet sends what `pulzr.ble.oui` admits.
 
-The console's `POST /api/bluetooth` takes `enabled`, `active` and `macs`
-(the whole list), any of them; changing `active` or `macs` restarts the
-scanner.
+The console's `POST /api/bluetooth` takes `enabled`, `active`,
+`long_range` and `macs` (the whole list), any of them; changing `active`,
+`long_range` or `macs` restarts the scanner.
 
 `pulzr-edge-ble` owns the whole controller over the HCI user channel. The
 `pulzr-ble` service attaches the chip, takes the lowest-numbered controller

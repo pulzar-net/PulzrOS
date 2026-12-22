@@ -35,6 +35,9 @@ status = function() {
         minRssi: +(uci.get('pulzr', 'ble', 'min_rssi') ?? -100),
         interval: +(uci.get('pulzr', 'ble', 'interval') ?? 10),
         active: uci.get('pulzr', 'ble', 'active') == '1',
+        // The LE Coded PHY (long range) scanned as well as 1M, where the
+        // controller has it: on unless turned off.
+        longRange: uci.get('pulzr', 'ble', 'long_range') != '0',
         macs: macs(uci.get('pulzr', 'ble', 'mac')),
     };
 };
@@ -45,14 +48,16 @@ macs = function(v) {
                (m) => uc(replace(m, /[:-]/g, '')));
 };
 
-// enabled, active (scan requests, so scan responses reach the codecs), oui
+// enabled, active (scan requests, so scan responses reach the codecs),
+// long_range (the LE Coded PHY as well as 1M), oui
 // (the address prefixes to send, space-separated hex; empty sends every
 // device, for finding one whose address nobody knows yet) and macs (the
 // registered devices to send besides those prefixes, the whole list, which
 // Pulzr Net writes): any of them, at least one.
 set = function(req) {
-    if (req.enabled == null && req.active == null && req.macs == null && req.oui == null)
-        return { error: 'Give enabled, active, oui or macs.' };
+    if (req.enabled == null && req.active == null && req.long_range == null &&
+            req.macs == null && req.oui == null)
+        return { error: 'Give enabled, active, long_range, oui or macs.' };
     if (req.oui != null && (type(req.oui) != 'string' ||
             !match(req.oui, /^ *([0-9A-Fa-f]{2}([0-9A-Fa-f]{2}){0,5} *)*$/)))
         return { error: 'oui must be hex address prefixes, separated by spaces.' };
@@ -60,6 +65,8 @@ set = function(req) {
         return { error: 'enabled must be true or false.' };
     if (req.active != null && type(req.active) != 'bool')
         return { error: 'active must be true or false.' };
+    if (req.long_range != null && type(req.long_range) != 'bool')
+        return { error: 'long_range must be true or false.' };
     if (req.macs != null && (type(req.macs) != 'array' || length(req.macs) > 4096 ||
             length(filter(req.macs, (m) => type(m) != 'string' ||
                 !match(m, /^[0-9A-Fa-f]{2}([:-]?[0-9A-Fa-f]{2}){5}$/)))))
@@ -70,6 +77,7 @@ set = function(req) {
     uci.set('pulzr', 'ble', 'ble');
     if (req.enabled != null) uci.set('pulzr', 'ble', 'enabled', req.enabled ? '1' : '0');
     if (req.active != null) uci.set('pulzr', 'ble', 'active', req.active ? '1' : '0');
+    if (req.long_range != null) uci.set('pulzr', 'ble', 'long_range', req.long_range ? '1' : '0');
     if (req.oui != null) uci.set('pulzr', 'ble', 'oui', uc(trim(req.oui)));
     if (req.macs != null) {
         const list = uniq(sort(macs(req.macs)));
@@ -82,10 +90,12 @@ set = function(req) {
     // connection drops; an upload resumes from the sensor's offset).
     if (req.enabled == null) {
         const now = status();
-        if (now.enabled && (now.active != was.active || now.oui != was.oui ||
+        if (now.enabled && (now.active != was.active || now.longRange != was.longRange ||
+                            now.oui != was.oui ||
                             join(',', now.macs) != join(',', was.macs)))
             system('/etc/init.d/pulzr-ble restart');
-        return { ok: true, enabled: now.enabled, active: now.active, oui: now.oui, macs: now.macs };
+        return { ok: true, enabled: now.enabled, active: now.active, longRange: now.longRange,
+                 oui: now.oui, macs: now.macs };
     }
 
     // The boot files follow the setting either way. They matter only to the
