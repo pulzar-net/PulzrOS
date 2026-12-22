@@ -81,6 +81,7 @@ export default defineConfig({
 									{ label: 'Add-ons', slug: 'addons' },
 									{ label: 'Thread', slug: 'thread' },
 									{ label: 'Upgrading from ParkezeOS', slug: 'legacy-migration' },
+									{ label: 'Run your own manager', link: 'https://oss.pulzr.net/pulzros-manager/'},
 								],
 							},
 							{

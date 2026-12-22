@@ -20,6 +20,7 @@
   <a href="https://oss.pulzr.net/PulzrOS/"><b>Documentation</b></a> ·
   <a href="https://oss.pulzr.net/PulzrOS/getting-started">Quick start</a> ·
   <a href="https://oss.pulzr.net/PulzrOS/hardware/">Hardware</a> ·
+  <a href="https://github.com/pulzar-net/pulzros-manager">Manage gateways</a> ·
   <a href="https://github.com/pulzar-net/PulzrOS/releases">Releases</a>
 </p>
 
@@ -65,6 +66,10 @@ scripts/preclaim --org yc-demo --name "Bench Pi 4" --location 34.02,-118.28
 | Done | It waits until Pulzar sees the gateway, sets the location, and prints its page. |
 
 Pulzar takes the claim only into an org you are an admin of, and refuses a gateway that is already adopted. For an org you do not run, `--via <your org>` claims it into yours and offers it; it moves once one of that org's admins accepts. `--flash rpi4` runs `flash.sh` first. Staff sign in with the default `--realm admin`; an org's admins use `--realm net`. To come online during the run, put the gateway and the Mac on a switch with a DHCP router: the console still answers at `192.168.61.1` on the same cable. `python3 scripts/test-preclaim.py` runs it against a mock console.
+
+## Manage gateways
+
+A gateway needs no manager: its console holds every setting. To run a fleet, a manager adopts gateways, pushes their config and takes their reports over the protocol in [pulzros-manager](https://github.com/pulzar-net/pulzros-manager). That repo has the protocol as OpenAPI and AsyncAPI, a Python library with the pieces every manager needs, and a reference server you can run yourself. Pulzr Cloud is built on the same library. See its [docs](https://oss.pulzr.net/pulzros-manager/).
 
 ## Build from source
 
