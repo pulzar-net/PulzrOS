@@ -40,6 +40,45 @@ case "$1" in
     *) echo "usage: pulzr-modem-detect [--status|--set-slot N|--sync-slot]" >&2; exit 2 ;;
 esac
 
+# A parked modem is not looked for: ModemManager is stopped on purpose, and
+# "no modem" here would write modem_present=0 over the one the watchdog is
+# waiting on (pulzr-modem-park).
+parked="$(/usr/sbin/pulzr-modem-park status 2>/dev/null)"
+if [ -n "${parked}" ]; then
+    case "$1" in
+        --status)
+            if [ "${parked}" = off ]; then
+                printf '{"present":false,"parked":"off","reason":"Cellular is off."}\n'
+            else
+                printf '{"present":false,"parked":"rest","reason":"The modem kept failing and is parked until it settles."}\n'
+            fi
+            exit 0 ;;
+        --set-slot) echo "the modem is parked" >&2; exit 1 ;;
+        *) exit 0 ;;
+    esac
+fi
+
+# One at a time. Every interface coming up and every modem port appearing
+# runs this, and on Big RAK a modem dropping off USB stacked them up, each
+# with its own minute of mmcli. The rest leave: the one running will find
+# whatever they would have.
+LOCK=/var/run/pulzr/modem-detect.lock
+if [ "$1" != --status ]; then
+    mkdir -p /var/run/pulzr
+    if ! mkdir "${LOCK}" 2>/dev/null; then
+        holder="$(cat "${LOCK}/pid" 2>/dev/null)"
+        [ -n "${holder}" ] || { sleep 1; holder="$(cat "${LOCK}/pid" 2>/dev/null)"; }
+        if kill -0 "${holder:-0}" 2>/dev/null; then
+            [ "$1" = --set-slot ] && { echo "the modem is being detected; try again" >&2; exit 1; }
+            exit 0
+        fi
+        rm -rf "${LOCK}"
+        mkdir "${LOCK}" 2>/dev/null || exit 0
+    fi
+    echo $$ > "${LOCK}/pid"
+    trap 'rm -rf "${LOCK}"' EXIT
+fi
+
 # ModemManager enumerates asynchronously and a modem can take twenty seconds to
 # appear after a cold boot, so this waits rather than concluding there is none.
 modem_index=""

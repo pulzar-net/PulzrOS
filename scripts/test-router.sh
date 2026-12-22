@@ -417,6 +417,31 @@ check "failover: a second one is refused while it runs" '4' "$(failover wan 60)"
 "${T}/apply" revert >/dev/null 2>&1
 check "failover: revert ends it" 'null' "$(ports status | jq -c .pending)"
 
+# ── on and off: one switch for jacks, uplinks and radios ────────────────────
+
+sw() { local r; ports enable "$@" >"${T}/sw.out" 2>/dev/null && r=0 || r=$?; echo "${r}"; }
+check "switches: jacks by port:, uplinks by name" 'port:wan port:lan1 port:lan2 wan' \
+    "$(ports switches | jq -r '[.[] | select(.kind != "radio") | .name][0:4] | join(" ")')"
+check "switches: not something it has" '2' "$(sw radio9 off)"
+check "switches: on or off" '2' "$(sw port:lan1 sideways)"
+echo '{"wan": {"up": true, "l3_device": "wan", "route": [{"target": "0.0.0.0", "mask": 0, "nexthop": "10.0.0.1"}]},
+       "usbwan": {"up": false}}' > "${NET_JSON}"
+check "switches: the last uplink up stays on" '3' "$(sw wan off)"
+check "switches: so does its jack" '3' "$(sw port:wan off)"
+check "switches: a LAN jack off" '0' "$(sw port:lan1 off "" tester)"
+check "switches: kept apart from the layout" '["lan1"]' "$(jq -c .pulzr.switches.jacks_off "${UCI_JSON}")"
+check "switches: the jack carries nothing" 'false' "$(jq -c '[.network[] | .ports? // empty | .[]] | any(. == "lan1")' "${UCI_JSON}")"
+check "switches: Ethernet shows it off" 'false' "$(ports status | jq -c '.ports[] | select(.name == "lan1") | .enabled')"
+check "switches: waits to be confirmed, not a test" 'false lan1' "$(jq -r '"\(.pending.test) \(.name | ltrimstr("port:"))"' "${T}/sw.out")"
+"${T}/apply" revert >/dev/null 2>&1
+# (Putting the snapshot back is pulzr-apply's, against files this uci does not read.)
+check "switches: revert ends it" 'null' "$(ports status | jq -c .pending)"
+check "switches: cellular, down already, needs no other" '0 ["wwan"]' "$(sw cellular off) $(jq -c .down "${T}/sw.out")"
+check "switches: out of netifd" '"1"' "$(jq -c .network.wwan.disabled "${UCI_JSON}")"
+"${T}/apply" revert >/dev/null 2>&1
+check "switches: for a while, as a test" '0 true 45' "$(sw port:lan2 off 45) $(jq -r '"\(.pending.test) \(.seconds)"' "${T}/sw.out")"
+"${T}/apply" revert >/dev/null 2>&1
+
 # ── lan: exposed ports and cellular rules ───────────────────────────────────
 #
 # What pulzr-lan loads into its table (the nft fixture logs each script),

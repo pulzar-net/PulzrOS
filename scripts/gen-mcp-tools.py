@@ -121,6 +121,8 @@ TOOLS = {
     'GET /api/ports/status': ('ports', 'The Ethernet ports: link, speed, and whether each is WAN or LAN', 'read'),
     'POST /api/ports': ('set_ports', 'Make each Ethernet port WAN or LAN (ports). Confirm it with confirm_ports', 'destructive'),
     'POST /api/ports/addressing': ('set_wan_addressing', "A WAN port's addressing: DHCP, static, PPPoE, VLAN (port, addressing, vid)", 'destructive'),
+    'GET /api/interfaces': ('interfaces', 'Everything that can be switched on or off: Ethernet jacks (port:<name>), uplinks (wan, wwifi, wwan: cellular), Wi-Fi radios, lorawan, bluetooth', 'read'),
+    'POST /api/interfaces': ('set_interface', 'Switch a jack, uplink or radio on or off (name from interfaces, or cellular; enabled; seconds 30-600 for a timed test that comes back on its own). Refused when it would take down the last uplink up; confirm_change keeps an untimed one, revert_change ends either', 'destructive'),
     'POST /api/ports/failover': ('test_failover', 'Take an uplink down to test failover, then bring it back on its own (uplink: wan, wan_<port>, wwifi or wwifi2; seconds, 30-600). Refused unless another uplink is up; revert_change ends it early', 'destructive'),
     'POST /api/ports/confirm': ('confirm_ports', 'Keep the port change', 'write'),
     'POST /api/ports/revert': ('revert_ports', 'Undo the port change', 'write'),

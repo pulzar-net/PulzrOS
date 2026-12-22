@@ -135,6 +135,10 @@ reload() {
     /etc/init.d/firewall reload >/dev/null 2>&1
     /etc/init.d/dnsmasq reload >/dev/null 2>&1
     [ -x /usr/sbin/pulzr-uplinks ] && /usr/sbin/pulzr-uplinks apply >/dev/null 2>&1
+    # What the switches turn off that is not netifd's: the modem, LoRa,
+    # Bluetooth (pulzr-ports, ON AND OFF). A switch undone here comes back
+    # through this.
+    [ -x /usr/sbin/pulzr-ports ] && /usr/sbin/pulzr-ports enforce >/dev/null 2>&1
     # The SIM slot is the modem's, not netifd's: put back, it has to be asked
     # for (pulzr-modem-detect, "SIM SLOTS").
     [ -n "$(uci -q get pulzr.cellular.sim_slot)" ] && [ -x /usr/sbin/pulzr-modem-detect ] &&

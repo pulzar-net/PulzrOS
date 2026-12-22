@@ -28,7 +28,10 @@ stub() { printf '#!/bin/sh\n%s\n' "$2" > "${STUBS}/$1"; chmod +x "${STUBS}/$1"; 
 
 # Only the loop's own sleep is a look; the modem-detect follow-up and the
 # buffer flush sleep for nothing.
-stub sleep '[ "$1" = 60 ] || exit 0
+# mmcli's wait is real time, a little of it: an instant one would call a
+# slow stub hung.
+stub sleep '[ "$1" = 1 ] && exec /bin/sleep 0.05
+[ "$1" = 60 ] || exit 0
 n=$(( $(cat "$SANDBOX/ticks") + 1 )); echo $n > "$SANDBOX/ticks"
 [ "$RX_MODE" = grow ] && echo $(( n * 100 )) > "$RX"
 [ $n -ge "$TICKS" ] && kill $PPID; exit 0'
@@ -50,7 +53,7 @@ stub ifup 'echo "ifup $*" >> "$ACTIONS"
 # comes back as RESET_TO when the case says how it does. With MMCLI_RESET_FAILS
 # the modem no longer answers AT, and only its reset line does that.
 stub mmcli 'case "$*" in
-  *--output-keyvalue*) echo "modem.generic.state : $(cat "$SANDBOX/mm")" ;;
+  *--output-keyvalue*) [ -n "$MM_HANG" ] && exec /bin/sleep 30; echo "modem.generic.state : $(cat "$SANDBOX/mm")" ;;
   *--reset*) echo "mmcli $*" >> "$ACTIONS"; [ -n "$MMCLI_RESET_FAILS" ] && exit 1
              echo 10 > "$RX"
              [ -n "$RESET_TO" ] && { echo "$RESET_TO" > "$SANDBOX/mm"; echo false > "$SANDBOX/up"; } ;;
@@ -58,19 +61,32 @@ esac; exit 0'
 stub pulzr-hwline 'echo "hwline $*" >> "$ACTIONS"; echo 10 > "$RX"
 [ -n "$RESET_TO" ] && { echo "$RESET_TO" > "$SANDBOX/mm"; echo false > "$SANDBOX/up"; }; exit 0'
 stub reboot 'echo reboot >> "$ACTIONS"'
+# The modem's parking, in a file. `usb` is its USB device number: with
+# USB_FLAP it is a new one every time it is asked, a modem dropping off and
+# coming back.
+stub pulzr-modem-park 'P="$SANDBOX/parked"
+case "$1" in
+  off|rest) [ "$(cat "$P" 2>/dev/null)" = "$1" ] || { echo "$1" > "$P"; echo "park $1" >> "$ACTIONS"; } ;;
+  unpark) rm -f "$P"; echo unpark >> "$ACTIONS" ;;
+  sync) if [ "$DISABLED" = 1 ]; then [ "$(cat "$P" 2>/dev/null)" = off ] || { echo off > "$P"; echo "park off" >> "$ACTIONS"; }
+        elif [ "$(cat "$P" 2>/dev/null)" = off ]; then rm -f "$P"; echo unpark >> "$ACTIONS"; fi ;;
+  status) cat "$P" 2>/dev/null ;;
+  usb) n=$(cat "$SANDBOX/devnum"); [ -n "$USB_FLAP" ] && { n=$((n + 1)); echo $n > "$SANDBOX/devnum"; }; echo $n ;;
+esac; exit 0'
 
 fail=0
 # run NAME TICKS RX TUNNEL PROBE UPTIME UP MODEM RESET_TO IFUP_FIXES DISABLED WANT
 run() {
   local name="$1" ticks="$2" rx_mode="$3" tunnel="$4" cell_probe="$5" uptime="$6"
   echo 0 > "${SANDBOX}/ticks"; echo 5000 > "${RX}"; : > "${ACTIONS}"
+  echo 7 > "${SANDBOX}/devnum"; rm -f "${SANDBOX}/parked"
   echo "${uptime}.00 0.00" > "${SANDBOX}/uptime"
   echo "$7" > "${SANDBOX}/up"; echo false > "${SANDBOX}/pending"; echo "$8" > "${SANDBOX}/mm"
   # Backgrounded and waited on, so bash does not announce the stub's kill.
   SANDBOX="${SANDBOX}" RX="${RX}" ACTIONS="${ACTIONS}" TICKS="${ticks}" RX_MODE="${rx_mode}" \
     TUNNEL="${tunnel}" CELL_PROBE="${cell_probe}" RESET_TO="$9" IFUP_FIXES="${10}" \
     DISABLED="${11}" \
-    PULZR_SYS_NET="${SANDBOX}/net" PULZR_UPTIME_FILE="${SANDBOX}/uptime" \
+    PULZR_SYS_NET="${SANDBOX}/net" PULZR_UPTIME_FILE="${SANDBOX}/uptime" PULZR_RUN_DIR="${SANDBOX}/run" \
     PATH="${STUBS}:${PATH}" sh "${WATCHDOG}" 2>/dev/null &
   wait $! 2>/dev/null
   local got; got="$(paste -sd, "${ACTIONS}")"
@@ -101,6 +117,39 @@ run "no AT: reset by its line, then up"  12    grow waiting 1     25200  false s
 run "refused for good backs off, reboots" 32   flat waiting 1     25200  false searching  disabled ""    0   "$R,$I,$I,$I,$I,$I,reboot"
 run "refused, young: no reboot"          32    flat waiting 1     3600   false searching  disabled ""    0   "$R,$I,$I,$I,$I,$I"
 run "refused behind a wired tunnel"      32    flat up      1     25200  false searching  disabled ""    0   "$R,$I,$I,$I,$I,$I"
-run "cellular off in the console"        30    flat waiting 1     25200  false searching  disabled ""    1   ""
+run "cellular off in the console"        30    flat waiting 1     25200  false searching  disabled ""    1   "park off"
+
+# A modem that keeps failing is parked, not probed harder.
+MM_HANG=1 \
+run "ModemManager hung twice: parked"    6     grow waiting 1     25200  true  connected  ""       ""    0   "park rest"
+MM_HANG=1 \
+run "hung again after a park: longer"    25    grow waiting 1     25200  true  connected  ""       ""    0   "park rest,unpark,park rest"
+USB_FLAP=1 \
+run "dropping off USB: parked for good"  30    grow waiting 1     25200  true  connected  ""       ""    0   "park rest"
+
+# pulzr-modem-park against a sysfs of files: which hub port it disables.
+PARK="${ROOT_DIR}/feed/pulzr-cellular/files/usr/sbin/pulzr-modem-park"
+U="${SANDBOX}/usb"
+park_case() {   # name device class port-file want-after-off
+  rm -rf "${U}" "${SANDBOX}/park-state"; mkdir -p "${U}/$2" "$(dirname "${U}/$4")"
+  echo "$3" > "${U}/$2/bDeviceClass"; echo 0 > "${U}/$4"
+  local path="/sys/devices/platform/usb/$2"
+  PS="${SANDBOX}/park-state" PATH_STUB="${path}"
+  PULZR_MODEM_PARK_STATE="${SANDBOX}/park-state" PULZR_USB_DEVICES="${U}" PULZR_MM_INIT=/nonexistent \
+    WWAN_DEVICE="${path}" PATH="${SANDBOX}/parkbin:${PATH}" sh "${PARK}" off
+  local got; got="$(cat "${U}/$4")/$(cat "${SANDBOX}/park-state")"
+  PULZR_MODEM_PARK_STATE="${SANDBOX}/park-state" PULZR_USB_DEVICES="${U}" PULZR_MM_INIT=/nonexistent \
+    WWAN_DEVICE="${path}" PATH="${SANDBOX}/parkbin:${PATH}" sh "${PARK}" unpark
+  got="${got},$(cat "${U}/$4")"
+  if [ "${got}" = "$5" ]; then echo "ok    park: $1"; else echo "FAIL  park: $1: want [$5] got [${got}]"; fail=1; fi
+}
+mkdir -p "${SANDBOX}/parkbin"
+printf '#!/bin/sh\n[ "$3" = network.wwan.device ] && echo "$WWAN_DEVICE"\nexit 0\n' > "${SANDBOX}/parkbin/uci"
+printf '#!/bin/sh\nexit 0\n' > "${SANDBOX}/parkbin/logger"
+printf '#!/bin/sh\nexit 0\n' > "${SANDBOX}/parkbin/ifup"
+chmod +x "${SANDBOX}/parkbin/"*
+park_case "modem behind the RAK's hub"   1-1.1 ef '1-1:1.0/1-1-port1/disable' '1/off,0'
+park_case "modem on a root port"         1-2   00 '1-0:1.0/usb1-port2/disable' '1/off,0'
+park_case "never a hub"                  1-1   09 '1-0:1.0/usb1-port1/disable' '0/off,0'
 
 exit "${fail}"

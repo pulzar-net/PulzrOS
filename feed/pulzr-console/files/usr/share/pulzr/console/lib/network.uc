@@ -237,6 +237,9 @@ setCellular = function(req, session) {
 
     uci.commit('network');
     run('/sbin/ifup wwan >/dev/null 2>&1 &');
+    // Off is off: ModemManager stopped and the modem's port with it, not
+    // left probing (pulzr-modem-park). On brings both back.
+    run('[ -x /usr/sbin/pulzr-modem-park ] && /usr/sbin/pulzr-modem-park sync >/dev/null 2>&1 &');
     if (uci.get('network', 'usbwan'))
         run('/sbin/ifup usbwan >/dev/null 2>&1 &');
 

@@ -1,0 +1,113 @@
+#!/bin/sh
+#
+# Take the modem out of the gateway's way, and put it back.
+#
+#   pulzr-modem-park off       cellular switched off: ModemManager stopped and
+#                              the modem's USB port disabled, so it draws
+#                              nothing and enumerates nothing
+#   pulzr-modem-park rest      a modem that keeps failing: ModemManager
+#                              stopped, the port left on so the watchdog can
+#                              see whether it settles
+#   pulzr-modem-park unpark    ModemManager back, the port on, the modem
+#                              looked for again
+#   pulzr-modem-park sync      off while wwan is disabled, back once it is not
+#   pulzr-modem-park status    off, rest or nothing
+#   pulzr-modem-park usb       the modem's USB device number, while it has
+#                              one; "-" when it was never found
+#
+# ── WHY ────────────────────────────────────────────────────────────────────
+#
+# Big RAK, 2026-12-22 (RAK7289CV2: one MIPS core, 128 MB). Its modem dropped
+# off USB (-71/-32, marginal power) and came back as a new ModemManager modem
+# three times in twelve minutes. Every return set off ModemManager's full
+# probe, the hotplug's re-detection, an ifup, and the watchdog's own mmcli,
+# which sat in D state behind the hung USB transfer. Load 14, 18 MB free, the
+# LoRa forwarder's MQTT session timed out, and the gateway was unreachable for
+# five hours. With cellular turned off in the console it went to load 1.6 --
+# and ModemManager still burned 7% of the CPU probing a modem nobody wanted.
+#
+# So "off" means off: nothing probes the modem. And a modem that keeps
+# failing is left alone, instead of being probed harder each time.
+#
+# The port, not the device's `authorized`: a modem that drops and comes back
+# is a new device, authorized again by default. A disabled hub port stays
+# disabled until it is enabled (sysfs-bus-usb, port<N>/disable, Linux 4.13+).
+
+STATE="${PULZR_MODEM_PARK_STATE:-/var/run/pulzr/modem-parked}"
+USB="${PULZR_USB_DEVICES:-/sys/bus/usb/devices}"
+MM_INIT="${PULZR_MM_INIT:-/etc/init.d/modemmanager}"
+
+log() { logger -t modem -p daemon.notice "$*"; }
+
+# The modem's USB device name (1-1.1), from the sysfs path pulzr-modem-detect
+# wrote into wwan. Nothing before the modem was ever found.
+usb_name() {
+    local p
+    p="$(uci -q get network.wwan.device)"
+    p="${p##*/}"
+    case "${p}" in [0-9]*-[0-9]*) ;; *) return 1 ;; esac
+    case "${p}" in *[!0-9.-]*) return 1 ;; esac
+    echo "${p}"
+}
+
+# The hub port it hangs off: 1-1.1 is port 1 of hub 1-1, 1-1 is port 1 of
+# bus 1's root hub (usb1).
+port_file() {
+    local d="$1" hub n
+    case "${d}" in
+        *.*) hub="${d%.*}" n="${d##*.}"
+             echo "${USB}/${hub}:1.0/${hub}-port${n}/disable" ;;
+        *)   hub="${d%%-*}" n="${d#*-}"
+             echo "${USB}/${hub}-0:1.0/usb${hub}-port${n}/disable" ;;
+    esac
+}
+
+port() {
+    local d f
+    d="$(usb_name)" || return 0
+    f="$(port_file "${d}")"
+    [ -w "${f}" ] || return 0
+    # Never a hub: the RAKs' concentrator and power board hang off one.
+    [ "$(cat "${USB}/${d}/bDeviceClass" 2>/dev/null)" = 09 ] && return 0
+    echo "$1" > "${f}" 2>/dev/null
+}
+
+mm() { [ -x "${MM_INIT}" ] && "${MM_INIT}" "$1" >/dev/null 2>&1; }
+
+park() {
+    [ "$(cat "${STATE}" 2>/dev/null)" = "$1" ] && return 0
+    mkdir -p "${STATE%/*}"
+    echo "$1" > "${STATE}"
+    log "parking the modem ($1)${2:+: $2}"
+    mm stop
+    [ "$1" = off ] && port 1
+    return 0
+}
+
+unpark() {
+    [ -f "${STATE}" ] || return 0
+    rm -f "${STATE}"
+    log "unparking the modem"
+    port 0
+    mm start
+    # The modem's path, its GPS and wwan's ifup: pulzr-modem-detect waits for
+    # ModemManager to find it. Its own lock keeps this to one at a time.
+    ( /usr/sbin/pulzr-modem-detect >/dev/null 2>&1; [ "$(uci -q get network.wwan.disabled)" = 1 ] || ifup wwan ) &
+    return 0
+}
+
+case "$1" in
+    off|rest) park "$1" "$2" ;;
+    unpark) unpark ;;
+    sync)
+        if [ "$(uci -q get network.wwan.disabled)" = 1 ]; then
+            park off "cellular is off"
+        elif [ "$(cat "${STATE}" 2>/dev/null)" = off ]; then
+            unpark
+        fi
+        ;;
+    status) cat "${STATE}" 2>/dev/null ;;
+    # "-" when the modem was never found: nothing to watch, so nothing moves.
+    usb) if d="$(usb_name)"; then cat "${USB}/${d}/devnum" 2>/dev/null; else echo -; fi ;;
+    *) echo "usage: pulzr-modem-park {off|rest [why]|unpark|sync|status|usb}" >&2; exit 2 ;;
+esac

@@ -30,6 +30,9 @@ CONF_DIR=/var/run/pulzr/lora
 start_service() {
     local slots present
 
+    # Switched off (pulzr-ports enable lorawan off).
+    [ "$(uci -q get pulzr.lorawan.disabled)" = 1 ] && return 0
+
     # Re-run detection first. A concentrator can be hot-plugged on a Pi, and
     # starting against a stale UCI value is how you get a forwarder running
     # happily against hardware that is no longer there.

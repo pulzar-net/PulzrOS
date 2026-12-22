@@ -416,6 +416,30 @@ The proto's own `force_connection` is not used. It covers registration and
 connect but not the other failures that block, and re-running setup does
 nothing for a modem that has written the SIM off.
 
+### A failing modem is parked, not probed harder
+
+On 2026-12-22 Big RAK's modem dropped off USB (`-71`/`-32`, marginal power)
+and came back as a new modem three times in twelve minutes. Each return set
+off ModemManager's full probe, a re-detection and an `ifup`, and the
+watchdog's `mmcli` hung in D state behind the USB transfer. On one MIPS core
+with 128 MB the gateway sat at load 14 with 18 MB free, the LoRa forwarder's
+MQTT session timed out, and it was unreachable for five hours.
+
+| When | The watchdog |
+|---|---|
+| `mmcli` has not answered in 15 s | abandons it (a process in D state ignores KILL) and judges nothing on that look |
+| twice in a row | parks the modem: ModemManager stopped, nothing probes it |
+| the modem came back on USB as a new device 3 times in 10 min | parks it |
+| parked | leaves it for 10 min, doubling on each park up to 6 h, and until its USB device has held still for 10 min; then ModemManager starts again |
+| parked 30 min, nothing else reaching Pulzr Cloud, up 6 h | reboots, as for a link that is down |
+
+`pulzr-modem-detect` runs one at a time and not at all while the modem is
+parked. Cellular switched off (the cellular page, or `set_interface cellular`)
+parks it for good: ModemManager stopped and the modem's USB hub port disabled,
+so it draws nothing and enumerates nothing (`pulzr-modem-park off`). On
+Big RAK, ModemManager alone took 7% of the CPU and 11 MB with cellular off and
+the modem still probed.
+
 `scripts/test-cellular-watchdog.sh` drives all of it against stubs, in CI.
 
 ### Failover

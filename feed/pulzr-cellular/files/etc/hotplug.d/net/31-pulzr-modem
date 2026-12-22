@@ -9,6 +9,8 @@
 # nothing ran pulzr-modem-detect, which otherwise only another interface
 # coming up sets off (hotplug.d/iface/20-pulzr-modem).
 [ "${ACTION}" = "add" ] || exit 0
+# Parked (pulzr-modem-park): off, or left alone until it settles.
+[ -f /var/run/pulzr/modem-parked ] && exit 0
 (
     sleep 5
     case "$(basename "$(readlink -f "/sys/class/net/${INTERFACE}/device/driver")")" in

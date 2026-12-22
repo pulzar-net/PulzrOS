@@ -59,6 +59,31 @@
 # Down for half an hour, with the gateway up six hours and nothing reaching
 # Pulzr Cloud, it reboots, as the ladder does.
 #
+# ── A MODEM THAT KEEPS FAILING IS LEFT ALONE ───────────────────────────────
+#
+# Big RAK, 2026-12-22: the modem dropped off USB and came back as a new modem
+# three times in twelve minutes, ModemManager re-probed it each time, this
+# script's mmcli hung in D state behind it, and the single-core gateway sat
+# at load 14 with its LoRa forwarder timing out, for five hours. Probing
+# harder is what a failing modem cannot take, and neither can the gateway.
+#
+# So every mmcli here is given MM_WAIT seconds and then abandoned (a process
+# in D state ignores KILL, so it is not waited for either), and the modem is
+# parked -- ModemManager stopped, nothing probing it (pulzr-modem-park rest)
+# -- when
+#
+#   ModemManager has not answered on two looks in a row, or
+#   the modem came back on USB as a new device FLAPS times in FLAP_WINDOW.
+#
+# It stays parked for PARK_MIN, doubling on each park to PARK_MAX, and until
+# its USB device has stayed the same one for STABLE seconds: until it has
+# come back on its own. Then ModemManager starts again and the rows above
+# take over. A gateway with nothing but that modem still reboots by
+# DOWN_REBOOT's rule, which is what a parked modem gets a power cycle from.
+#
+# Cellular switched off (wwan disabled) parks it for good: the port is
+# disabled as well, and the modem draws nothing (pulzr-modem-park off).
+#
 # ── THE TRAFFIC LADDER ─────────────────────────────────────────────────────
 #
 # A receive counter that has not grown for STALL seconds earns a probe out of
@@ -103,23 +128,54 @@ RESET_AFTER=300
 # Setup takes seconds; ModemManager's own calls time out at 120s.
 PENDING_MAX=600
 DOWN_REBOOT=1800
+MM_WAIT=15
+FLAPS=3
+FLAP_WINDOW=600
+STABLE=600
+PARK_MIN=600
+PARK_MAX=21600
 
 SYS_NET="${PULZR_SYS_NET:-/sys/class/net}"
 UPTIME_FILE="${PULZR_UPTIME_FILE:-/proc/uptime}"
+RUN_DIR="${PULZR_RUN_DIR:-/var/run/pulzr}"
+mkdir -p "${RUN_DIR}"
 
 log() { logger -t pulzr-cellular -p daemon.notice "$*"; }
 
 field() { echo "$2" | jsonfilter -e "@.$1" 2>/dev/null; }
 
+# mmcli's answer, or status 2 when it gave none in MM_WAIT seconds. Polled
+# rather than pulzr-timeout: that one waits for the process it killed, and a
+# process in D state outlives KILL until its USB transfer ends.
+mm_query() {
+    local out="${RUN_DIR}/mmcli.$$" pid n=0
+    mmcli "$@" > "${out}" 2>/dev/null &
+    pid=$!
+    while kill -0 "${pid}" 2>/dev/null; do
+        if [ "${n}" -ge "${MM_WAIT}" ]; then
+            kill -KILL "${pid}" 2>/dev/null
+            rm -f "${out}"
+            return 2
+        fi
+        sleep 1
+        n=$((n + 1))
+    done
+    wait "${pid}" 2>/dev/null
+    cat "${out}"
+    rm -f "${out}"
+}
+
 modem_state() {
-    mmcli -m any --output-keyvalue 2>/dev/null \
-        | sed -n 's/^modem\.generic\.state *: *//p' | head -n1
+    local kv
+    kv="$(mm_query -m any --output-keyvalue)" || return 2
+    echo "${kv}" | sed -n 's/^modem\.generic\.state *: *//p' | head -n1
 }
 
 clock=0
 last_rx="" stalled=0 rung=0
 attempts=0 last_attempt=-100000 resets=0 last_reset=-100000
 seen_key="" seen=0 pending_since="" down_since=""
+hung=0 usb_last="" flaps=0 last_flap=-100000 parks=0 parked_at=0 stable_since=0
 
 # The same condition on consecutive looks: SETTLE of them, or $2.
 settled() {
@@ -134,12 +190,50 @@ settled() {
 # $1 shifted left once per earlier try in $2, capped at GAP_MAX. Capped before
 # shifting: a SIM refused for weeks must not overflow it.
 backoff() {
-    local n="$2"
+    local n="$2" cap="${3:-${GAP_MAX}}"
     [ "${n}" -gt 0 ] && n=$((n - 1))
     [ "${n}" -gt 5 ] && n=5
     n=$(($1 << n))
-    [ "${n}" -gt "${GAP_MAX}" ] && n="${GAP_MAX}"
+    [ "${n}" -gt "${cap}" ] && n="${cap}"
     echo "${n}"
+}
+
+# A modem that drops off USB comes back with a new device number. Counted
+# when it comes back, not when it goes: gone and back is one drop.
+watch_usb() {
+    local d
+    d="$(pulzr-modem-park usb)"
+    [ -n "${d}" ] || return 1
+    if [ -n "${usb_last}" ] && [ "${d}" != "${usb_last}" ]; then
+        [ $((clock - last_flap)) -ge "${FLAP_WINDOW}" ] && flaps=0
+        flaps=$((flaps + 1)) last_flap="${clock}"
+    fi
+    usb_last="${d}"
+    [ "${flaps}" -ge "${FLAPS}" ] || return 1
+    rest "the modem dropped off USB ${flaps} times in ${FLAP_WINDOW}s"
+}
+
+rest() {
+    parks=$((parks + 1)) parked_at="${clock}" stable_since="${clock}" flaps=0 hung=0
+    log "$1; parking it for at least $(backoff "${PARK_MIN}" "${parks}" "${PARK_MAX}")s"
+    pulzr-modem-park rest "$1"
+}
+
+# Parked: back once its time is up and its USB device has held still.
+unrest() {
+    local d
+    d="$(pulzr-modem-park usb)"
+    [ -n "${d}" ] && [ "${d}" = "${usb_last}" ] || stable_since="${clock}"
+    [ -n "${d}" ] && usb_last="${d}"
+    if [ $((clock - parked_at)) -ge "${DOWN_REBOOT}" ] \
+       && [ "$(pulzr-backhaul-check --tunnel 2>/dev/null)" != "up" ]; then
+        reboot_if_stranded "the modem has been parked for $((clock - parked_at))s"
+    fi
+    [ $((clock - parked_at)) -ge "$(backoff "${PARK_MIN}" "${parks}" "${PARK_MAX}")" ] || return 0
+    [ $((clock - stable_since)) -ge "${STABLE}" ] || return 0
+    log "the modem has held still on USB for ${STABLE}s; trying it again"
+    attempts=0 resets=0 seen_key="" pending_since="" down_since="" last_rx=""
+    pulzr-modem-park unpark
 }
 
 bring_up() {
@@ -240,23 +334,43 @@ judge_traffic() {
     esac
 }
 
+# Off at boot is off before the first look: ModemManager has started by now
+# and is probing a modem nobody wants.
+pulzr-modem-park sync
+
 while :; do
     sleep "${INTERVAL}"
     clock=$((clock + INTERVAL))
 
+    pulzr-modem-park sync
+    if [ "$(pulzr-modem-park status)" = rest ]; then
+        unrest
+        continue
+    fi
+
     if [ "$(uci -q get pulzr.cellular.modem_present)" != "1" ] \
        || [ "$(uci -q get network.wwan.disabled)" = "1" ]; then
         last_rx="" stalled=0 rung=0 seen_key="" pending_since="" down_since=""
-        attempts=0 resets=0
+        attempts=0 resets=0 hung=0 flaps=0
         continue
     fi
+
+    watch_usb && continue
 
     status="$(ifstatus wwan 2>/dev/null)"
     up="$(field up "${status}")"
     mm="$(modem_state)"
+    if [ $? = 2 ]; then
+        # No answer is no news: nothing is judged on it.
+        hung=$((hung + 1))
+        [ "${hung}" -ge 2 ] && rest "ModemManager has not answered in ${MM_WAIT}s, twice"
+        continue
+    else
+        hung=0
+    fi
 
     if [ "${up}" = "true" ] && [ "${mm}" = "connected" ]; then
-        attempts=0 resets=0 seen_key="" pending_since="" down_since=""
+        attempts=0 resets=0 seen_key="" pending_since="" down_since="" parks=0
         judge_traffic "$(field l3_device "${status}")"
         continue
     fi

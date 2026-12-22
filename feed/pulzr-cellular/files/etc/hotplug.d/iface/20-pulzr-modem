@@ -2,4 +2,6 @@
 # Re-bind the cellular interface when a modem appears or moves ports.
 [ "${ACTION}" = "ifup" ] || exit 0
 [ "${INTERFACE}" = "wwan" ] && exit 0    # avoid recursing on our own ifup
+# Parked (pulzr-modem-park): off, or left alone until it settles.
+[ -f /var/run/pulzr/modem-parked ] && exit 0
 ( /usr/sbin/pulzr-modem-detect >/dev/null 2>&1 ) &

@@ -282,6 +282,17 @@
    }
   },
   {
+   "name": "interfaces",
+   "route": "GET /api/interfaces",
+   "description": "Everything that can be switched on or off: Ethernet jacks (port:<name>), uplinks (wan, wwifi, wwan: cellular), Wi-Fi radios, lorawan, bluetooth",
+   "kind": "read",
+   "inputSchema": {
+    "type": "object",
+    "properties": {},
+    "additionalProperties": false
+   }
+  },
+  {
    "name": "io",
    "route": "GET /api/io/status",
    "description": "The board's digital inputs and outputs",
@@ -909,6 +920,21 @@
      "device": {},
      "slot": {},
      "source": {}
+    },
+    "additionalProperties": false
+   }
+  },
+  {
+   "name": "set_interface",
+   "route": "POST /api/interfaces",
+   "description": "Switch a jack, uplink or radio on or off (name from interfaces, or cellular; enabled; seconds 30-600 for a timed test that comes back on its own). Refused when it would take down the last uplink up; confirm_change keeps an untimed one, revert_change ends either",
+   "kind": "destructive",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "enabled": {},
+     "name": {},
+     "seconds": {}
     },
     "additionalProperties": false
    }

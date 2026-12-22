@@ -88,7 +88,33 @@ pulzr-ports confirm         keep it (exit 3 while it settles)
 pulzr-ports revert          undo it now
 pulzr-ports failover <uplink> <seconds>
                             take wan, wan_<port>, wwifi or wwifi2 down for 30-600 s
+pulzr-ports switches        everything that can be switched on or off
+pulzr-ports enable <name> on|off [seconds]
+                            switch one; with seconds, a test that comes back
 ```
+
+## On and off
+
+One switch for everything that carries traffic or listens: the MCP tools
+`interfaces` and `set_interface` (`GET` and `POST /api/interfaces`).
+
+| Name | What it is | Off means |
+|---|---|---|
+| `port:wan`, `port:lan1` | an Ethernet jack | in no interface or bridge, its VLANs with it (`pulzr.switches.jacks_off`) |
+| `wan`, `wan_<port>`, `wwifi`, `wwifi2`, `wwan`, `usbwan` | an uplink | out of netifd (`network.<iface>.disabled`) |
+| `cellular` | `wwan` and `usbwan` | the same, and the modem parked: ModemManager stopped, its USB port disabled |
+| `radio0`, `radio1` | a Wi-Fi radio | `wireless.<radio>.disabled` |
+| `lorawan` | the LoRa concentrators | the packet forwarder stopped (`pulzr.lorawan.disabled`) |
+| `bluetooth` | the Bluetooth scanner | `pulzr.ble.enabled` 0 |
+
+Each is a `pulzr-apply` change. Without `seconds` it is kept once confirmed
+(`confirm_change`), as any setting that can cut the gateway off; with
+`seconds` (30 to 600) it is a test, as `failover` is, and comes back at the
+deadline, after a reboot, or on `revert_change`. Turning something off is
+refused when it would take down the last uplink that is up.
+
+The switch outlives a layout change: a jack switched off stays off when the
+Ethernet page sets the layout again.
 
 ## Testing failover
 

@@ -513,6 +513,14 @@ const ROUTES = {
         const result = actions.testFailover(req, s);
         return result.error ? error(409, result.error) : respond(200, result);
     },
+    // One switch for every jack, uplink and radio, cellular included: on or
+    // off for good once confirmed, or off for `seconds` and back on its own,
+    // as the failover test above. pulzr-ports arms it (ON AND OFF).
+    'GET  /api/interfaces':       () => respond(200, ports.switches()),
+    'POST /api/interfaces':       (env, req, s) => {
+        const result = actions.setEnabled(req, s);
+        return result.error ? error(409, result.error) : respond(200, result);
+    },
     'POST /api/ports/confirm':    (env, req, s) => {
         const result = actions.confirmPorts(req, s);
         return result.error ? error(409, result.error) : respond(200, result);
