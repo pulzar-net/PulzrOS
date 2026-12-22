@@ -142,12 +142,13 @@ staging = function(len) {
     return { path: '/tmp/pulzr-firmware.img', room: ram, onCard: false, ram };
 };
 
-// Whether sysupgrade can read `path` where it is: in /tmp, or on the card.
-// Anything else is on the system sysupgrade is about to overwrite.
+// Whether the image is in /tmp already, so sysupgrade can take it as it is.
+// Not the card: OpenWrt 25.12's sysupgrade copies any image outside /tmp into
+// /tmp/sysupgrade.img with every service still running, and a 22 MB image on
+// Big RAK's card (RAK7289CV2, 17 MB available) took it dark that way on
+// 22 Dec 2026. A card image goes through handoff like a flash one.
 inRam = function(path) {
-    if (match(path, /^\/tmp\//)) return true;
-    const mount = _m_uci.cursor().get('pulzr', 'storage', 'mount');
-    return !!(mount && length(mount) && index(path, mount + '/') == 0);
+    return !!match(path, /^\/tmp\//);
 };
 
 meminfoAvailable = function() {
@@ -269,7 +270,7 @@ apply = function(IMAGE, manifest, issuer, owned, staff, allowDowngrade) {
     //
     // Only for an image sysupgrade can read where it is. OpenWrt 25.12's
     // sysupgrade copies any other image to /tmp/sysupgrade.img before it
-    // checks it, -T included: for an image waiting on the flash that is the
+    // checks it, -T included: for an image on the card or the flash that is the
     // whole image in RAM with every service running, the memory this path
     // exists to avoid. pulzr-firmware handoff runs the check on its copy in
     // /tmp instead, once the services are stopped.
@@ -367,8 +368,8 @@ apply = function(IMAGE, manifest, issuer, owned, staff, allowDowngrade) {
 
     // Detached, after a pause, so this response reaches the browser before
     // sysupgrade stops uhttpd. Settings kept. An image that waited on the
-    // flash goes through handoff, which moves it (copies it, if it is not
-    // ours) into /tmp first; see flashRoom.
+    // card or the flash goes through handoff, which stops the services and
+    // moves it (copies it, if it is not ours) into /tmp first; see flashRoom.
     if (inRam(IMAGE))
         _m_util.run(sprintf('(sleep 3; sysupgrade %s) >/dev/null 2>&1 &', quoted));
     else
