@@ -61,7 +61,7 @@ top = {"gateway_eui": str, "state_dir": str, "broker": dict, "firmware": dict, "
 broker = {"host": str, "port": int, "ca": str, "username": str, "password_file": str}
 ble = {"enabled": bool, "transport": str, "interval_secs": int, "admit": list,
        "admit_all": bool, "min_rssi": int, "active": bool, "parsed": bool,
-       "commands": bool, "random_address": bool}
+       "commands": bool, "random_address": bool, "long_range": bool}
 for table, keys in ((c, top), (c["broker"], broker), (c["ble"], ble)):
     for k, v in table.items():
         if k not in keys: sys.exit(f"unknown key {k}")
@@ -122,6 +122,14 @@ set_uci ble.interval 30; set_uci ble.min_rssi -85
 out="$(config | validate 2>&1)"
 check "good values kept" "interval_secs=30 min_rssi=-85" \
     "$(echo "${out}" | grep -E '^(interval_secs|min_rssi)=' | tr '\n' ' ' | sed 's/ $//')"
+
+# --- long range ----------------------------------------------------------------
+clear_uci; adopted; set_uci ble.oui BC5729
+check "long range off by default" "" "$(config | validate 2>&1 | grep '^long_range=')"
+set_uci ble.long_range 1
+check "long_range 1 scans Coded too" "long_range=True" "$(config | validate 2>&1 | grep '^long_range=')"
+set_uci ble.long_range 0
+check "long_range 0 is off" "" "$(config | validate 2>&1 | grep '^long_range=')"
 
 # --- the controller -----------------------------------------------------------
 clear_uci; adopted; set_uci ble.oui BC5729
