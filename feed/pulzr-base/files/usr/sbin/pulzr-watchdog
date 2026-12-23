@@ -47,12 +47,25 @@ let fs = require('fs');
 const RUN = getenv('PULZR_WATCHDOG_RUN') ?? '/var/run/pulzr/watchdog';
 const STATE = RUN + '/state.json';
 const DEVICE = getenv('PULZR_WATCHDOG_DEVICE') ?? '/dev/watchdog';
+// Written by /etc/init.d/pulzr-boot-done, the last thing boot runs.
+const BOOTED = getenv('PULZR_WATCHDOG_BOOTED') ?? '/var/run/pulzr/booted';
+// Its rc.d link: without one nothing will write BOOTED, and a boot is taken
+// as finished at GRACE rather than judged wedged at BOOT_LIMIT.
+const BOOT_DONE = '/etc/rc.d/S99pulzr-boot-done';
 
 const FEED_MS = 5000;       // procd's own interval; the driver's timeout is 30 s
 const SAMPLE_MS = 10000;
 const PROBE_EVERY = 60;     // seconds between rounds of sshd and console
 const PROBE_TIMEOUT = 20;   // a round still out after this failed
 const GRACE = 300;          // seconds after boot before anything is judged
+// A boot that has not finished by now is wedged, not slow. Until then nothing
+// is judged: the first boot after an install restores the settings and runs
+// every uci-defaults script, and on a RAK7289CV2 with its modem starting that
+// took past GRACE with sshd not yet up. Its probe rounds, taken in the grace,
+// read as three unanswered rounds the moment judging began, and the gateway
+// was rebooted before its first boot could finish, every boot (Big RAK on
+// 0.7.34, 23 Dec 2026).
+const BOOT_LIMIT = 1800;
 const WINDOW = 120;         // seconds a memory condition has to last
 const THRASH_RATE = 500;    // page refaults per second, averaged over WINDOW
 const THRASH_AVAIL_KB = 16384;
@@ -105,10 +118,15 @@ history = function() {
 //   s.samples   [{ t, avail, refaults }], oldest first, t in uptime seconds
 //   s.rounds    [{ t, ssh, console }], oldest first
 //   s.history   pulzr-reboot list
+//   s.booted    whether boot has finished (absent: it has)
+//   s.from      uptime judging began at: the end of GRACE, or the end of boot
+//               if that was later. Nothing sampled before it counts.
 //
 // Returns { judging, healthy, reason }.
 decide = function(s) {
-    if (s.uptime < GRACE)
+    const booted = s.booted ?? true;
+    const from = s.from ?? GRACE;
+    if (booted ? s.uptime < from : s.uptime < BOOT_LIMIT)
         return { judging: false, healthy: true, reason: 'starting' };
 
     const h = s.history ?? [];
@@ -119,7 +137,11 @@ decide = function(s) {
         return { judging: false, healthy: true,
                  reason: sprintf('capped: %d health reboots in a row, each within the hour', CAP) };
 
-    const samples = filter(s.samples ?? [], (x) => x.t >= s.uptime - WINDOW - SAMPLE_MS / 1000);
+    if (!booted)
+        return { judging: true, healthy: false,
+                 reason: sprintf('boot did not finish: %d min after power-on', BOOT_LIMIT / 60) };
+
+    const samples = filter(s.samples ?? [], (x) => x.t >= from && x.t >= s.uptime - WINDOW - SAMPLE_MS / 1000);
     const first = samples[0], last = samples[length(samples) - 1];
     if (first && last && last.t - first.t >= WINDOW - SAMPLE_MS / 1000) {
         const span = last.t - first.t;
@@ -138,7 +160,7 @@ decide = function(s) {
                                      LOW_AVAIL_KB / 1024, span) };
     }
 
-    const r = s.rounds ?? [];
+    const r = filter(s.rounds ?? [], (x) => x.t >= from);
     if (length(r) >= DEAF_ROUNDS) {
         let deaf = true;
         for (let i = length(r) - DEAF_ROUNDS; i < length(r); i++)
@@ -197,6 +219,8 @@ run = function() {
     // The history changes only at a boot, so it is read once, when judging
     // starts, not forked for every sample.
     let hist = null;
+    // When boot finished, in uptime; judging starts at the later of it and GRACE.
+    let booted_at = null;
 
     const feed = function() {
         if (feeding && wdt) { wdt.write('1'); wdt.flush(); }
@@ -209,7 +233,10 @@ run = function() {
             at: now, healthy: verdict.healthy, judging: verdict.judging, reason: verdict.reason,
             feeding, tripped, availableKb: avail, refaultRate: rate,
             ssh: rounds[length(rounds) - 1]?.ssh, console: rounds[length(rounds) - 1]?.console,
-            device: wdt ? DEVICE : null, bootstatus,
+            // Armed: the open succeeded, which is what starts the hardware
+            // counting. Not armed: procd kept it (see the open above).
+            device: wdt ? DEVICE : null, armed: !!wdt, bootstatus,
+            booted: booted_at != null,
         }));
         fs.rename(tmp, STATE);
     };
@@ -256,8 +283,12 @@ run = function() {
 
         if (!tripped) {
             const was = verdict;
-            if (hist == null && now >= GRACE) hist = history();
-            verdict = decide({ uptime: now, samples, rounds, history: hist ?? [] });
+            if (booted_at == null && (fs.access(BOOTED) || (now >= GRACE && !fs.access(BOOT_DONE))))
+                booted_at = now;
+            const from = booted_at == null ? null : (booted_at > GRACE ? booted_at : GRACE);
+            if (hist == null && (from != null ? now >= from : now >= BOOT_LIMIT)) hist = history();
+            verdict = decide({ uptime: now, samples, rounds, history: hist ?? [],
+                               booted: booted_at != null, from });
             if (was.reason != verdict.reason && verdict.reason && match(verdict.reason, /^capped/))
                 log('warning', verdict.reason);
             if (!verdict.healthy) trip(verdict.reason);

@@ -35,7 +35,8 @@ within the driver's timeout, 30 seconds on most boards.
 
 Guards:
 
-- **Boot grace**: nothing is judged in the first 5 minutes after boot.
+- **Boot grace**: nothing is judged until boot has finished (`/etc/init.d/pulzr-boot-done`, the last boot script) and 5 minutes have passed, and nothing sampled before then counts. The first boot after an install restores the settings and runs every uci-defaults script; on a RAK7289CV2 that ran past 5 minutes with sshd not yet up, and the probes from those minutes read as an unresponsive gateway.
+- **Wedged boot**: a boot that has not finished 30 minutes after power-on is judged unhealthy (`boot did not finish`).
 - **Loop cap**: after 3 health reboots in a row, each within an hour of boot,
   the daemon stops judging and only feeds. The history shows why.
 - **Clean stop**: stopping the service writes the magic close and gives the

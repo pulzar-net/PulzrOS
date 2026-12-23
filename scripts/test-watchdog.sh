@@ -99,6 +99,21 @@ expect "sshd answered in the last round: healthy" "true" "$(field "${out}" healt
 out="$(decide "{\"uptime\":1000,\"samples\":[],\"rounds\":$(rounds 1000 false true),\"history\":[]}")"
 expect "the console answered in the last round: healthy" "true" "$(field "${out}" healthy)"
 
+# A slow first boot: rounds unanswered while it was still starting do not
+# count once judging begins, and nothing is judged until boot has finished.
+out="$(decide "{\"uptime\":310,\"samples\":[],\"rounds\":$(rounds 300 false false),\"history\":[]}")"
+expect "rounds from the grace do not count" "true" "$(field "${out}" healthy)"
+out="$(decide "{\"uptime\":1000,\"samples\":[],\"rounds\":$(rounds 1000 false false),\"history\":[],\"booted\":false}")"
+expect "boot still running: not judged" "false" "$(field "${out}" judging)"
+out="$(decide "{\"uptime\":1000,\"samples\":$(samples 1000 2000 0),\"rounds\":[],\"history\":[],\"booted\":true,\"from\":950}")"
+expect "boot finished late: memory before it does not count" "true" "$(field "${out}" healthy)"
+out="$(decide "{\"uptime\":1500,\"samples\":[],\"rounds\":$(rounds 1490 false false),\"history\":[],\"booted\":true,\"from\":1200}")"
+case "$(field "${out}" reason)" in "unresponsive: "*) r=yes ;; *) r="$(field "${out}" reason)" ;; esac
+expect "after a late boot, three rounds unanswered: unresponsive" "yes" "${r}"
+out="$(decide "{\"uptime\":1810,\"samples\":[],\"rounds\":[],\"history\":[],\"booted\":false}")"
+case "$(field "${out}" reason)" in "boot did not finish: "*) r=yes ;; *) r="$(field "${out}" reason)" ;; esac
+expect "a boot still running after 30 min: wedged" "yes" "${r}"
+
 loop='[{"cause":"health","uptime":700},{"cause":"health","uptime":900},{"cause":"health","uptime":650}]'
 out="$(decide "{\"uptime\":1000,\"samples\":$(samples 1000 8000 10000),\"rounds\":[],\"history\":${loop}}")"
 expect "three quick health reboots: no longer judged" "false" "$(field "${out}" judging)"

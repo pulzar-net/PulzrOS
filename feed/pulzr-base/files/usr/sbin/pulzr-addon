@@ -127,6 +127,15 @@ const SETTLE = 60, EVERY = 30, WINDOW = 300;
 // without its radios for a quarter of an hour, and few enough that a gateway
 // offline for a day spends nine attempts, not forty.
 const BACKOFF_FIRST = 60, BACKOFF_MAX = 21600;
+// Memory an install needs free before apk starts: apk reads the indexes and
+// unpacks through memory, and a 128 MB gateway that starts it with less goes
+// into the swapless thrash that took Big RAK (RAK7289CV2) offline until it
+// was power-cycled. With everything running it sits at about 19 MB.
+const MEM_NEED_KB = 16384;
+// A restore waits this long after power-on: the modem, ModemManager, the LNS
+// and the forwarders all start in the first minutes, and that is when a
+// gateway has least memory to spare. The backoff above reaches it by itself.
+const RESTORE_AFTER = 600;
 // Room an install leaves on the overlay beyond what the add-on takes.
 const SPARE = 2 * 1024 * 1024;
 const JOURNAL_KEEP = 200;
@@ -519,6 +528,16 @@ let fetchPackage = (url, path, want) => {
     return null;
 };
 
+let memAvailableKb = () => {
+    let m = match(fs.readfile(ROOT + '/proc/meminfo') ?? '', /MemAvailable:\s+([0-9]+) kB/);
+    return m ? +m[1] : null;
+};
+
+let uptimeSec = () => {
+    let m = match(fs.readfile(ROOT + '/proc/uptime') ?? '', /^([0-9]+)/);
+    return m ? +m[1] : null;
+};
+
 let freeBytes = () => {
     let target = fs.stat(ROOT + '/overlay')?.type == 'directory' ? ROOT + '/overlay' : ROOT + '/';
     let r = run(['df', '-Pk', target]);
@@ -638,6 +657,13 @@ let install = (name, by, action) => {
     let index = dir + '/packages.adb';
     err = fetchSmall(sprintf('%s/%s/packages.adb', url, a), index);
     if (err) return fail(name, by, action, err, true);
+
+    // Before apk, which is the part that needs it. Transient: a restore waits
+    // and tries again, a person is told to.
+    let avail = memAvailableKb();
+    if (avail != null && avail < MEM_NEED_KB)
+        return fail(name, by, action, sprintf('Installing an add-on needs %d MB of free memory and this gateway has %d MB.',
+                                              MEM_NEED_KB / 1024, avail / 1024), true);
 
     // Everything apk would install for it, so a dependency is held to the
     // same rules as the add-on asked for.
@@ -767,6 +793,8 @@ let restore = () => {
     let missing = filter(wanted(), (n) => match(n, NAME) && !(n in builtin) && !installed(n));
     if (!length(missing)) return { transient: false };
     if (firmwarePending()) return { transient: true };
+    let up = uptimeSec();
+    if (up != null && up < RESTORE_AFTER) return { transient: true };
     if (!lock({ action: 'restore', name: join(' ', missing), by: 'restore' })) return { transient: true };
 
     // An add-on that cannot be restored on this firmware is recorded once,

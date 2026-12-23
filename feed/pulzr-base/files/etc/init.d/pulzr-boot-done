@@ -1,0 +1,18 @@
+#!/bin/sh /etc/rc.common
+#
+# The end of boot, for pulzr-watchdog, which judges nothing before it: a first
+# boot after an install restores the settings and runs every uci-defaults
+# script, and a gateway is not unresponsive for being slow to start sshd then.
+# Last, so a boot script that never returns leaves it unwritten, and the
+# watchdog's BOOT_LIMIT catches that boot instead.
+
+START=99
+
+boot() {
+	mkdir -p /var/run/pulzr
+	touch /var/run/pulzr/booted
+}
+
+start() {
+	:
+}
