@@ -1,6 +1,6 @@
 /** Formatting helpers. Pure functions, no React. */
 
-import type { ModemKind, Reboot, RebootCause } from '@/types';
+import type { ModemKind, PowerEvent, PowerState, Reboot, RebootCause } from '@/types';
 
 /** Seconds as a coarse human duration: "3d 4h", "12m". */
 export function duration(seconds: number | null | undefined): string {
@@ -98,8 +98,9 @@ const REBOOT_CAUSES: Record<RebootCause, string> = {
   install: 'Firmware install',
   health: 'Health watchdog',
   recovery: 'Uplink recovery',
+  power: 'Power lost',
   watchdog: 'Hardware watchdog',
-  power: 'Power loss or crash',
+  unknown: 'Not recorded',
 };
 
 /** "Health watchdog: memory thrashing: …", "Restarted by joe". The words
@@ -111,11 +112,28 @@ export function rebootCause(r: Reboot): string {
 }
 
 /** When it went down: today's as a time, older ones with the date. */
-export function rebootAt(r: Reboot): string {
+export function rebootAt(r: { at: number | null }): string {
   if (r.at == null) return 'Unknown time';
   const at = new Date(r.at * 1000);
   const today = new Date().toDateString() === at.toDateString();
   return today
     ? at.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
     : at.toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
+}
+
+/** What the gateway runs on now: "Mains", "Battery, 82%", "Lost 4 s ago".
+    The words app.pulzr.net uses for the same report. */
+export function powerInput(p: PowerState): string {
+  if (p.input === 'battery') {
+    const pct = p.battery?.remainingPercent;
+    return pct != null ? `Battery, ${Math.round(pct)}%` : 'Battery';
+  }
+  if (p.input === 'lost') return p.lostAgo != null ? `Lost ${duration(p.lostAgo)} ago` : 'Lost';
+  return 'Mains';
+}
+
+/** "Back after 3 s", "Rebooted". */
+export function powerOutcome(e: PowerEvent): string {
+  if (e.outcome === 'restored') return e.outSeconds != null ? `Back after ${duration(e.outSeconds)}` : 'Back';
+  return 'Ran out of charge and rebooted';
 }

@@ -79,6 +79,7 @@ export default defineConfig({
 									{ label: 'Firmware updates and signing', slug: 'firmware' },
 									{ label: 'Logging', slug: 'logging' },
 									{ label: 'Watchdog and reboots', slug: 'watchdog' },
+									{ label: 'Power loss', slug: 'power' },
 									{ label: 'Add-ons', slug: 'addons' },
 									{ label: 'Thread', slug: 'thread' },
 									{ label: 'Upgrading from ParkezeOS', slug: 'legacy-migration' },

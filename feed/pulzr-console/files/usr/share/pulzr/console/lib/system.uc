@@ -130,6 +130,9 @@ summary = function() {
             reboots:  runJson('/usr/sbin/pulzr-reboot list 2>/dev/null') ?? [],
             // Whether the hardware watchdog is being fed, and why not.
             watchdog: runJson('/usr/sbin/pulzr-watchdog status 2>/dev/null'),
+            // The input power now and its losses (pulzr-power), as the report
+            // gives Pulzr Cloud; null on a gateway without a power-fail input.
+            power:    runJson('/usr/sbin/pulzr-power status 2>/dev/null'),
         },
     };
 };

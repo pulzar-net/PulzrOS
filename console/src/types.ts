@@ -96,12 +96,37 @@ export interface SystemSummary {
     /** pulzr-reboot list: newest first, at most ten. */
     reboots: Reboot[];
     watchdog: WatchdogState | null;
+    /** pulzr-power status; null on a gateway without a power-fail input. */
+    power?: PowerState | null;
   };
 }
 
 /** Why the gateway went down. Recorded before it does (asked, install,
-    health, recovery), or worked out at the next boot (watchdog, power). */
-export type RebootCause = 'asked' | 'install' | 'health' | 'recovery' | 'watchdog' | 'power';
+    health, recovery, power when the power-fail input fired), or worked out
+    at the next boot (watchdog, unknown). */
+export type RebootCause = 'asked' | 'install' | 'health' | 'recovery' | 'power' | 'watchdog' | 'unknown';
+
+/** One power loss: one it lived through (restored, with how long it was
+    out) or one its charge did not outlast (rebooted). */
+export interface PowerEvent {
+  /** Unix seconds the input failed; null when the clock was not set. */
+  at: number | null;
+  boot: string;
+  /** Seconds it had been up when the input failed. */
+  uptime: number | null;
+  outcome: 'restored' | 'rebooted';
+  outSeconds: number | null;
+}
+
+export interface PowerState {
+  /** What it runs on now. lost: the input is out and only the charge holds it. */
+  input: 'mains' | 'lost' | 'battery';
+  /** Seconds since the input failed, while it is out. */
+  lostAgo: number | null;
+  battery: { state: string; remainingPercent?: number; voltage?: number } | null;
+  /** Newest first, at most ten. */
+  history: PowerEvent[];
+}
 
 export interface Reboot {
   boot: string;

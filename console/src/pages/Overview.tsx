@@ -35,7 +35,7 @@ import Notice from '@/components/ui/Notice';
 import Spinner from '@/components/ui/Spinner';
 import ErrorState from '@/components/ErrorState';
 import TimeChart, { Legend, type Series } from '@/components/TimeChart';
-import { bitrate, bytes, count, duration, inUnit, rebootAt, rebootCause } from '@/lib/format';
+import { bitrate, bytes, count, duration, inUnit, powerInput, powerOutcome, rebootAt, rebootCause } from '@/lib/format';
 import { uplinkRows, type LinkRow } from '@/lib/uplinks';
 import { useFeatures } from '@/hooks/useFeatures';
 import { useCellular } from '@/hooks/useCellular';
@@ -466,6 +466,20 @@ function SystemCard({
         <Fact label="Uptime" value={health.uptime != null ? duration(health.uptime) : null} />
         {health.reboots?.[0] && (
           <Fact label="Last Reboot" value={`${rebootAt(health.reboots[0])}, ${rebootCause(health.reboots[0])}`} />
+        )}
+        {health.power && (
+          <Fact
+            label="Power"
+            value={health.power.input === 'mains'
+              ? powerInput(health.power)
+              : <span style={{ color: 'var(--status-warning)' }}>{powerInput(health.power)}</span>}
+          />
+        )}
+        {health.power?.history[0] && (
+          <Fact
+            label="Last Power Loss"
+            value={`${rebootAt(health.power.history[0])}, ${powerOutcome(health.power.history[0]).toLowerCase()}`}
+          />
         )}
       </FactList>
     </Section>

@@ -267,6 +267,11 @@ jobs:
         run: UCODE=/tmp/ucode/build/ucode scripts/test-lora-region.sh
       - name: Watchdog and reboot reasons
         run: UCODE=/tmp/ucode/build/ucode scripts/test-watchdog.sh
+      # The power-fail input: pushed through the held publisher before
+      # anything else, the reboot reason recorded and taken back, a battery's
+      # charge. Behind a dying-gasp pin nobody pulls on a bench by accident.
+      - name: Power-fail input
+        run: scripts/test-power.sh
       - name: Cellular settings across an install
         run: scripts/test-cellular-defaults.sh
 

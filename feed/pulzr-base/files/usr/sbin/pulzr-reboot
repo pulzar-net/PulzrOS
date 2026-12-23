@@ -12,6 +12,9 @@
 #                          the same, unless a reason is recorded already
 #   pulzr-reboot clear     the recorded reason no longer stands (an install
 #                          that gave up)
+#   pulzr-reboot unnote power
+#                          the power came back before the charge ran out: the
+#                          reason recorded before it failed stands again
 #   pulzr-reboot boot [watchdog|none|unknown]
 #                          once per boot: file the reason this boot happened
 #                          into the history; the argument is what the SoC's
@@ -24,10 +27,12 @@
 #   install   a firmware install, or its rollback
 #   health    pulzr-watchdog found the system wedged (detail says how)
 #   recovery  the gateway's own recovery: a backhaul that stayed dead
+#   power     the power-fail input fired and the charge ran out before the
+#             power came back (pulzr-power)
 #   watchdog  the SoC's hardware watchdog reset it with nothing recorded: the
 #             system hung, or the kernel crashed
-#   power     none of the above: the power was lost, or the kernel crashed on
-#             a board whose watchdog cannot say
+#   unknown   none of the above: the power was lost on a board that cannot
+#             tell, or the kernel crashed on one whose watchdog cannot say
 #
 # ── WHY ────────────────────────────────────────────────────────────────────
 #
@@ -48,6 +53,9 @@ HISTORY="${DIR}/history"
 # older than this tool wrote no reason, but the journal says one is pending.
 UPGRADE="${PULZR_REBOOT_UPGRADE:-/etc/pulzr/upgrade/journal}"
 BOARD="${PULZR_REBOOT_BOARD:-/etc/pulzr/board.conf}"
+# pulzr-power's history, where a power loss the gateway did not live through
+# is filed: the loss was recorded here, so the boot after it is what knows.
+POWER_HISTORY="${PULZR_POWER_DIR:-/etc/pulzr/power}/history"
 KEEP=10
 
 log() { logger -t reboot -p daemon.notice "$*"; }
@@ -66,13 +74,21 @@ clock() {
     [ "${t}" -gt 1735689600 ] && echo "${t}" || echo null
 }
 
+get() { sed -n "s/^$1=//p" "$2" 2>/dev/null | head -n1; }
+
 note() {
     local cause="$1" detail="$2" by="$3"
     case "${cause}" in
-        asked|install|health|recovery) ;;
+        asked|install|health|recovery|power) ;;
         *) echo "unknown cause: ${cause}" >&2; return 2 ;;
     esac
     mkdir -p "${DIR}"
+    # A power failure the charge may not outlast: an install or health
+    # reason already pending is set aside, not lost, for a power that comes
+    # back in time (unnote).
+    if [ "${cause}" = power ] && [ -f "${PENDING}" ] && [ "$(get cause "${PENDING}")" != power ]; then
+        mv "${PENDING}" "${PENDING}.held"
+    fi
     # Written whole and renamed, and synced: this is read after a reboot that
     # may be a hardware reset a few seconds from now.
     printf 'cause=%s\ndetail=%s\nby=%s\nuptime=%s\nat=%s\n' \
@@ -81,8 +97,6 @@ note() {
     sync
     log "next reboot: ${cause}${detail:+ (${detail})}${by:+ by ${by}}"
 }
-
-get() { sed -n "s/^$1=//p" "$2" 2>/dev/null | head -n1; }
 
 # One entry as JSON, from a pending file or from what is known without one.
 entry() {
@@ -116,7 +130,7 @@ boot() {
         cause=watchdog detail="The hardware watchdog reset it: the system hung or the kernel crashed."
         by='' uptime=null at=null
     else
-        cause=power
+        cause=unknown
         if [ "${wdt}" = none ]; then
             detail="Nothing recorded and not the watchdog: the power was lost, or the kernel crashed."
         else
@@ -126,10 +140,21 @@ boot() {
     fi
 
     line="$(entry "${cause}" "${detail}" "${by}" "${uptime}" "${at}" "${boot}")"
+    # Until 0.7.36 a reboot nothing recorded was filed as power. It is
+    # unknown: power is now only a loss the power-fail input saw.
+    sed -i 's/"cause":"power","detail":"Nothing recorded/"cause":"unknown","detail":"Nothing recorded/' \
+        "${HISTORY}" 2>/dev/null
+    if [ "${cause}" = power ]; then
+        mkdir -p "${POWER_HISTORY%/*}"
+        { printf '{"at":%s,"boot":"%s","uptime":%s,"outcome":"rebooted","outSeconds":null}\n' \
+              "${at}" "${boot}" "${uptime}"
+          head -n $((KEEP - 1)) "${POWER_HISTORY}" 2>/dev/null || true; } > "${POWER_HISTORY}.tmp" \
+            && mv "${POWER_HISTORY}.tmp" "${POWER_HISTORY}"
+    fi
     # Newest first, KEEP of them, one JSON object a line.
     { echo "${line}"; head -n $((KEEP - 1)) "${HISTORY}" 2>/dev/null || true; } > "${HISTORY}.tmp" \
         && mv "${HISTORY}.tmp" "${HISTORY}"
-    rm -f "${PENDING}"
+    rm -f "${PENDING}" "${PENDING}.held"
     sync
     echo "${line}" > "${RUN}/last"
     : > "${RUN}/filed"
@@ -146,7 +171,15 @@ case "${1:-}" in
         ;;
     note) note "${2:?cause}" "${3:-}" "${4:-}" ;;
     note-unless) [ -f "${PENDING}" ] || note "${2:?cause}" "${3:-}" "${4:-}" ;;
-    clear) rm -f "${PENDING}"; sync ;;
+    clear) rm -f "${PENDING}" "${PENDING}.held"; sync ;;
+    unnote)
+        [ "${2:-}" = power ] || { echo "usage: pulzr-reboot unnote power" >&2; exit 2; }
+        if [ "$(get cause "${PENDING}")" = power ]; then
+            if [ -f "${PENDING}.held" ]; then mv "${PENDING}.held" "${PENDING}"; else rm -f "${PENDING}"; fi
+            sync
+            log "the power came back: the next reboot is no longer a power loss"
+        fi
+        ;;
     boot) boot "${2:-unknown}" ;;
     list)
         printf '['
@@ -154,5 +187,5 @@ case "${1:-}" in
         printf ']\n'
         ;;
     last) cat "${RUN}/last" 2>/dev/null || echo null ;;
-    *) echo "usage: pulzr-reboot {now|note|note-unless <cause> [detail] [by]|clear|boot [watchdog|none|unknown]|list|last}" >&2; exit 2 ;;
+    *) echo "usage: pulzr-reboot {now|note|note-unless <cause> [detail] [by]|clear|unnote power|boot [watchdog|none|unknown]|list|last}" >&2; exit 2 ;;
 esac

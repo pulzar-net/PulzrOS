@@ -14,7 +14,9 @@
 #   - stop judging after three health reboots in a row, each inside the hour,
 #     and not after three spread over hours;
 #   - file a recorded reason once per boot, newest first, ten at most, and
-#     with none recorded say watchdog or power from what the watchdog said;
+#     with none recorded say watchdog or unknown from what the watchdog said;
+#   - file a power loss the power-fail input recorded as power, in the power
+#     history too, and put back what it set aside when the power returned;
 #   - keep a recorded reason over a plain reboot's, and drop one an install
 #     cleared.
 
@@ -133,7 +135,7 @@ mkdir -p "${SANDBOX}/bin"
 printf '#!/bin/sh\nexit 0\n' > "${SANDBOX}/bin/logger"
 chmod +x "${SANDBOX}/bin/logger"
 export PATH="${SANDBOX}/bin:${PATH}"
-export PULZR_REBOOT_DIR="${SANDBOX}/etc" PULZR_REBOOT_RUN="${SANDBOX}/run"
+export PULZR_REBOOT_DIR="${SANDBOX}/etc" PULZR_REBOOT_RUN="${SANDBOX}/run" PULZR_POWER_DIR="${SANDBOX}/power"
 
 r() { sh "${REBOOT}" "$@"; }
 newboot() { rm -rf "${PULZR_REBOOT_RUN}"; }
@@ -157,8 +159,8 @@ r boot watchdog
 expect "nothing recorded, the watchdog's reset: watchdog" "watchdog" "$(r last | j "d['cause']")"
 newboot
 r boot none
-expect "nothing recorded, not the watchdog: power" "power" "$(r last | j "d['cause']")"
-expect "newest first" "power,watchdog,asked,health" "$(r list | j "','.join(x['cause'] for x in d)")"
+expect "nothing recorded, not the watchdog: unknown" "unknown" "$(r last | j "d['cause']")"
+expect "newest first" "unknown,watchdog,asked,health" "$(r list | j "','.join(x['cause'] for x in d)")"
 
 r note install 'from 0.7.30' 'joseph'
 r note-unless asked '' 'a shell on the gateway'
@@ -170,7 +172,7 @@ r note install 'from 0.7.31' 'joseph'
 r clear
 newboot
 r boot none
-expect "an install that gave up is not this boot's reason" "power" "$(r last | j "d['cause']")"
+expect "an install that gave up is not this boot's reason" "unknown" "$(r last | j "d['cause']")"
 
 for _ in 1 2 3 4 5 6 7 8; do newboot; r boot none; done
 expect "ten kept" "10" "$(r list | j "len(d)")"
@@ -186,19 +188,53 @@ expect "from the journal's version" "from 0.7.31" "$(r last | j "d['detail']")"
 expect "by its issuer" "joseph" "$(r last | j "d['by']")"
 newboot
 r boot none
-expect "a second reboot before it is confirmed is not the install" "power" "$(r last | j "d['cause']")"
+expect "a second reboot before it is confirmed is not the install" "unknown" "$(r last | j "d['cause']")"
 printf 'state=pending\nissuer=joseph\nfrom_version=0.7.33\ntarget_sha256=def\n' > "${PULZR_REBOOT_UPGRADE}"
 newboot
 r boot none
-expect "an install that never happened (same version) is not one" "power" "$(r last | j "d['cause']")"
+expect "an install that never happened (same version) is not one" "unknown" "$(r last | j "d['cause']")"
 printf 'state=pending\nissuer=joe\nfrom_version=0.7.32\ntarget_sha256=ghi\n' > "${PULZR_REBOOT_UPGRADE}"
 r note install 'from 0.7.32' 'joe'
 newboot
 r boot none
 newboot
 r boot none
-expect "a recorded install is filed once too" "install,power" "$(r list | j "','.join(x['cause'] for x in d[:2][::-1])")"
+expect "a recorded install is filed once too" "install,unknown" "$(r list | j "','.join(x['cause'] for x in d[:2][::-1])")"
 rm -f "${PULZR_REBOOT_UPGRADE}"
+
+# The power-fail input: a loss the charge did not outlast is power, filed in
+# the power history as well; one the power came back from in time puts back
+# whatever reason it set aside.
+r note power 'The input power failed' ''
+newboot
+r boot none
+expect "a recorded power loss: power" "power" "$(r last | j "d['cause']")"
+expect "and in the power history" "rebooted" "$(head -n1 "${PULZR_POWER_DIR}/history" | j "d['outcome']")"
+expect "with the boot it caused" "$(r last | j "d['boot']")" "$(head -n1 "${PULZR_POWER_DIR}/history" | j "d['boot']")"
+r note install 'from 0.7.34' 'joe'
+r note power 'The input power failed' ''
+r unnote power
+newboot
+r boot none
+expect "power back in time: the install it set aside stands" "install" "$(r last | j "d['cause']")"
+r note power 'The input power failed' ''
+r unnote power
+newboot
+r boot none
+expect "power back in time with nothing set aside: nothing recorded" "unknown" "$(r last | j "d['cause']")"
+r note install 'from 0.7.34' 'joe'
+r unnote power
+newboot
+r boot none
+expect "unnote power leaves another reason alone" "install" "$(r last | j "d['cause']")"
+expect "the power history holds only the loss it lived through" "1" "$(wc -l < "${PULZR_POWER_DIR}/history" | tr -d ' ')"
+
+# A history written before 0.7.36 said power for nothing recorded.
+printf '%s\n' '{"boot":"old","cause":"power","detail":"Nothing recorded and not the watchdog: the power was lost, or the kernel crashed.","by":"","uptime":null,"at":null}' \
+    > "${PULZR_REBOOT_DIR}/history"
+newboot
+r boot none
+expect "an old unrecorded power is filed again as unknown" "unknown" "$(r list | j "d[1]['cause']")"
 
 expect "an unknown cause is refused" "2" "$(r note sideways '' '' 2>/dev/null; echo $?)"
 r note asked 'a "quoted" \\ thing' 'x'
