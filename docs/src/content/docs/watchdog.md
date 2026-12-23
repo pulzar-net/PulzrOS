@@ -27,11 +27,15 @@ while all of these hold:
 When a check fails, the daemon:
 
 1. records the cause and the failed check (`pulzr-reboot note health`);
-2. stops feeding the watchdog;
-3. asks for a clean reboot.
+2. hands the watchdog back to procd, which feeds it through the shutdown as
+   for any reboot;
+3. asks for a clean reboot, and if that has not finished in two minutes,
+   `reboot -f`.
 
-If the system is too far gone to finish that reboot, the hardware resets it
-within the driver's timeout, 30 seconds on most boards.
+A hardware reset is the last resort, for a system where procd itself has
+stopped. It skips the kernel's shutdown, which on a RAK7289CV2 is what puts
+the flash back in the mode its boot ROM reads; reset halfway through a slow
+shutdown, Big RAK sat dead with its lights on until it was power-cycled.
 
 Guards:
 

@@ -40,7 +40,8 @@
 // ten minutes is worse than a slow one, and the history says what happened.
 // Stopped cleanly (procd, an install's handoff), it writes the magic close
 // and hands the watchdog back to procd, so everything that ran before this
-// existed runs as it did. Only a trip or a crash leaves it armed.
+// existed runs as it did. A trip gives it back to procd for the reboot
+// (see trip); only a crash leaves it armed with nothing feeding it.
 
 let fs = require('fs');
 
@@ -241,13 +242,31 @@ run = function() {
         fs.rename(tmp, STATE);
     };
 
+    // A trip is a reboot through the kernel's own shutdown, never the
+    // hardware's reset if that can be helped. The watchdog goes back to
+    // procd, which feeds it through the shutdown as for any reboot. This
+    // used to stop feeding and ask for a reboot: a first boot's shutdown,
+    // with ModemManager and the LNS to stop, took longer than the driver's
+    // 30 s, so the hardware reset it halfway, before the kernel put the
+    // flash back in the mode the boot ROM reads. A RAK7289CV2 reset that way
+    // sat dead with its lights on until it was power-cycled (Big RAK, 23 Dec
+    // 2026). If the shutdown has not finished in two minutes, `reboot -f`,
+    // which skips the services but still runs the kernel's device shutdown;
+    // and if nothing can run at all, procd stops feeding and the hardware
+    // resets it, the last resort it always was.
     const trip = function(reason) {
         tripped = true;
-        feeding = false;
         log('err', sprintf('%s; rebooting', reason));
         system(sprintf('/usr/sbin/pulzr-reboot note health %s', shq(reason)));
-        // Clean if the system can still manage it; the hardware otherwise.
-        system('( sleep 2; /sbin/reboot ) >/dev/null 2>&1 &');
+        if (wdt) {
+            wdt.write('V');
+            wdt.flush();
+            wdt.close();
+            wdt = null;
+        }
+        feeding = false;
+        if (conn) conn.call('system', 'watchdog', { stop: false });
+        system('( sleep 2; /sbin/reboot; sleep 120; /sbin/reboot -f ) >/dev/null 2>&1 &');
     };
 
     let feeder;
@@ -299,8 +318,8 @@ run = function() {
 
     uloop.run();
 
-    // Stopped. Tripped: left armed, so the reboot happens whatever else does.
-    // Otherwise the magic close, and procd feeds again.
+    // Stopped. Tripped: already back with procd. Otherwise the magic close,
+    // and procd feeds again.
     if (wdt && !tripped) {
         wdt.write('V');
         wdt.flush();
