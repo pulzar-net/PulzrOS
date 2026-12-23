@@ -98,6 +98,25 @@ lora_args() {
     )
 }
 
+# The USB ports of the gateway's own parts, which are never radios: each modem
+# usb-modems found, whose AT and diagnostic ports are cellular's (an EG95's
+# four read as four unidentified serial adapters on one port, Big RAK, 22 Dec
+# 2026), and a power board's serial bridge, pulzr-rak-power's alone. The modem
+# list is this scan's, so it is read first.
+skip_args() {
+    local p
+    for p in $(jsonfilter -i "${MODEMS}" -e '@[*].port' 2>/dev/null); do
+        case "${p}" in *[!0-9.-]*|'') continue ;; esac
+        echo "--skip-port ${p}"
+    done
+    (
+        conf="${PULZR_BOARD_CONF:-/etc/pulzr/board.conf}"
+        [ -r "${conf}" ] || exit 0
+        . "${conf}"
+        [ -n "${PULZR_RAK_POWER_USB:-}" ] && echo "--skip-port ${PULZR_RAK_POWER_USB}"
+    )
+}
+
 modems() {
     local out
     out="$(pulzr-timeout 10 "${USB_MODEMS}" 2>/dev/null)"
@@ -121,10 +140,10 @@ scan() {
     mkdir -p "${RUN}"
     mdns
     before="$(digest)"
-    # shellcheck disable=SC2046  # the words are pulzr-probe's options
-    pulzr-timeout 60 pulzr-probe --report "${REPORT}" --lan "${MDNS}" $(lora_args "${boot}") >/dev/null \
-        || { log "pulzr-probe failed"; return 1; }
     modems
+    # shellcheck disable=SC2046  # the words are pulzr-probe's options
+    pulzr-timeout 60 pulzr-probe --report "${REPORT}" --lan "${MDNS}" $(lora_args "${boot}") $(skip_args) >/dev/null \
+        || { log "pulzr-probe failed"; return 1; }
     after="$(digest)"
     [ "${before}" = "${after}" ] && return 0
     log "radios: $(jsonfilter -i "${REPORT}" -e '@.detected[*].label' 2>/dev/null | tr '\n' ',' | sed 's/,$//')"
@@ -297,7 +316,7 @@ case "$1" in
     identify)
         valid_id "$2" || { echo "not a radio id" >&2; exit 1; }
         log "identify ${2}"
-        out="$(pulzr-timeout 60 pulzr-probe --report "${REPORT}" --lan "${MDNS}" $(lora_args 0) identify "$2" 2>&1)" \
+        out="$(pulzr-timeout 60 pulzr-probe --report "${REPORT}" --lan "${MDNS}" $(lora_args 0) $(skip_args) identify "$2" 2>&1)" \
             || { echo "${out}" | tail -n1 >&2; exit 1; }
         tell
         "$0" list
@@ -306,7 +325,7 @@ case "$1" in
         valid_id "$2" || { echo "not a radio id" >&2; exit 1; }
         case "$3" in modbus|none) ;; *) echo "assign takes modbus or none" >&2; exit 1 ;; esac
         log "assign ${2} ${3}"
-        out="$(pulzr-probe --report "${REPORT}" --lan "${MDNS}" $(lora_args 0) assign "$2" "$3" 2>&1)" \
+        out="$(pulzr-probe --report "${REPORT}" --lan "${MDNS}" $(lora_args 0) $(skip_args) assign "$2" "$3" 2>&1)" \
             || { echo "${out}" | tail -n1 >&2; exit 1; }
         tell
         "$0" list

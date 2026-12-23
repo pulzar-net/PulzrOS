@@ -102,6 +102,12 @@ those count only from a modem or phone maker (the tables at the top of
 `usb-modems`). A modem it misses can still have the add-on installed from
 the Add-ons list; one it lists wrongly only offers an install nobody needs.
 
+A modem's own serial ports (its AT and diagnostic ports) are never listed as
+radios: each scan lists the modems first and gives pulzr-probe their USB
+ports as `--skip-port`, and a board's power-board bridge too
+(`PULZR_RAK_POWER_USB`). Listed, a RAK7289CV2's EG95 was four "unidentified
+serial adapters" on one port.
+
 ## Every USB device
 
 `usb-modems --all` lists every USB device but hubs the same way, with `kind`

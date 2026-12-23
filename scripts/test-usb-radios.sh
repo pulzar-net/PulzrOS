@@ -69,12 +69,18 @@ if expr == '@.detected[*].label':
     for r in value['detected']:
         print(r.get('label', ''))
     sys.exit(0)
-# The few paths the scripts use: @, @.<field>, @.detected[@.id='<id>'].<field>.
+# The few paths the scripts use: @, @.<field>, @.detected[@.id='<id>'].<field>,
+# @[*].<field>.
 import re
 m = re.fullmatch(r"@\.detected\[@\.id='([^']*)'\]\.(\w+)", expr)
 if m:
     found = [r for r in value.get('detected', []) if r.get('id') == m.group(1)]
     value = found[0].get(m.group(2)) if found else None
+elif re.fullmatch(r"@\[\*\]\.\w+", expr):
+    for r in value if isinstance(value, list) else []:
+        if isinstance(r, dict) and r.get(expr[5:]) is not None:
+            print(r[expr[5:]])
+    sys.exit(0)
 elif expr != '@':
     for part in expr[2:].split('.'):
         value = value.get(part) if isinstance(value, dict) else None
@@ -282,6 +288,9 @@ echo "${EC25}" > "${SANDBOX}/modems.out"
 radios scan; until_calls claim radios 1
 check "a modem plugged in, radios unchanged, sends the list" [ "$(calls claim radios)" = 1 ]
 check "list has the radios and the modem" [ "$(radios list)" = "${ZBT%\}},\"modems\":${EC25},\"usb\":[]}" ]
+check "the modem's port is left out of the scan" [ "$(calls probe '--skip-port 1-1.2')" -ge 1 ]
+fresh; radios identify usb-10c4_ea60-x
+check "and out of the scan after Identify" [ "$(calls probe '--skip-port 1-1.2 identify')" = 1 ]
 age
 # The Z-Wave network above is still running, so networks is not empty.
 facts_out="$(radios facts)"
@@ -381,6 +390,9 @@ check "with LoRaWAN installed the boot scan claims it and reads nothing" \
 fresh; radios identify usb-10c4_ea60-x
 check "Identify is told LoRaWAN owns its radios" [ "$(calls probe '--claimed lorawan identify')" = 1 ]
 rm -f "${ADDON_HEALTH}/pulzr-lorawan"
+echo "PULZR_RAK_POWER_USB='1-1.4'" >> "${PULZR_BOARD_CONF}"
+fresh; radios scan --quiet
+check "a power board's bridge is left out of the scan" [ "$(calls probe '--skip-port 1-1.4')" = 1 ]
 unset ADDON_HEALTH PULZR_BOARD_CONF
 
 # The USB hotplug hook: a device, never its interfaces.
