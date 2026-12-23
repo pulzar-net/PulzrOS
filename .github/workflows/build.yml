@@ -267,6 +267,8 @@ jobs:
         run: UCODE=/tmp/ucode/build/ucode scripts/test-lora-region.sh
       - name: Watchdog and reboot reasons
         run: UCODE=/tmp/ucode/build/ucode scripts/test-watchdog.sh
+      - name: Cellular settings across an install
+        run: scripts/test-cellular-defaults.sh
 
       # Whether a signed image is an upgrade or a downgrade only staff may
       # make: dotted release candidates (rc.9), the undotted ones before them
