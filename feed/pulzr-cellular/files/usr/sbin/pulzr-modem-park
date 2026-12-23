@@ -72,15 +72,21 @@ port() {
     echo "$1" > "${f}" 2>/dev/null
 }
 
-mm() { [ -x "${MM_INIT}" ] && "${MM_INIT}" "$1" >/dev/null 2>&1; }
+# Bounded: a ModemManager blocked on a hung modem (D state) never lets its
+# init script's stop return, and the park behind it never ran.
+mm() { [ -x "${MM_INIT}" ] && pulzr-timeout 20 "${MM_INIT}" "$1" >/dev/null 2>&1; }
 
 park() {
     [ "$(cat "${STATE}" 2>/dev/null)" = "$1" ] && return 0
     mkdir -p "${STATE%/*}"
     echo "$1" > "${STATE}"
     log "parking the modem ($1)${2:+: $2}"
-    mm stop
+    # The port first. Taking the modem off the bus fails whatever ModemManager
+    # is blocked on, so its stop can finish. Stopping first waited on a
+    # ModemManager stuck in D state, and Big RAK (0.7.27, 22 Dec 2026) thrashed
+    # with the port never cut.
     [ "$1" = off ] && port 1
+    mm stop
     return 0
 }
 

@@ -152,4 +152,24 @@ park_case "modem behind the RAK's hub"   1-1.1 ef '1-1:1.0/1-1-port1/disable' '1
 park_case "modem on a root port"         1-2   00 '1-0:1.0/usb1-port2/disable' '1/off,0'
 park_case "never a hub"                  1-1   09 '1-0:1.0/usb1-port1/disable' '0/off,0'
 
+# The port is cut before ModemManager is stopped, and a stop that never
+# returns (ModemManager stuck in D state on a hung modem) does not hold the
+# park: Big RAK on 0.7.27 thrashed with its port never cut.
+rm -rf "${U}" "${SANDBOX}/park-state"; mkdir -p "${U}/1-1.1" "${U}/1-1:1.0/1-1-port1"
+echo ef > "${U}/1-1.1/bDeviceClass"; echo 0 > "${U}/1-1:1.0/1-1-port1/disable"
+printf '#!/bin/sh\n[ "$1" = stop ] && cat "%s" > "%s"\nexec sleep 60\n' \
+  "${U}/1-1:1.0/1-1-port1/disable" "${SANDBOX}/port-at-stop" > "${SANDBOX}/mm-init"
+chmod +x "${SANDBOX}/mm-init"
+sed 's/pulzr-timeout 20/pulzr-timeout 2/' "${PARK}" > "${SANDBOX}/park-fast"
+start=$(date +%s)
+PULZR_MODEM_PARK_STATE="${SANDBOX}/park-state" PULZR_USB_DEVICES="${U}" PULZR_MM_INIT="${SANDBOX}/mm-init" \
+  WWAN_DEVICE=/sys/devices/platform/usb/1-1.1 \
+  PATH="${SANDBOX}/parkbin:${ROOT_DIR}/feed/pulzr-base/files/usr/sbin:${PATH}" sh "${SANDBOX}/park-fast" off
+took=$(( $(date +%s) - start ))
+if [ "$(cat "${SANDBOX}/port-at-stop" 2>/dev/null)" = 1 ] && [ "${took}" -lt 10 ]; then
+  echo "ok    park: port cut before a ModemManager stop that hangs"
+else
+  echo "FAIL  park: port at stop [$(cat "${SANDBOX}/port-at-stop" 2>/dev/null)], took ${took}s"; fail=1
+fi
+
 exit "${fail}"
