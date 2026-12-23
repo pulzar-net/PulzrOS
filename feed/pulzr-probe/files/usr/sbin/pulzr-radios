@@ -108,8 +108,13 @@ modems() {
     echo "${out}" > "${USB}.tmp" && mv "${USB}.tmp" "${USB}"
 }
 
+# pulzr-ble's hold: a Bluetooth dongle's update, during which it resets and
+# comes back. Nothing is scanned until pulzr-ble resume scans.
+BLE_HOLD="${PULZR_BLE_MARKS:-/var/run/pulzr-ble}/hold"
+
 scan() {
     local quiet="" boot=0 before after arg
+    [ -e "${BLE_HOLD}" ] && return 0
     for arg in "$@"; do
         case "${arg}" in --quiet) quiet=--quiet ;; --boot) boot=1 ;; esac
     done

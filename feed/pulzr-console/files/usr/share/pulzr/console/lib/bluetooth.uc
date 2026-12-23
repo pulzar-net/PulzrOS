@@ -14,6 +14,11 @@ let run = _m_util.run;; let runJson = _m_util.runJson;
 
 // On tmpfs, so the reboot clears it; see the same constant in system.uc.
 const REBOOT_REQUIRED = '/var/run/pulzr/reboot-required';
+// procd's stop of a service with nothing running logs "Command failed: ubus
+// call service delete ... (Not found)": a stopped one is started, not
+// restarted, and not stopped again.
+const RUNNING = '/etc/init.d/pulzr-ble running >/dev/null 2>&1';
+const RESTART = 'if ' + RUNNING + '; then /etc/init.d/pulzr-ble restart; else /etc/init.d/pulzr-ble start; fi';
 
 status = function() {
     const uci = cursor();
@@ -93,7 +98,7 @@ set = function(req) {
         if (now.enabled && (now.active != was.active || now.longRange != was.longRange ||
                             now.oui != was.oui ||
                             join(',', now.macs) != join(',', was.macs)))
-            system('/etc/init.d/pulzr-ble restart');
+            system(RESTART);
         return { ok: true, enabled: now.enabled, active: now.active, longRange: now.longRange,
                  oui: now.oui, macs: now.macs };
     }
@@ -105,11 +110,11 @@ set = function(req) {
     // UART it needs is wired only at boot. Said, not done, as for the UART role.
     const boot = runJson('/usr/sbin/pulzr-boot-config') ?? {};
     if (!req.enabled) {
-        system('/etc/init.d/pulzr-ble stop; /etc/init.d/pulzr-ble disable');
+        system(RUNNING + ' && /etc/init.d/pulzr-ble stop; /etc/init.d/pulzr-ble disable');
         return { ok: true, enabled: false, rebootRequired: false };
     }
     const attached = system('/usr/sbin/pulzr-ble attach >/dev/null 2>&1') == 0;
-    system('/etc/init.d/pulzr-ble enable; /etc/init.d/pulzr-ble restart');
+    system('/etc/init.d/pulzr-ble enable; ' + RESTART);
     const rebootRequired = !attached && !!boot.changed;
     if (rebootRequired) { _m_fs.mkdir('/var/run/pulzr'); writefile(REBOOT_REQUIRED, ''); }
     return { ok: true, enabled: true, rebootRequired };

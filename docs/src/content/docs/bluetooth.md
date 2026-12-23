@@ -48,6 +48,16 @@ pulzr-probe, which also writes the Modbus daemon's).
 `scripts/test-ble-config.sh` checks that config against what pulzr-edge's
 `[ble]` accepts.
 
+A dongle's firmware update (the BU840XE's, from its row in Pulzr Net)
+holds Bluetooth: `pulzr-edge-ip` runs `pulzr-ble hold` before the upload,
+which stops the scanner, and `pulzr-ble resume` once the dongle is back on
+the new image and has confirmed it. Bluetooth stays on throughout, so nobody
+turns it off and on around an update; the dongle's controller does not
+survive its flash being written while it scans. While the hold is there
+`pulzr-radios` scans nothing, so the dongle's reset is not reported as a
+dongle pulled out and plugged back in. A hold nobody resumes ends after 5
+minutes.
+
 A USB dongle whose controller does not come up is recovered without a
 replug, one step each time it has been down for 90 s: its device
 re-authorized, then its hub port reset, then its power cut for 5 s. Where the

@@ -199,4 +199,45 @@ for ctl in "" "" hci0 "" ""; do
 done
 check "no controller: said once each time it goes" 2 "$(logged 'no Bluetooth controller')"
 rm -rf "${S}"
+
+# An accessory's update holds Bluetooth: pulzr-edge-ble stopped (only if it
+# runs), started again on resume with the radios scanned, and nothing scanned
+# by pulzr-radios meanwhile. A hold nobody resumes ends on its own; a resumed
+# one's timer does nothing. `sleep` waits for ${S}/wake: the 5 minutes.
+hold_run() {
+    S="${S}" RUNS="$2" sh -c '
+        log() { echo "$*" >> "${S}/log"; }
+        PULZR_BLE_MARKS="${S}/marks" PULZR_BLE_INIT="${S}/bin/init"
+        eval "$(awk "/^MARKS=/ { print } /^BLE_INIT=/ || /^HOLD=/ { print } /^hold\\(\\) \\{/ || /^resume\\(\\) \\{/ { on = 1 } on { print } /^}/ { on = 0 }" "$1")"
+        $2
+    ' sh "$1" "$3"
+}
+S="$(mktemp -d)"; mkdir -p "${S}/bin"
+printf '#!/bin/sh\necho "$*" >> "%s/init"\n[ "$1" != running ] || [ "${RUNS}" = 1 ]\n' "${S}" > "${S}/bin/init"
+printf '#!/bin/sh\nexit 1\n' > "${S}/bin/pidof"
+printf '#!/bin/sh\nwhile [ ! -e "%s/wake" ]; do /bin/sleep 0.1; done\n' "${S}" > "${S}/bin/sleep"
+printf '#!/bin/sh\necho "$*" >> "%s/radios"\n' "${S}" > "${S}/bin/pulzr-radios"
+chmod +x "${S}/bin/"*
+export PATH="${S}/bin:${PATH}"
+hold_run "${BLE}" 1 hold
+check "hold: stopped" "running stop" "$(tr '\n' ' ' < "${S}/init" | sed 's/ $//')"
+check "hold: marked" yes "$([ -e "${S}/marks/hold" ] && echo yes || echo no)"
+PULZR_BLE_MARKS="${S}/marks" PULZR_PROBE_RUN="${S}/probe" sh -c '
+    eval "$(awk "/^BLE_HOLD=/ { print } /^scan\\(\\) \\{/ { on = 1 } on { print } /^}/ { on = 0 }" "$1")"
+    mdns() { echo mdns >> "${PULZR_BLE_MARKS}/../scanned"; }
+    scan' sh "${ROOT_DIR}/feed/pulzr-probe/files/usr/sbin/pulzr-radios"
+check "hold: pulzr-radios scans nothing" no "$([ -e "${S}/scanned" ] && echo yes || echo no)"
+hold_run "${BLE}" 0 resume
+check "resume: started" "running stop start" "$(tr '\n' ' ' < "${S}/init" | sed 's/ $//')"
+check "resume: radios scanned" scan "$(cat "${S}/radios")"
+check "resume: unmarked" no "$([ -e "${S}/marks/hold" ] && echo yes || echo no)"
+touch "${S}/wake"; /bin/sleep 0.5
+check "resumed: its timer does nothing" 3 "$(grep -c . "${S}/init")"
+rm -f "${S}/init" "${S}/wake"
+hold_run "${BLE}" 0 hold
+check "hold, not running: not stopped" running "$(cat "${S}/init")"
+touch "${S}/wake"; /bin/sleep 0.5
+check "hold never resumed: ends on its own" "running start" "$(tr '\n' ' ' < "${S}/init" | sed 's/ $//')"
+check "hold never resumed: unmarked" no "$([ -e "${S}/marks/hold" ] && echo yes || echo no)"
+rm -rf "${S}"
 exit "${FAIL}"

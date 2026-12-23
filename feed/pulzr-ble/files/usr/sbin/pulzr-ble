@@ -7,6 +7,8 @@
 #   pulzr-ble run      attach, write the config and exec pulzr-edge-ble (procd runs this)
 #   pulzr-ble setup    while unadopted: the Pulzar app's setup service
 #                      (pulzr-edge-ble ble-setup), on the same controller
+#   pulzr-ble hold     stop it while an accessory's flash is written
+#   pulzr-ble resume   start it again after
 #
 # pulzr-edge-ble owns the whole controller over the HCI user channel: it scans
 # passively and sends each beacon whose MAC starts with one of pulzr.ble.oui
@@ -238,6 +240,39 @@ port_off() {
     rm -f "${mark}.resetting"
 }
 
+# An accessory's flash being written (pulzr-edge-ip's usb.smp.upload to a
+# BU840XE): its controller asserts if it scans meanwhile, and its watchdog
+# puts the old image back, so pulzr-edge-ble lets go of it for the upload and
+# pulzr-edge-ip resumes it once the dongle is back on the new image. Bluetooth
+# stays on: nobody turns it off and on around an update, and Pulzr never asks
+# to switch the dongle on when it comes back. pulzr-radios scans nothing while
+# the hold is there, so the dongle's reset is not a dongle pulled out (its
+# devices isolated) and plugged back in. A hold nobody resumes (pulzr-edge-ip
+# gone mid-upload) ends after 5 minutes; an upload and the wait for the
+# dongle to come back take 3 at most.
+BLE_INIT="${PULZR_BLE_INIT:-/etc/init.d/pulzr-ble}"
+HOLD="${MARKS}/hold"
+hold() {
+    local token="$$.$(cut -d' ' -f1 /proc/uptime)" n=0
+    mkdir -p "${MARKS}"; echo "${token}" > "${HOLD}"
+    "${BLE_INIT}" running >/dev/null 2>&1 && "${BLE_INIT}" stop
+    # procd's stop returns before the process is gone: the controller is let
+    # go of before the first byte.
+    while pidof pulzr-edge-ble >/dev/null && [ "${n}" -lt 10 ]; do sleep 1; n=$((n + 1)); done
+    (
+        sleep 300
+        [ "$(cat "${HOLD}" 2>/dev/null)" = "${token}" ] && resume
+    ) >/dev/null 2>&1 </dev/null &
+}
+
+# Started again (nothing, with Bluetooth off), and the radios said as they are.
+resume() {
+    [ -e "${HOLD}" ] || return 0
+    rm -f "${HOLD}"
+    "${BLE_INIT}" start
+    pulzr-radios scan >/dev/null 2>&1
+}
+
 # The config is generated at every start, from the gateway's broker login and
 # pulzr.ble (/usr/libexec/pulzr/edge-config, in pulzr-probe).
 run() {
@@ -295,5 +330,7 @@ case "$1" in
     setup)  setup ;;
     attach) attach ;;
     run)    run ;;
-    *)      echo "usage: pulzr-ble state|attach|run|setup" >&2; exit 2 ;;
+    hold)   hold ;;
+    resume) resume ;;
+    *)      echo "usage: pulzr-ble state|attach|run|setup|hold|resume" >&2; exit 2 ;;
 esac
