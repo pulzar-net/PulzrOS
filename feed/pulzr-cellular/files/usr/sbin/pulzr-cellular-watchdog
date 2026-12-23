@@ -286,6 +286,7 @@ reboot_if_stranded() {
     # to the card first; with no card they are lost, which is the price of a
     # gateway that can be reached again.
     flush_buffer && sleep 5
+    /usr/sbin/pulzr-reboot note recovery "cellular: $1"
     reboot
 }
 

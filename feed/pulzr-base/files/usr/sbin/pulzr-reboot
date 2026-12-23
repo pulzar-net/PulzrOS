@@ -1,0 +1,145 @@
+#!/bin/sh
+#
+# Why the gateway went down, kept across the reboot and told to Pulzr Cloud.
+#
+#   pulzr-reboot now <cause> [detail] [by]
+#                          record why, then reboot
+#   pulzr-reboot note <cause> [detail] [by]
+#                          record why the next reboot will happen, and do not
+#                          reboot: for what reboots by other means (an install,
+#                          the watchdog)
+#   pulzr-reboot note-unless <cause> [detail] [by]
+#                          the same, unless a reason is recorded already
+#   pulzr-reboot clear     the recorded reason no longer stands (an install
+#                          that gave up)
+#   pulzr-reboot boot [watchdog|none|unknown]
+#                          once per boot: file the reason this boot happened
+#                          into the history; the argument is what the SoC's
+#                          watchdog says about it (pulzr-watchdog reads it)
+#   pulzr-reboot list      JSON: the last reboots, newest first
+#   pulzr-reboot last      JSON: why this boot happened
+#
+# Causes:
+#   asked     somebody asked: the console, Pulzr Cloud or a shell (by says who)
+#   install   a firmware install, or its rollback
+#   health    pulzr-watchdog found the system wedged (detail says how)
+#   recovery  the gateway's own recovery: a backhaul that stayed dead
+#   watchdog  the SoC's hardware watchdog reset it with nothing recorded: the
+#             system hung, or the kernel crashed
+#   power     none of the above: the power was lost, or the kernel crashed on
+#             a board whose watchdog cannot say
+#
+# ── WHY ────────────────────────────────────────────────────────────────────
+#
+# Pulzr Cloud saw only that a gateway came back with a new boot time, so every
+# outage read "rebooted" and nobody could tell an install from a hang. Big RAK
+# (RAK7289CV2) went dark three times in two days in December 2026 and the log
+# said the same thing each time.
+#
+# The reason is written before the reboot, on the flash, because after it
+# there is nothing left that knows. It is filed at the next boot, so the
+# report that boot makes carries it: the gateway pushes, the cloud never asks.
+
+DIR="${PULZR_REBOOT_DIR:-/etc/pulzr/reboot}"
+RUN="${PULZR_REBOOT_RUN:-/var/run/pulzr/reboot}"
+PENDING="${DIR}/pending"
+HISTORY="${DIR}/history"
+KEEP=10
+
+log() { logger -t reboot -p daemon.notice "$*"; }
+
+# One line of key=value, safe in a JSON string: no quotes, backslashes or
+# control characters, and short.
+clean() { printf '%s' "$1" | tr -d '"\\' | tr -c '[:print:]' ' ' | cut -c1-160; }
+
+uptime_s() { cut -d. -f1 /proc/uptime 2>/dev/null || echo 0; }
+
+# The wall clock, only once it has been set: a gateway is at 1970 until NTP
+# answers, and a time from then would put the reboot fifty years ago.
+clock() {
+    local t
+    t="$(date +%s)"
+    [ "${t}" -gt 1735689600 ] && echo "${t}" || echo null
+}
+
+note() {
+    local cause="$1" detail="$2" by="$3"
+    case "${cause}" in
+        asked|install|health|recovery) ;;
+        *) echo "unknown cause: ${cause}" >&2; return 2 ;;
+    esac
+    mkdir -p "${DIR}"
+    # Written whole and renamed, and synced: this is read after a reboot that
+    # may be a hardware reset a few seconds from now.
+    printf 'cause=%s\ndetail=%s\nby=%s\nuptime=%s\nat=%s\n' \
+        "${cause}" "$(clean "${detail}")" "$(clean "${by}")" "$(uptime_s)" "$(clock)" \
+        > "${PENDING}.tmp" && mv "${PENDING}.tmp" "${PENDING}"
+    sync
+    log "next reboot: ${cause}${detail:+ (${detail})}${by:+ by ${by}}"
+}
+
+get() { sed -n "s/^$1=//p" "$2" 2>/dev/null | head -n1; }
+
+# One entry as JSON, from a pending file or from what is known without one.
+entry() {
+    local cause="$1" detail="$2" by="$3" uptime="$4" at="$5" boot="$6"
+    printf '{"boot":"%s","cause":"%s","detail":"%s","by":"%s","uptime":%s,"at":%s}' \
+        "${boot}" "${cause}" "${detail}" "${by}" "${uptime:-null}" "${at:-null}"
+}
+
+boot() {
+    local wdt="${1:-unknown}" boot cause detail by uptime at line
+    boot="$(cat /proc/sys/kernel/random/boot_id 2>/dev/null | tr -cd '0-9a-f-')"
+    mkdir -p "${RUN}" "${DIR}"
+    # Once per boot, whoever asks first.
+    [ -f "${RUN}/filed" ] && return 0
+
+    if [ -f "${PENDING}" ]; then
+        cause="$(get cause "${PENDING}")" detail="$(get detail "${PENDING}")"
+        by="$(get by "${PENDING}")" uptime="$(get uptime "${PENDING}")" at="$(get at "${PENDING}")"
+        case "${uptime}" in ''|*[!0-9]*) uptime=null ;; esac
+        case "${at}" in ''|*[!0-9]*) at=null ;; esac
+    elif [ "${wdt}" = watchdog ]; then
+        cause=watchdog detail="The hardware watchdog reset it: the system hung or the kernel crashed."
+        by='' uptime=null at=null
+    else
+        cause=power
+        if [ "${wdt}" = none ]; then
+            detail="Nothing recorded and not the watchdog: the power was lost, or the kernel crashed."
+        else
+            detail="Nothing recorded: the power was lost, or the system hung or crashed."
+        fi
+        by='' uptime=null at=null
+    fi
+
+    line="$(entry "${cause}" "${detail}" "${by}" "${uptime}" "${at}" "${boot}")"
+    # Newest first, KEEP of them, one JSON object a line.
+    { echo "${line}"; head -n $((KEEP - 1)) "${HISTORY}" 2>/dev/null || true; } > "${HISTORY}.tmp" \
+        && mv "${HISTORY}.tmp" "${HISTORY}"
+    rm -f "${PENDING}"
+    sync
+    echo "${line}" > "${RUN}/last"
+    : > "${RUN}/filed"
+    case "${cause}" in
+        asked|install) log "this boot: ${cause}${detail:+ (${detail})}${by:+ by ${by}}" ;;
+        *) logger -t reboot -p daemon.warning "this boot: ${cause}${detail:+ (${detail})}" ;;
+    esac
+}
+
+case "${1:-}" in
+    now)
+        note "${2:-asked}" "${3:-}" "${4:-}" || exit $?
+        ( sleep 2; /sbin/reboot ) >/dev/null 2>&1 &
+        ;;
+    note) note "${2:?cause}" "${3:-}" "${4:-}" ;;
+    note-unless) [ -f "${PENDING}" ] || note "${2:?cause}" "${3:-}" "${4:-}" ;;
+    clear) rm -f "${PENDING}"; sync ;;
+    boot) boot "${2:-unknown}" ;;
+    list)
+        printf '['
+        sed -n '1,'"${KEEP}"'p' "${HISTORY}" 2>/dev/null | sed '2,$s/^/,/' | tr -d '\n'
+        printf ']\n'
+        ;;
+    last) cat "${RUN}/last" 2>/dev/null || echo null ;;
+    *) echo "usage: pulzr-reboot {now|note|note-unless <cause> [detail] [by]|clear|boot [watchdog|none|unknown]|list|last}" >&2; exit 2 ;;
+esac

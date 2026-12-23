@@ -383,6 +383,7 @@ recover() {
         note "${LABEL} ${net}: $1, ${o_bounces} restarts did not end it and nothing else reaches out, rebooting"
         diag "before reboot"
         evidence reboot "$1, ${o_bounces} restarts"
+        /usr/sbin/pulzr-reboot note recovery "Wi-Fi uplink ${net}: $1, ${o_bounces} restarts"
         sync
         reboot
         return 0

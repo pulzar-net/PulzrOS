@@ -51,6 +51,21 @@ local function status()
   io.write(cjson.encode(power.view(ok and state or nil, uptime())), "\n")
 end
 
+-- pulzr-watchdog's judgement: healthy unless its record says otherwise or has
+-- stopped being written. No record at all is an image without it, and is
+-- healthy as before.
+local WATCHDOG_STATE = "/var/run/pulzr/watchdog/state.json"
+local function healthy()
+  local f = io.open(WATCHDOG_STATE, "r")
+  if not f then return true end
+  local text = f:read("*a")
+  f:close()
+  local ok, state = pcall(cjson.decode, text or "")
+  if not ok or type(state) ~= "table" or type(state.at) ~= "number" then return true end
+  if uptime() - state.at > 60 then return false end
+  return state.healthy ~= false
+end
+
 local function run()
   local board = power.read_board()
   local usb, id = board.PULZR_RAK_POWER_USB or "", board.PULZR_RAK_POWER_ID or ""
@@ -75,6 +90,7 @@ local function run()
       os.execute("/usr/sbin/pulzr-claim report >/dev/null 2>&1 &")
     end,
     log = log,
+    healthy = healthy,
   })
 
   local uloop = require("uloop")

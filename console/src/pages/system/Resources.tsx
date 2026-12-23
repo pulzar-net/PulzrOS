@@ -1,8 +1,8 @@
 import { useMemo, useState, type ReactNode } from 'react';
-import { Cpu, HardDrive, ListTree, Thermometer, Zap } from 'lucide-react';
+import { Cpu, HardDrive, ListTree, Power, Thermometer, Zap } from 'lucide-react';
 import { keepPreviousData, useQuery } from '@tanstack/react-query';
 import { api } from '@/services/api';
-import type { SystemHistory, SystemStats } from '@/types';
+import type { SystemHistory, SystemStats, SystemSummary } from '@/types';
 import Section from '@/components/ui/Section';
 import Fact, { FactList } from '@/components/Fact';
 import Donut from '@/components/Donut';
@@ -13,7 +13,7 @@ import Spinner from '@/components/ui/Spinner';
 import ErrorState from '@/components/ErrorState';
 import TimeChart from '@/components/TimeChart';
 import Segmented from '@/components/ui/Segmented';
-import { bytes, inUnit, duration } from '@/lib/format';
+import { bytes, inUnit, duration, rebootAt, rebootCause } from '@/lib/format';
 import styles from './Resources.module.css';
 
 const SPANS = [
@@ -42,6 +42,12 @@ export default function Resources() {
     queryFn: () => api.get<SystemStats>('/system/stats'),
     refetchInterval: 20_000,
   });
+  // The Overview's query: it carries the reboot history (pulzr-reboot).
+  const summary = useQuery({
+    queryKey: ['system-summary'],
+    queryFn: () => api.get<SystemSummary>('/system/summary'),
+  });
+  const reboots = summary.data?.health.reboots ?? [];
 
   const points = history.data?.points ?? [];
   const times = useMemo(() => points.map((p) => p.t), [points]);
@@ -242,6 +248,20 @@ export default function Resources() {
           </Section>
         </div>
       </div>
+
+      {reboots.length > 0 && (
+        <Section title="Reboots" icon={Power}>
+          <FactList>
+            {reboots.map((r) => (
+              <Fact
+                key={r.boot}
+                label={rebootAt(r)}
+                value={r.uptime != null ? `${rebootCause(r)} · up ${duration(r.uptime)}` : rebootCause(r)}
+              />
+            ))}
+          </FactList>
+        </Section>
+      )}
 
       <Processes open={showProcesses} onClose={() => setShowProcesses(false)} />
     </div>

@@ -1,6 +1,6 @@
 /** Formatting helpers. Pure functions, no React. */
 
-import type { ModemKind } from '@/types';
+import type { ModemKind, Reboot, RebootCause } from '@/types';
 
 /** Seconds as a coarse human duration: "3d 4h", "12m". */
 export function duration(seconds: number | null | undefined): string {
@@ -91,4 +91,31 @@ export function bitrate(bytesPerSecond: number | null | undefined): { value: str
 export function addressList(o: { address?: string | null; addresses?: string[] } | null | undefined): string | null {
   const all = o?.addresses?.length ? o.addresses : o?.address ? [o.address] : [];
   return all.length ? all.join(', ') : null;
+}
+
+const REBOOT_CAUSES: Record<RebootCause, string> = {
+  asked: 'Restarted',
+  install: 'Firmware install',
+  health: 'Health watchdog',
+  recovery: 'Uplink recovery',
+  watchdog: 'Hardware watchdog',
+  power: 'Power loss or crash',
+};
+
+/** "Health watchdog: memory thrashing: …", "Restarted by joe". The words
+    app.pulzr.net uses for the same record. */
+export function rebootCause(r: Reboot): string {
+  const label = REBOOT_CAUSES[r.cause] ?? r.cause;
+  const by = r.by ? ` by ${r.by}` : '';
+  return r.detail ? `${label}${by}: ${r.detail}` : `${label}${by}`;
+}
+
+/** When it went down: today's as a time, older ones with the date. */
+export function rebootAt(r: Reboot): string {
+  if (r.at == null) return 'Unknown time';
+  const at = new Date(r.at * 1000);
+  const today = new Date().toDateString() === at.toDateString();
+  return today
+    ? at.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+    : at.toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
 }

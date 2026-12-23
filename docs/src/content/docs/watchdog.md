@@ -1,0 +1,89 @@
+---
+title: "Watchdog and reboots"
+description: "How a PulzrOS gateway that has stopped working reboots itself, and how every reboot's cause reaches Pulzr Cloud."
+---
+
+A gateway that has stopped working reboots itself. Nobody should have to pull
+its power.
+
+## The health watchdog
+
+`pulzr-watchdog` owns the SoC's hardware watchdog (`/dev/watchdog`). procd
+used to feed it unconditionally, so it fired only if the kernel itself hung.
+The failure seen in the field is different: a gateway runs out of memory and
+thrashes, constantly re-reading program code from flash. The kernel, the
+tunnel and procd stay up while nothing else answers. `vm.panic_on_oom` never
+fires, because the kernel never declares out-of-memory.
+
+The daemon samples every 10 seconds and feeds the hardware every 5 seconds
+while all of these hold:
+
+| Check | Fails when |
+|---|---|
+| Thrashing | More than 500 page refaults a second (`workingset_refault_*` in `/proc/vmstat`) for 2 minutes, with under 16 MB available |
+| Memory | Under 3 MB available (`MemAvailable`) for 2 minutes |
+| Answering | sshd on port 22 and the console on port 80 both fail to answer the loopback, 3 rounds a minute apart |
+
+When a check fails, the daemon:
+
+1. records the cause and the failed check (`pulzr-reboot note health`);
+2. stops feeding the watchdog;
+3. asks for a clean reboot.
+
+If the system is too far gone to finish that reboot, the hardware resets it
+within the driver's timeout, 30 seconds on most boards.
+
+Guards:
+
+- **Boot grace**: nothing is judged in the first 5 minutes after boot.
+- **Loop cap**: after 3 health reboots in a row, each within an hour of boot,
+  the daemon stops judging and only feeds. The history shows why.
+- **Clean stop**: stopping the service writes the magic close and gives the
+  watchdog back to procd.
+- **Crash**: if the daemon dies, the watchdog is left armed. procd restarts the
+  daemon. If that does not happen, the hardware resets the gateway.
+
+`pulzr-watchdog status` prints the current state.
+
+On the RAK7289CV2, `pulzr-rak-power` feeds the power board's watchdog only
+while this daemon reports the gateway healthy. On DC power, that board cuts
+and restores the power 10 minutes after its last feed. See
+[the power board](../rak-power/).
+
+## Installs
+
+`pulzr-firmware handoff` runs every install and rollback:
+
+1. stops every service the flash does not need;
+2. drops the page cache;
+3. requires the image's size plus 16 MB of available memory before it copies
+   anything into RAM;
+4. keeps one copy of the image in RAM.
+
+If any of this fails, the services are started again and the old system keeps
+running.
+
+## Why it rebooted
+
+`pulzr-reboot` records the cause before the gateway goes down. At the next
+boot it files that cause in `/etc/pulzr/reboot/history`. The history keeps the
+last 10 reboots and survives installs. The gateway pushes it with every
+report, and Pulzr Cloud shows it in the gateway's Log and Overview. The cloud
+never polls for it.
+
+| Cause | Meaning |
+|---|---|
+| `asked` | Somebody asked: the console, Pulzr Cloud, or `reboot` in a shell |
+| `install` | A firmware install or rollback |
+| `health` | The health watchdog, with the check that failed |
+| `recovery` | The cellular or Wi-Fi uplink watchdog: no way out to Pulzr Cloud |
+| `watchdog` | The hardware watchdog reset it, with no reason recorded |
+| `power` | Nothing was recorded and the watchdog did not fire: power loss, or a kernel panic (below) |
+
+Each entry also records how long the system had been up when it went down.
+`pulzr-reboot list` prints the history.
+
+A kernel panic, including one from `vm.panic_on_oom`, reboots after 3 seconds
+(`kernel.panic`). It leaves no record and shows as `power`, or as `watchdog`
+on a board whose driver reports the reset. The kernel log before a panic is
+kept only on boards with pstore.

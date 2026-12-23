@@ -155,6 +155,8 @@ Service.__index = Service
 --   resolve   function() -> device path, or nil and why
 --   present   function(path) -> whether that path is still the port
 --   report    function() asking Pulzr Cloud to be told; may be nil
+--   healthy   function() -> whether pulzr-watchdog judges the gateway any use;
+--             may be nil (always)
 --   log       function(level, message); may be nil
 function M.new(deps)
   local self = setmetatable({}, Service)
@@ -163,6 +165,7 @@ function M.new(deps)
   self.resolve = deps.resolve
   self.present = deps.present
   self.on_report = deps.report
+  self.healthy = deps.healthy or function() return true end
   self.logf = deps.log or function() end
   local now = self.clock()
   self.port = { state = "closed", due = now }
@@ -241,6 +244,17 @@ end
 
 function Service:feed()
   local wd = self.watchdog
+  -- Not while the gateway is wedged. The SoC's watchdog is fed on the same
+  -- judgement (pulzr-watchdog); this is the second line behind it: on DC,
+  -- ten minutes unfed and the power board cuts the power and restores it,
+  -- which recovers a gateway even from a lockup the SoC's watchdog does not
+  -- see. Asked again at the ordinary interval, so a gateway that recovers is
+  -- fed again well inside the ten minutes.
+  if not self.healthy() then
+    if wd.state ~= "held" then self:log("warning", "watchdog not fed: the gateway is not healthy") end
+    wd.state, wd.due = "held", self.clock() + M.WATCHDOG_RETRY
+    return
+  end
   local ok, kind, err = self:ask(M.WATCHDOG, function(ctx)
     return ctx:write_register(M.WATCHDOG_REGISTER, M.WATCHDOG_VALUE)
   end)

@@ -27,6 +27,11 @@
 # was wanted. See pulzr-firmware.
 /etc/pulzr/upgrade/
 /etc/parkeze/upgrade/
+# Why the gateway last went down, and the reboots before it (pulzr-reboot):
+# the install is itself a reboot whose reason is written here, and the new
+# system tells Pulzr Cloud. Not mirrored under /etc/parkeze: ParkezeOS never
+# read it.
+/etc/pulzr/reboot/
 # Keys a technician provisioned on this unit. Pulzr's own key is NOT here:
 # it comes from the image, so that rotating it is a firmware upgrade rather
 # than a visit. See pulzr-fleet-keys.

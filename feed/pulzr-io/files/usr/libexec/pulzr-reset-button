@@ -167,6 +167,10 @@ factory_reset() {
     # than adopted-and-unreachable.
     /usr/sbin/pulzr-adopt --release >/dev/null 2>&1
 
+    # The history is wiped with the overlay; this is for a reset that fails
+    # to wipe and only reboots.
+    /usr/sbin/pulzr-reboot note asked "factory reset" "reset button" 2>/dev/null
+
     # factoryreset is 25.12's name for what 24.10 calls jffs2reset.
     if command -v factoryreset >/dev/null 2>&1; then
         factoryreset -y && reboot

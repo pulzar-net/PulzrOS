@@ -35,7 +35,7 @@ import Notice from '@/components/ui/Notice';
 import Spinner from '@/components/ui/Spinner';
 import ErrorState from '@/components/ErrorState';
 import TimeChart, { Legend, type Series } from '@/components/TimeChart';
-import { bitrate, bytes, count, duration, inUnit } from '@/lib/format';
+import { bitrate, bytes, count, duration, inUnit, rebootAt, rebootCause } from '@/lib/format';
 import { uplinkRows, type LinkRow } from '@/lib/uplinks';
 import { useFeatures } from '@/hooks/useFeatures';
 import { useCellular } from '@/hooks/useCellular';
@@ -464,6 +464,9 @@ function SystemCard({
           value={firmware.version ? `${firmware.version}${firmware.commit ? ` (${firmware.commit})` : ''}` : null}
         />
         <Fact label="Uptime" value={health.uptime != null ? duration(health.uptime) : null} />
+        {health.reboots?.[0] && (
+          <Fact label="Last Reboot" value={`${rebootAt(health.reboots[0])}, ${rebootCause(health.reboots[0])}`} />
+        )}
       </FactList>
     </Section>
   );

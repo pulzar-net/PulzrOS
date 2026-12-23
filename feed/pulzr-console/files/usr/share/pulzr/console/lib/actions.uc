@@ -41,7 +41,7 @@ audited = function(action, detail, result) {
 
 const ACTIONS = {
     // ── system ──────────────────────────────────────────────────────────────
-    reboot: (req, s) => { auth.audit('system.reboot', { by: s.subject }); return sys.reboot(); },
+    reboot: (req, s) => { auth.audit('system.reboot', { by: s.subject }); return sys.reboot(s.subject); },
     setUart: (req, s) => audited('system.uart', { by: s.subject, role: req.role },
                                  sys.setUart(req.role)),
     setPassword: (req, s) => auth.setPassword(req.username, req.password),

@@ -125,6 +125,11 @@ summary = function() {
             // sealed enclosure in Arizona is a real failure mode and the first
             // thing to check when a concentrator starts dropping packets.
             temperature: thermal(),
+            // Why this boot happened and the ones before it (pulzr-reboot),
+            // newest first; the same list the report gives Pulzr Cloud.
+            reboots:  runJson('/usr/sbin/pulzr-reboot list 2>/dev/null') ?? [],
+            // Whether the hardware watchdog is being fed, and why not.
+            watchdog: runJson('/usr/sbin/pulzr-watchdog status 2>/dev/null'),
         },
     };
 };
@@ -148,11 +153,13 @@ logs = function(queryString) {
     return { lines: out ? split(out, '\n') : [] };
 };
 
-reboot = function() {
+reboot = function(by) {
     // Detached, so the HTTP response is actually delivered before the box goes
     // down. A synchronous reboot leaves the browser showing a network error
-    // and the operator unsure whether the command landed.
-    run('(sleep 2; /sbin/reboot) >/dev/null 2>&1 &');
+    // and the operator unsure whether the command landed. pulzr-reboot records
+    // who asked first, for the history Pulzr Cloud is told after the boot.
+    const who = replace(by ?? 'console', /[^A-Za-z0-9._@-]/g, '') || 'console';
+    run(sprintf("(sleep 2; /usr/sbin/pulzr-reboot now asked '' '%s' || /sbin/reboot) >/dev/null 2>&1 &", who));
     return { ok: true, message: 'Rebooting.' };
 };
 

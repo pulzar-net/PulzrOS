@@ -1,0 +1,28 @@
+#!/bin/sh /etc/rc.common
+#
+# The hardware watchdog, fed only while the gateway is any use; see
+# /usr/sbin/pulzr-watchdog. Early, so a boot that wedges is caught too, and
+# respawned without limit: while it is not running after a crash, the device
+# is left armed and the hardware resets the gateway.
+#
+# shutdown runs for a plain `reboot` from a shell: the one way to go down
+# that nothing else records (pulzr-reboot). Every other reboot wrote its own
+# reason first, which this does not overwrite.
+
+START=12
+STOP=10
+
+USE_PROCD=1
+
+start_service() {
+    procd_open_instance
+    procd_set_param command /usr/sbin/pulzr-watchdog run
+    procd_set_param respawn 3600 5 0
+    procd_set_param stderr 1
+    procd_close_instance
+}
+
+shutdown() {
+    /usr/sbin/pulzr-reboot note-unless asked "" "a shell on the gateway"
+    stop
+}

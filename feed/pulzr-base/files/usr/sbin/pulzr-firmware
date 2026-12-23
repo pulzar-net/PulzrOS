@@ -172,6 +172,9 @@ pending)
     /usr/sbin/pulzr-legacy back || log "could not write the ParkezeOS-path copy of this gateway's state"
 
     log "upgrade pending: ${PULZR_VERSION:-unknown} -> (new image ${target_sha:-unknown}), by ${issuer}"
+    # The reboot this ends in is the install's (pulzr-reboot). An install that
+    # gives up clears it in handoff.
+    /usr/sbin/pulzr-reboot note install "from ${PULZR_VERSION:-unknown}" "${issuer}" 2>/dev/null || true
     [ -n "${from_image}" ] || log "no previous image stashed yet — this upgrade cannot be rolled back"
     ;;
 
@@ -285,7 +288,10 @@ not the image that was signed." >&2
 
 # ── from the flash into RAM, then sysupgrade ────────────────────────────────
 #
-#   pulzr-firmware handoff <image> move|copy
+#   pulzr-firmware handoff <image> move|copy [sha256]
+#
+# sha256 is what the copy in RAM must hash to; the pending upgrade's by
+# default, the stashed image's for a rollback.
 #
 # For an image the console checked where it waited, on the overlay: a
 # gateway with no card stages there (firmware.uc, staging). sysupgrade
@@ -319,7 +325,7 @@ handoff)
     free_hook=/usr/libexec/pulzr/handoff-free
     freed=''
     [ -s "${image}" ] || { log "handoff: no such image: ${image}"; exit 1; }
-    want="$(get target_sha256 2>/dev/null)"
+    want="${4:-$(get target_sha256 2>/dev/null)}"
     size="$(wc -c < "${image}")"
     available() { echo $(( $(sed -n 's/^MemAvailable: *\([0-9]*\) kB/\1/p' /proc/meminfo) * 1024 )); }
     # Nothing flashed: the services back, and the journal saying why.
@@ -328,6 +334,7 @@ handoff)
         why="$(printf '%s' "$1" | tr '\n' ' ')"
         set_keys "state=failed" "failed_at=$(now)" "reason=${why}"
         log "handoff: ${why}; nothing flashed"
+        /usr/sbin/pulzr-reboot clear 2>/dev/null || true
         rm -f "${staged}"
         [ "${mode}" = move ] && rm -f "${image}"
         # The board's first, so a Wi-Fi uplink is there for the services.
@@ -429,11 +436,17 @@ rollback)
 
     /usr/sbin/pulzr-legacy back || log "could not write the ParkezeOS-path copy of this gateway's state"
     log "rolling back to ${expected}"
+    /usr/sbin/pulzr-reboot note install "rollback to the previous firmware" "health gate" 2>/dev/null || true
     # Settings kept, same as the forward path. The failure this exists for is
     # the image; wiping config would also throw away the claim secret, which
     # would stop the gateway proving who it is — turning a recoverable gateway
     # into one nobody can adopt back.
-    sysupgrade "${target}"
+    #
+    # Through handoff, never a bare sysupgrade: the stash is on the card, and
+    # OpenWrt 25.12's sysupgrade copies an image outside /tmp into RAM with
+    # every service running, which is how Big RAK (RAK7289CV2, 128 MB) went
+    # dark on 22 Dec 2026. Its digest is the one this file is named for.
+    exec "$0" handoff "${target}" copy "${expected}"
     ;;
 
 status)

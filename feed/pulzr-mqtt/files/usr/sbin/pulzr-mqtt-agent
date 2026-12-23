@@ -439,9 +439,12 @@ dispatch() {
 
         # Last, and deliberately plain. A reboot takes the gateway away for a
         # couple of minutes; it is here because the alternative is a truck.
+        # `by`, who asked in Pulzr, goes into the reboot's record (pulzr-reboot).
         reboot)
             log "reboot requested over MQTT"
-            ( sleep 2; reboot ) >/dev/null 2>&1 &
+            by="$(field by | tr -cd 'A-Za-z0-9._@ -' | cut -c1-80)"
+            /usr/sbin/pulzr-reboot now asked "" "${by:-Pulzr Cloud}" \
+                || ( ( sleep 2; reboot ) >/dev/null 2>&1 & )
             out='{"rebooting":true}' ;;
 
         *)

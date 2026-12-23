@@ -265,6 +265,8 @@ jobs:
       # builds, and which plans that leaves a person to choose from.
       - name: LoRaWAN region
         run: UCODE=/tmp/ucode/build/ucode scripts/test-lora-region.sh
+      - name: Watchdog and reboot reasons
+        run: UCODE=/tmp/ucode/build/ucode scripts/test-watchdog.sh
 
       # Whether a signed image is an upgrade or a downgrade only staff may
       # make: dotted release candidates (rc.9), the undotted ones before them

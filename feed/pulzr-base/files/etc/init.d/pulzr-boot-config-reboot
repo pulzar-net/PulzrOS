@@ -13,5 +13,6 @@ boot() {
     rm -f /etc/pulzr/boot-config-reboot-pending
     sync
     logger -t boot-config "rebooting to load the new firmware settings"
+    /usr/sbin/pulzr-reboot note asked "new Pi firmware settings" "first boot"
     ( sleep 5; reboot ) >/dev/null 2>&1 &
 }

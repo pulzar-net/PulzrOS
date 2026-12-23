@@ -593,10 +593,10 @@ facts() {
     apply_support=0
     command -v pulzr-apply >/dev/null 2>&1 && apply_support=1
 
-    printf '{"board":"%s","osVersion":"%s","modemPresent":%s,"modemModel":"%s","modemKind":"%s","simIccid":"%s","simSlots":%s,"sshHostKey":"%s","wiredUsable":%s,"tunnelVia":"%s","tunnelState":"%s","wifiUplink":"%s","consolePort":443,"consoleScheme":"https","tunnelConsolePort":8080,"sshPort":22,"apply":%s,"sshCa":%s,"system":%s,"rakPower":%s,"setupAp":%s,"wifi":%s,"speedtest":%s,"wiredRouters":%s,"activeUplink":"%s","stats":%s,"addons":%s,"radios":%s,"thread":%s,"consoleCertificate":%s,"lock":%s,"listening":%s%s}' \
+    printf '{"board":"%s","osVersion":"%s","modemPresent":%s,"modemModel":"%s","modemKind":"%s","simIccid":"%s","simSlots":%s,"sshHostKey":"%s","wiredUsable":%s,"tunnelVia":"%s","tunnelState":"%s","wifiUplink":"%s","consolePort":443,"consoleScheme":"https","tunnelConsolePort":8080,"sshPort":22,"apply":%s,"sshCa":%s,"system":%s,"rakPower":%s,"setupAp":%s,"wifi":%s,"speedtest":%s,"wiredRouters":%s,"activeUplink":"%s","stats":%s,"addons":%s,"radios":%s,"thread":%s,"consoleCertificate":%s,"lock":%s,"listening":%s,"reboots":%s,"watchdog":%s%s}' \
         "${board_id}" "${version}" "${modem_present}" "${modem_model:-}" "${modem_kind:-}" "${iccid:-}" "${sim_slots}" \
         "${host_key:-}" "${wired_usable}" "${tunnel_via:-none}" "${tunnel:-none}" "${wifi_uplink:-unchecked}" "${apply_support}" "${ssh_ca}" "$(system_facts)" "$(rak_power_facts)" "$(setup_ap_facts)" "$(wifi_facts)" "$(speedtest_facts)" "$(router_facts)" "$(active_uplink)" "$(stats_facts)" \
-        "$(addon_facts)" "$(radio_facts)" "$(thread_facts)" "$(console_cert_facts)" "$(lock_facts)" "$(listening_facts)" "$(console_csr_field)"
+        "$(addon_facts)" "$(radio_facts)" "$(thread_facts)" "$(console_cert_facts)" "$(lock_facts)" "$(listening_facts)" "$(reboot_facts)" "$(watchdog_facts)" "$(console_csr_field)"
 }
 
 # CPU, memory, temperature, storage, buffer depth, signal and bytes per uplink
@@ -762,6 +762,33 @@ speedtest_facts() {
     command -v pulzr-speedtest >/dev/null 2>&1 || { echo null; return; }
     local out
     out="$(pulzr-speedtest latest 2>/dev/null)"
+    if [ -n "${out}" ] && echo "${out}" | jsonfilter -e '@' >/dev/null 2>&1; then
+        echo "${out}"
+    else
+        echo null
+    fi
+}
+
+# Why this boot happened and the reboots before it (pulzr-reboot list), newest
+# first: the cause of each, written before it went down. null on an image
+# without it.
+reboot_facts() {
+    local out
+    command -v pulzr-reboot >/dev/null 2>&1 || { echo null; return; }
+    out="$(pulzr-reboot list 2>/dev/null)"
+    if [ -n "${out}" ] && echo "${out}" | jsonfilter -e '@' >/dev/null 2>&1; then
+        echo "${out}"
+    else
+        echo null
+    fi
+}
+
+# pulzr-watchdog's last judgement: whether it is feeding the hardware, and why
+# not. null on an image without it.
+watchdog_facts() {
+    local out
+    command -v pulzr-watchdog >/dev/null 2>&1 || { echo null; return; }
+    out="$(pulzr-watchdog status 2>/dev/null)"
     if [ -n "${out}" ] && echo "${out}" | jsonfilter -e '@' >/dev/null 2>&1; then
         echo "${out}"
     else

@@ -1,0 +1,301 @@
+#!/usr/bin/ucode
+// The SoC's hardware watchdog, fed only while the gateway is any use.
+//
+//   pulzr-watchdog run              own /dev/watchdog until stopped (procd)
+//   pulzr-watchdog status           JSON: the last judgement
+//   pulzr-watchdog decide '<json>'  the judgement alone, on given samples (tests)
+//
+// ── WHY ────────────────────────────────────────────────────────────────────
+//
+// procd feeds the watchdog for as long as procd runs, and procd is the last
+// thing to stop running. A gateway that is out of memory does not crash: the
+// kernel evicts the code every program runs from and reads it back from the
+// flash, over and over, and never declares the out-of-memory that
+// panic_on_oom would reboot on. The kernel, WireGuard and procd stay up, so
+// the hardware is satisfied, while sshd, the console, the report and the
+// packet forwarder never answer again. Cigar Curer (GL-SFT1200) sat like that
+// for hours in November 2026; Big RAK (RAK7289CV2, 128 MB) three times in
+// December, every time until somebody pulled the power.
+//
+// So this takes the watchdog over from procd and feeds it only while three
+// things hold. If they stop holding, it records why (pulzr-reboot), stops
+// feeding and asks for a clean reboot; whichever comes first, the reboot or
+// the hardware, the gateway is back in minutes with nobody at the site.
+//
+//   memory   no sustained thrash: the page refaults /proc/vmstat counts
+//            (workingset_refault_*) are what thrashing is, and what the
+//            kernel's own pressure stall accounting is built on, which these
+//            kernels are not built with
+//   memory   not exhausted: MemAvailable above a floor
+//   answers  sshd or the console answers on the loopback
+//
+// And if this process itself stops running, nothing feeds the hardware, which
+// is the case it exists for.
+//
+// ── WHAT KEEPS IT FROM BEING THE PROBLEM ──────────────────────────────────
+//
+// Nothing is judged in the first minutes after boot, when a gateway is busy
+// and slow by design. After three health reboots in a row that each came
+// within the hour, it stops judging and only feeds: a gateway rebooting every
+// ten minutes is worse than a slow one, and the history says what happened.
+// Stopped cleanly (procd, an install's handoff), it writes the magic close
+// and hands the watchdog back to procd, so everything that ran before this
+// existed runs as it did. Only a trip or a crash leaves it armed.
+
+let fs = require('fs');
+
+const RUN = getenv('PULZR_WATCHDOG_RUN') ?? '/var/run/pulzr/watchdog';
+const STATE = RUN + '/state.json';
+const DEVICE = getenv('PULZR_WATCHDOG_DEVICE') ?? '/dev/watchdog';
+
+const FEED_MS = 5000;       // procd's own interval; the driver's timeout is 30 s
+const SAMPLE_MS = 10000;
+const PROBE_EVERY = 60;     // seconds between rounds of sshd and console
+const PROBE_TIMEOUT = 20;   // a round still out after this failed
+const GRACE = 300;          // seconds after boot before anything is judged
+const WINDOW = 120;         // seconds a memory condition has to last
+const THRASH_RATE = 500;    // page refaults per second, averaged over WINDOW
+const THRASH_AVAIL_KB = 16384;
+const LOW_AVAIL_KB = 3072;
+const DEAF_ROUNDS = 3;      // rounds in a row that neither answered
+const CAP = 3, CAP_UPTIME = 3600;
+
+// WDIOF_CARDRESET in WDIOC_GETBOOTSTATUS: the last reset was the watchdog's.
+const WDIOF_CARDRESET = 0x20;
+
+let log, shq, read_kb, read_refaults, uptime, history, decide, probe, run, status;
+
+log = function(level, msg) {
+    const p = fs.popen(sprintf('logger -t watchdog -p daemon.%s', level), 'w');
+    if (p) { p.write(msg + '\n'); p.close(); }
+};
+
+shq = function(s) { return "'" + replace(s ?? '', /'/g, "'\\''") + "'"; };
+
+uptime = function() {
+    return +split(trim(fs.readfile('/proc/uptime') ?? '0'), ' ')[0];
+};
+
+read_kb = function() {
+    const m = match(fs.readfile('/proc/meminfo') ?? '', /MemAvailable:\s+([0-9]+) kB/);
+    return m ? +m[1] : null;
+};
+
+// The kernel's own split (file and anon) since 5.9, one counter before it.
+read_refaults = function() {
+    let n = 0, seen = false;
+    for (let line in split(fs.readfile('/proc/vmstat') ?? '', '\n')) {
+        const m = match(line, /^workingset_refault(_file|_anon)? ([0-9]+)$/);
+        if (m) { n += +m[2]; seen = true; }
+    }
+    return seen ? n : null;
+};
+
+history = function() {
+    const p = fs.popen('/usr/sbin/pulzr-reboot list 2>/dev/null', 'r');
+    let out = p ? p.read('all') : null;
+    if (p) p.close();
+    try { out = json(out ?? '[]'); } catch (e) { out = []; }
+    return type(out) == 'array' ? out : [];
+};
+
+// The judgement, from what was sampled. Pure, so the test can drive it.
+//
+//   s.uptime    seconds since boot
+//   s.samples   [{ t, avail, refaults }], oldest first, t in uptime seconds
+//   s.rounds    [{ t, ssh, console }], oldest first
+//   s.history   pulzr-reboot list
+//
+// Returns { judging, healthy, reason }.
+decide = function(s) {
+    if (s.uptime < GRACE)
+        return { judging: false, healthy: true, reason: 'starting' };
+
+    const h = s.history ?? [];
+    let streak = 0;
+    for (let i = 0; i < CAP && i < length(h); i++)
+        if (h[i]?.cause == 'health' && type(h[i]?.uptime) == 'int' && h[i].uptime < CAP_UPTIME) streak++;
+    if (streak >= CAP)
+        return { judging: false, healthy: true,
+                 reason: sprintf('capped: %d health reboots in a row, each within the hour', CAP) };
+
+    const samples = filter(s.samples ?? [], (x) => x.t >= s.uptime - WINDOW - SAMPLE_MS / 1000);
+    const first = samples[0], last = samples[length(samples) - 1];
+    if (first && last && last.t - first.t >= WINDOW - SAMPLE_MS / 1000) {
+        const span = last.t - first.t;
+        if (first.refaults != null && last.refaults != null && span > 0) {
+            const rate = (last.refaults - first.refaults) / span;
+            if (rate > THRASH_RATE && last.avail != null && last.avail < THRASH_AVAIL_KB)
+                return { judging: true, healthy: false,
+                         reason: sprintf('memory thrashing: %d page refaults/s for %d s, %d MB available',
+                                         rate, span, last.avail / 1024) };
+        }
+        let low = true;
+        for (let x in samples) if (x.avail == null || x.avail >= LOW_AVAIL_KB) low = false;
+        if (low)
+            return { judging: true, healthy: false,
+                     reason: sprintf('out of memory: under %d MB available for %d s',
+                                     LOW_AVAIL_KB / 1024, span) };
+    }
+
+    const r = s.rounds ?? [];
+    if (length(r) >= DEAF_ROUNDS) {
+        let deaf = true;
+        for (let i = length(r) - DEAF_ROUNDS; i < length(r); i++)
+            if (r[i].ssh || r[i].console) deaf = false;
+        if (deaf)
+            return { judging: true, healthy: false,
+                     reason: sprintf('unresponsive: neither sshd nor the console answered for %d s',
+                                     r[length(r) - 1].t - r[length(r) - DEAF_ROUNDS].t + PROBE_EVERY) };
+    }
+
+    return { judging: true, healthy: true, reason: null };
+};
+
+// One round: sshd's banner and an HTTP answer from the console, each in its
+// own child so a hung one never stalls the feeding. `done(which, ok)`.
+probe = function(uloop, done) {
+    uloop.process('/bin/sh', ['-c', 'nc -w 5 127.0.0.1 22 </dev/null 2>/dev/null | head -c 4 | grep -q SSH-'],
+                  {}, (code) => done('ssh', code == 0));
+    uloop.process('/bin/sh', ['-c', "printf 'HEAD / HTTP/1.0\\r\\n\\r\\n' | nc -w 5 127.0.0.1 80 2>/dev/null | head -c 5 | grep -q HTTP/"],
+                  {}, (code) => done('console', code == 0));
+};
+
+run = function() {
+    const uloop = require('uloop');
+    const ubus = require('ubus');
+    fs.mkdir(RUN);
+    uloop.init();
+
+    // From procd: it stops feeding and releases the device with the magic
+    // close, so for the moment between this and the open nothing is armed.
+    const conn = ubus.connect();
+    if (conn) conn.call('system', 'watchdog', { magicclose: true, stop: true });
+    let wdt = fs.open(DEVICE, 'w');
+    let bootstatus = 'unknown';
+    if (wdt) {
+        if (type(wdt.ioctl) == 'function' && fs.IOC_DIR_READ != null) {
+            const raw = wdt.ioctl(fs.IOC_DIR_READ, ord('W'), 2, 4);
+            if (type(raw) == 'string' && length(raw) == 4) {
+                const v = require('struct').unpack('i', raw)[0];
+                bootstatus = (v & WDIOF_CARDRESET) ? 'watchdog' : 'none';
+            }
+        }
+    } else {
+        // No watchdog to own (or it is busy): procd keeps it, and a trip is a
+        // reboot asked of the system, which a thrashing system may not finish.
+        log('warning', sprintf('could not open %s: %s; procd keeps feeding it', DEVICE, fs.error()));
+        if (conn) conn.call('system', 'watchdog', { stop: false });
+    }
+    // Why this boot happened, once, now that the watchdog has said whether it
+    // was its doing.
+    system(sprintf('/usr/sbin/pulzr-reboot boot %s', bootstatus));
+
+    let feeding = true, tripped = false;
+    let samples = [], rounds = [], verdict = { judging: false, healthy: true, reason: 'starting' };
+    let round = null, last_round = -PROBE_EVERY;
+    // The history changes only at a boot, so it is read once, when judging
+    // starts, not forked for every sample.
+    let hist = null;
+
+    const feed = function() {
+        if (feeding && wdt) { wdt.write('1'); wdt.flush(); }
+    };
+    feed();
+
+    const write_state = function(now, avail, rate) {
+        const tmp = STATE + '.tmp';
+        fs.writefile(tmp, sprintf('%J\n', {
+            at: now, healthy: verdict.healthy, judging: verdict.judging, reason: verdict.reason,
+            feeding, tripped, availableKb: avail, refaultRate: rate,
+            ssh: rounds[length(rounds) - 1]?.ssh, console: rounds[length(rounds) - 1]?.console,
+            device: wdt ? DEVICE : null, bootstatus,
+        }));
+        fs.rename(tmp, STATE);
+    };
+
+    const trip = function(reason) {
+        tripped = true;
+        feeding = false;
+        log('err', sprintf('%s; rebooting', reason));
+        system(sprintf('/usr/sbin/pulzr-reboot note health %s', shq(reason)));
+        // Clean if the system can still manage it; the hardware otherwise.
+        system('( sleep 2; /sbin/reboot ) >/dev/null 2>&1 &');
+    };
+
+    let feeder;
+    feeder = uloop.timer(FEED_MS, function() { feed(); feeder.set(FEED_MS); });
+
+    let sampler;
+    sampler = uloop.timer(SAMPLE_MS, function() {
+        const now = uptime();
+        push(samples, { t: now, avail: read_kb(), refaults: read_refaults() });
+        while (length(samples) && samples[0].t < now - WINDOW - 2 * SAMPLE_MS / 1000) shift(samples);
+
+        if (round && now - round.t > PROBE_TIMEOUT) {
+            push(rounds, { t: round.t, ssh: !!round.ssh, console: !!round.console });
+            round = null;
+        }
+        if (!round && now - last_round >= PROBE_EVERY) {
+            last_round = now;
+            const r = { t: now, ssh: null, console: null };
+            round = r;
+            probe(uloop, (which, ok) => {
+                r[which] = ok;
+                if (round === r && r.ssh != null && r.console != null) {
+                    push(rounds, { t: r.t, ssh: r.ssh, console: r.console });
+                    round = null;
+                }
+            });
+        }
+        while (length(rounds) > DEAF_ROUNDS + 2) shift(rounds);
+
+        const last = samples[length(samples) - 1], first = samples[0];
+        const rate = (first && last && last.t > first.t && first.refaults != null && last.refaults != null)
+            ? int((last.refaults - first.refaults) / (last.t - first.t)) : null;
+
+        if (!tripped) {
+            const was = verdict;
+            if (hist == null && now >= GRACE) hist = history();
+            verdict = decide({ uptime: now, samples, rounds, history: hist ?? [] });
+            if (was.reason != verdict.reason && verdict.reason && match(verdict.reason, /^capped/))
+                log('warning', verdict.reason);
+            if (!verdict.healthy) trip(verdict.reason);
+        }
+        write_state(now, last?.avail, rate);
+        sampler.set(SAMPLE_MS);
+    });
+
+    uloop.run();
+
+    // Stopped. Tripped: left armed, so the reboot happens whatever else does.
+    // Otherwise the magic close, and procd feeds again.
+    if (wdt && !tripped) {
+        wdt.write('V');
+        wdt.flush();
+        wdt.close();
+        if (conn) conn.call('system', 'watchdog', { stop: false });
+        // No record is "not judging", which pulzr-rak-power reads as healthy;
+        // a stale one would hold the power board's feed for nothing.
+        fs.unlink(STATE);
+    }
+    return 0;
+};
+
+status = function() {
+    print(fs.readfile(STATE) ?? '{"running":false}\n');
+};
+
+switch (ARGV[0]) {
+case 'run':
+    exit(run());
+case 'status':
+    status();
+    break;
+case 'decide':
+    printf('%J\n', decide(json(ARGV[1])));
+    break;
+default:
+    warn('usage: pulzr-watchdog {run|status|decide <json>}\n');
+    exit(2);
+}

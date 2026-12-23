@@ -48,6 +48,7 @@ local function fake_bus()
       resolve = function() if bus.port then return bus.port end return nil, "nothing at USB 1-1.4" end,
       present = function(p) return p == bus.port end,
       report = function() bus.reports = bus.reports + 1 end,
+      healthy = function() return not bus.unhealthy end,
       log = function(level, msg) bus.log[#bus.log + 1] = level .. ": " .. msg end,
     })
   end
@@ -105,6 +106,20 @@ local function unit()
   bus.t = bus.t + 15; svc:tick()
   eq("recovers", svc:state().watchdog.state, "fed")
   eq("failures reset", svc:state().watchdog.failures, 0)
+
+  -- A wedged gateway (pulzr-watchdog): the power board is left to cut it.
+  local fed = count(bus, 0xC8, "write")
+  bus.unhealthy = true
+  bus.t = bus.t + 121; wait = svc:tick()
+  eq("not fed while unhealthy", count(bus, 0xC8, "write"), fed)
+  eq("held", svc:state().watchdog.state, "held")
+  check("asked again in fifteen seconds", wait > 14 and wait <= 15, wait)
+  for _ = 1, 39 do bus.t = bus.t + 15; svc:tick() end
+  eq("still not fed ten minutes on", count(bus, 0xC8, "write"), fed)
+  bus.unhealthy = false
+  bus.t = bus.t + 15; svc:tick()
+  eq("fed once healthy again", count(bus, 0xC8, "write"), fed + 1)
+  eq("and fed", svc:state().watchdog.state, "fed")
 
   -- The bench Pro on PoE: nothing at 0xC8, and nobody knows whether it has
   -- the watchdog. Feeding it must cost nothing and alarm nobody.

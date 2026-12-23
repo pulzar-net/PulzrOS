@@ -93,7 +93,34 @@ export interface SystemSummary {
     loadavg: number[] | null;
     memory: { total?: number; free?: number; available?: number } | null;
     temperature: number | null;
+    /** pulzr-reboot list: newest first, at most ten. */
+    reboots: Reboot[];
+    watchdog: WatchdogState | null;
   };
+}
+
+/** Why the gateway went down. Recorded before it does (asked, install,
+    health, recovery), or worked out at the next boot (watchdog, power). */
+export type RebootCause = 'asked' | 'install' | 'health' | 'recovery' | 'watchdog' | 'power';
+
+export interface Reboot {
+  boot: string;
+  cause: RebootCause;
+  detail: string | null;
+  by: string | null;
+  /** Seconds the system had been up when it went down; null when unknown. */
+  uptime: number | null;
+  /** Unix seconds it went down; null when unknown or the clock was not set. */
+  at: number | null;
+}
+
+export interface WatchdogState {
+  healthy: boolean;
+  judging: boolean;
+  reason: string | null;
+  feeding: boolean;
+  availableKb: number | null;
+  refaultRate: number | null;
 }
 
 /** pulzr-addon's states; docs/src/content/docs/addons.md says what each means. */
