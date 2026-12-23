@@ -77,7 +77,14 @@ port() {
 mm() { [ -x "${MM_INIT}" ] && pulzr-timeout 20 "${MM_INIT}" "$1" >/dev/null 2>&1; }
 
 park() {
-    [ "$(cat "${STATE}" 2>/dev/null)" = "$1" ] && return 0
+    # Parked already: only the port again. A reset of the hub it hangs off
+    # re-enables every port on it, and the modem came back and churned on
+    # Big RAK (0.7.27) three minutes after it was parked. The watchdog syncs
+    # every interval, so this puts it back.
+    if [ "$(cat "${STATE}" 2>/dev/null)" = "$1" ]; then
+        [ "$1" = off ] && port 1
+        return 0
+    fi
     mkdir -p "${STATE%/*}"
     echo "$1" > "${STATE}"
     log "parking the modem ($1)${2:+: $2}"

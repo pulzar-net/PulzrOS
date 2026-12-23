@@ -152,6 +152,17 @@ park_case "modem behind the RAK's hub"   1-1.1 ef '1-1:1.0/1-1-port1/disable' '1
 park_case "modem on a root port"         1-2   00 '1-0:1.0/usb1-port2/disable' '1/off,0'
 park_case "never a hub"                  1-1   09 '1-0:1.0/usb1-port1/disable' '0/off,0'
 
+# Parked already, and a hub reset put the port back: sync cuts it again.
+rm -rf "${U}" "${SANDBOX}/park-state"; mkdir -p "${U}/1-1.1" "${U}/1-1:1.0/1-1-port1"
+echo ef > "${U}/1-1.1/bDeviceClass"; echo 0 > "${U}/1-1:1.0/1-1-port1/disable"
+echo off > "${SANDBOX}/park-state"
+printf '#!/bin/sh\ncase "$3" in network.wwan.device) echo "$WWAN_DEVICE" ;; network.wwan.disabled) echo 1 ;; esac\nexit 0\n' > "${SANDBOX}/parkbin/uci"
+PULZR_MODEM_PARK_STATE="${SANDBOX}/park-state" PULZR_USB_DEVICES="${U}" PULZR_MM_INIT=/nonexistent \
+  WWAN_DEVICE=/sys/devices/platform/usb/1-1.1 PATH="${SANDBOX}/parkbin:${PATH}" sh "${PARK}" sync
+if [ "$(cat "${U}/1-1:1.0/1-1-port1/disable")" = 1 ]; then echo "ok    park: sync cuts a port a hub reset put back"
+else echo "FAIL  park: sync left the port on after a hub reset"; fail=1; fi
+printf '#!/bin/sh\n[ "$3" = network.wwan.device ] && echo "$WWAN_DEVICE"\nexit 0\n' > "${SANDBOX}/parkbin/uci"
+
 # The port is cut before ModemManager is stopped, and a stop that never
 # returns (ModemManager stuck in D state on a hung modem) does not hold the
 # park: Big RAK on 0.7.27 thrashed with its port never cut.
