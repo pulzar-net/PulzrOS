@@ -23,6 +23,8 @@ TOOL="${ROOT_DIR}/feed/pulzr-lorawan/files/usr/sbin/pulzr-lora-region"
 DATA_SCRIPT="${ROOT_DIR}/feed/pulzr-lorawan/region-data.py"
 UCODE="${UCODE:-ucode}"
 command -v "${UCODE}" >/dev/null 2>&1 || { echo "ucode not found; set UCODE=/path/to/ucode" >&2; exit 2; }
+# fs.so and the rest sit beside a ucode built from source, not on its search path.
+MODULES="$(dirname "$(command -v "${UCODE}")")/*.so"
 
 SANDBOX="$(mktemp -d)"
 trap 'rm -rf "${SANDBOX}"' EXIT
@@ -70,13 +72,13 @@ expect "index lists every country" '[["AU",115,-38,150,-12],["DE",-100,35,-95,40
 expect "plans by country" '{"AU":["AS923","AU915"],"CA":["US915"],"FR":["EU868"],"JP":["AS923"],"NZ":["AU915"],"RU":["EU868"],"US":["US915"]}' \
     "$(cat "${DATA}/plans.json")"
 
-country() { PULZR_REGION_DATA="${DATA}" "${UCODE}" "${TOOL}" country "$1" "$2"; }
+country() { PULZR_REGION_DATA="${DATA}" "${UCODE}" -L "${MODULES}" "${TOOL}" country "$1" "$2"; }
 expect "inside a country" US "$(country 33.99 -81.03)"
 expect "inside its hole is the other" DE "$(country 37 -97)"
 expect "a multipolygon" AU "$(country -25 135)"
 expect "at sea" "" "$(country 0 -30)"
 
-decide() { "${UCODE}" "${TOOL}" decide "$1" | python3 -c "import json,sys; d=json.load(sys.stdin); print(${2})"; }
+decide() { "${UCODE}" -L "${MODULES}" "${TOOL}" decide "$1" | python3 -c "import json,sys; d=json.load(sys.stdin); print(${2})"; }
 
 expect "factory plan alone" "US915 factory 902-928 None" \
     "$(decide '{"factoryPlan":"US915","country":null,"legal":null,"supported":["US915"],"configured":"US915"}' \
