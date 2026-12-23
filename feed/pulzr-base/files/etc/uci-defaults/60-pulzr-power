@@ -1,0 +1,27 @@
+#!/bin/sh
+# Hand the board's power-fail input to /usr/sbin/pulzr-power.
+#
+# procd runs /etc/rc.button/<key> for a key event and nothing else, so the
+# link goes there, made at first boot as 50-pulzr-io makes the reset
+# button's. Only where the unit has the input (pulzr-power enabled): a
+# RAK7289CV2 built without the dying-gasp circuit leaves GPIO 18 to whatever
+# it floats at, and a key read from it would report power losses that never
+# happened.
+
+# OpenWrt runs every uci-defaults script while assembling the image, against
+# the build host. Everything below belongs to the device.
+[ -n "${IPKG_INSTROOT}" ] && exit 0
+
+. /etc/pulzr/board.conf
+
+key="${PULZR_POWER_FAIL#button:}"
+[ "${key}" != "${PULZR_POWER_FAIL}" ] && [ -n "${key}" ] || exit 0
+
+if /usr/sbin/pulzr-power enabled; then
+    mkdir -p /etc/rc.button
+    ln -sf /usr/sbin/pulzr-power "/etc/rc.button/${key}"
+else
+    rm -f "/etc/rc.button/${key}"
+fi
+
+exit 0

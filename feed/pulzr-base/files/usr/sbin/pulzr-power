@@ -1,0 +1,199 @@
+#!/bin/sh
+#
+# The gateway's input power: told to Pulzr Cloud the moment it fails, and kept.
+#
+#   /etc/rc.button/<input>   procd runs this, linked there by 60-pulzr-power,
+#                            with ACTION=pressed when the input power fails and
+#                            ACTION=released when it comes back
+#   pulzr-power status       JSON: the input now, the battery, the history;
+#                            null on a gateway without a power-fail input
+#   pulzr-power list         JSON: the history, newest first
+#   pulzr-power enabled      exit 0 if this gateway has a power-fail input
+#   pulzr-power lost|restored
+#                            what the input's two edges do, by hand
+#
+# ── WHY ────────────────────────────────────────────────────────────────────
+#
+# A gateway that loses its power just goes silent. Pulzr Cloud opened an
+# outage three minutes later and called it the network, and the boot after it
+# could only say "power or a crash". A RAK7289CV2 knows better: its power
+# board pulls GPIO 18 low the moment the input fails, and its stored charge
+# keeps it running for a few seconds more (docs/src/content/docs/power.md has
+# the measured time). Those seconds are enough to say so, if nothing in the
+# way costs a connection.
+#
+# ── THE RACE ───────────────────────────────────────────────────────────────
+#
+# When the input fails, the steps run in this order, cheapest and most useful
+# first:
+#
+#   1. the push: one line into the MQTT agent's held publisher
+#      (pulzr-mqtt-agent --hold), which is already connected. Shell builtins
+#      only, no process. Without a held publisher (not adopted, or it is down),
+#      a mosquitto_pub of its own in the background, which may not finish.
+#   2. a line on the serial console, a builtin too
+#   3. the reason for the coming reboot, on the flash: pulzr-reboot note
+#      power, so the next boot files it as a power loss, not "unknown"
+#   4. syslog
+#   5. with a battery: its charge, pushed again as "on battery"
+#
+# If the power returns first (a brownout), the push says so with how long it
+# was out, the reason set aside by step 3 stands again, and the event is kept
+# in the history. A loss the gateway did not live through is filed there by
+# pulzr-reboot at the next boot.
+#
+# The input is the board's (board.conf PULZR_POWER_FAIL), so any board with a
+# dying gasp or a UPS line plugs in by naming its key.
+
+STATE="${PULZR_POWER_STATE:-/var/run/pulzr/power.state}"
+HISTORY="${PULZR_POWER_DIR:-/etc/pulzr/power}/history"
+MQTT="${PULZR_POWER_MQTT:-/var/run/pulzr/mqtt}"
+REBOOT="${PULZR_REBOOT:-/usr/sbin/pulzr-reboot}"
+HWDESC="${PULZR_HWDESC:-/usr/sbin/pulzr-hwdesc}"
+CONSOLE="${PULZR_POWER_CONSOLE:-/dev/console}"
+KEEP=10
+
+. "${PULZR_BOARD_CONF:-/etc/pulzr/board.conf}"
+
+# One push on the response topic, as pulzr-mqtt-agent's own are. The held
+# publisher if it is running: its FIFO is opened read-write, which never
+# blocks, and the line stays in the pipe for the publisher to read.
+send() {
+    local pid
+    if { read -r pid < "${MQTT}/hold.pid"; } 2>/dev/null && [ -d "/proc/${pid}" ] && [ -p "${MQTT}/hold.fifo" ]; then
+        { printf '%s\n' "$1" >&4; } 4<>"${MQTT}/hold.fifo"
+        return 0
+    fi
+    [ -r "${MQTT}/login/mosquitto_pub" ] || return 1
+    (
+        f="${MQTT}/power.$$"
+        printf '%s' "$1" > "${f}"
+        XDG_CONFIG_HOME="${MQTT}/login" mosquitto_pub -h "$(uci -q get pulzr.mqtt.host)" -p 8883 \
+            --capath /etc/ssl/certs -t "parkeze/gateway/$(uci -q get pulzr.identity.gateway_eui)/mgmt/response" \
+            -f "${f}" -q 1 >/dev/null 2>&1
+        rm -f "${f}"
+    ) </dev/null >/dev/null 2>&1 &
+}
+
+push() { send "{\"id\":\"push\",\"ok\":true,\"push\":\"power\",\"at\":null,\"result\":$1}"; }
+
+clock() {
+    local t
+    t="$(date +%s)"
+    [ "${t}" -gt 1735689600 ] && echo "${t}" || echo null
+}
+
+boot_id() { tr -cd '0-9a-f-' < /proc/sys/kernel/random/boot_id 2>/dev/null; }
+
+# One event, newest first, KEEP of them.
+record() {
+    mkdir -p "${HISTORY%/*}"
+    { printf '{"at":%s,"boot":"%s","uptime":%s,"outcome":"%s","outSeconds":%s}\n' "$1" "$(boot_id)" "$2" "$3" "$4"
+      head -n $((KEEP - 1)) "${HISTORY}" 2>/dev/null || true; } > "${HISTORY}.tmp" \
+        && mv "${HISTORY}.tmp" "${HISTORY}"
+}
+
+# The battery as the board reads it, or nothing when there is none or it does
+# not answer: {"state":"ok","remainingPercent":82,...}.
+battery() {
+    local out
+    [ -n "${PULZR_POWER_BATTERY}" ] || return 1
+    out="$(${PULZR_POWER_BATTERY} 2>/dev/null)" || return 1
+    [ "$(echo "${out}" | jsonfilter -e '@.state' 2>/dev/null)" = ok ] || return 1
+    echo "${out}"
+}
+
+lost() {
+    local up _
+    read -r up _ < /proc/uptime
+    up="${up%.*}"
+    # A bounce of the input while it is already out says nothing new.
+    [ -f "${STATE}" ] && return 0
+    push "{\"input\":\"lost\",\"uptime\":${up}}"
+    { printf '\npulzr-power: input power lost at %s s\n' "${up}" > "${CONSOLE}"; } 2>/dev/null
+    echo "lost ${up} $(clock)" > "${STATE}"
+    "${REBOOT}" note power "The input power failed." >/dev/null 2>&1
+    logger -t power -p daemon.crit "Input power lost"
+    [ -n "${PULZR_POWER_BATTERY}" ] && on_battery "${up}" </dev/null >/dev/null 2>&1 &
+    return 0
+}
+
+# Held up by a battery rather than a few seconds of charge: say so with its
+# charge, and again each time the board reads it afresh (its readAgo starts
+# over), until the power comes back or the battery stops answering.
+on_battery() {
+    local out ago prev=''
+    out="$(battery)" || return 0
+    sed -i 's/^lost /battery /' "${STATE}" 2>/dev/null
+    logger -t power -p daemon.warning \
+        "On battery: $(echo "${out}" | jsonfilter -e '@.remainingPercent' 2>/dev/null)%"
+    while [ -f "${STATE}" ]; do
+        ago="$(echo "${out}" | jsonfilter -e '@.readAgo' 2>/dev/null)"
+        case "${ago}" in ''|*[!0-9]*) ago=0 ;; esac
+        if [ -z "${prev}" ] || [ "${ago}" -lt $((prev + 30)) ]; then
+            push "{\"input\":\"battery\",\"uptime\":$(cut -d. -f1 /proc/uptime),\"battery\":${out}}"
+        fi
+        prev="${ago}"
+        sleep 60
+        out="$(battery)" || return 0
+    done
+}
+
+restored() {
+    local up _ input lostup at out
+    [ -f "${STATE}" ] || return 0
+    read -r input lostup at < "${STATE}"
+    read -r up _ < /proc/uptime
+    up="${up%.*}"
+    out=$((up - ${lostup:-up}))
+    push "{\"input\":\"mains\",\"uptime\":${up},\"outSeconds\":${out}}"
+    { printf '\npulzr-power: input power back after %s s\n' "${out}" > "${CONSOLE}"; } 2>/dev/null
+    rm -f "${STATE}"
+    "${REBOOT}" unnote power >/dev/null 2>&1
+    record "${at:-null}" "${lostup:-null}" restored "${out}"
+    logger -t power -p daemon.notice "Input power back after ${out} s"
+    return 0
+}
+
+enabled() {
+    case "${PULZR_POWER_FAIL}" in button:?*) ;; *) return 1 ;; esac
+    [ -z "${PULZR_POWER_FAIL_CAP}" ] || "${HWDESC}" has "${PULZR_POWER_FAIL_CAP}" >/dev/null 2>&1
+}
+
+list() {
+    printf '['
+    sed -n "1,${KEEP}p" "${HISTORY}" 2>/dev/null | sed '2,$s/^/,/' | tr -d '\n'
+    printf ']\n'
+}
+
+# Ages, not clock times, as pulzr-rak-power's are: the clock is 1970 until NTP
+# answers, and the power may have failed before it did.
+status() {
+    local input=mains lostup='' _ up lost=null bat=null
+    enabled || { echo null; return 0; }
+    [ -f "${STATE}" ] && read -r input lostup _ < "${STATE}"
+    read -r up _ < /proc/uptime
+    up="${up%.*}"
+    [ -n "${lostup}" ] && lost=$((up - lostup))
+    bat="$(battery)" || bat=null
+    printf '{"input":"%s","lostAgo":%s,"battery":%s,"history":%s}\n' "${input}" "${lost}" "${bat}" "$(list)"
+}
+
+if [ $# -eq 0 ] && [ -n "${ACTION}" ]; then
+    # procd reads the exit code of `pressed` as seconds until an ACTION=timeout
+    # call: 0 asks for none.
+    case "${ACTION}" in
+        pressed) lost ;;
+        released) restored ;;
+    esac
+    exit 0
+fi
+
+case "${1:-}" in
+    lost) lost ;;
+    restored) restored ;;
+    status) status ;;
+    list) list ;;
+    enabled) enabled ;;
+    *) echo "usage: pulzr-power {status|list|enabled|lost|restored}" >&2; exit 2 ;;
+esac

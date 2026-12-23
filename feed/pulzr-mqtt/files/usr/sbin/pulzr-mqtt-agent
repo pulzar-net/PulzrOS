@@ -12,6 +12,8 @@
 #                                     publish what changed without being asked
 #   pulzr-mqtt-agent --push-changed uplinks|wireless|ports...
 #                                     the same, only if it differs from the last
+#   pulzr-mqtt-agent --hold           keep a publisher connected and send each
+#                                     line written to hold.fifo as a push
 #
 # ── WHY ────────────────────────────────────────────────────────────────────
 #
@@ -619,6 +621,56 @@ if [ "$1" = "--push-changed" ]; then
     shift
     push_changed "$@"
     exit 0
+fi
+
+# ── the held publisher ──────────────────────────────────────────────────────
+#
+# A push that cannot wait for a connection: the power-fail input (pulzr-power)
+# fires while a supercap holds the gateway up for a few seconds, and a
+# mosquitto_pub of its own spends most of that on DNS and a TLS handshake
+# before it sends a byte. So on a gateway with that input, a publisher stays
+# connected to the response topic and sends each line written to HOLD_FIFO as
+# one push. Writing a line costs the handler no process at all.
+#
+# The FIFO is held open both ways for as long as this runs: a writer's open
+# never blocks, and a line written while mosquitto_pub reconnects waits in the
+# pipe and goes out once it is back, instead of going with it. A publisher
+# that dies quickly is the broker refusing it, slept off as the agent's
+# subscription is.
+#
+# One more TLS session to the broker, so only on a board that has the input:
+# at the agent's keepalive, about 290 KB a day wired and 72 KB on a SIM.
+if [ "$1" = "--hold" ]; then
+    HOLD_FIFO="${STATE_DIR}/hold.fifo"
+    [ -p "${HOLD_FIFO}" ] || { rm -f "${HOLD_FIFO}"; mkfifo -m 600 "${HOLD_FIFO}"; } || exit 1
+    exec 3<>"${HOLD_FIFO}"
+    echo "$$" > "${STATE_DIR}/hold.pid"
+    child=''
+    trap '[ -n "${child}" ] && kill "${child}" 2>/dev/null; rm -f "${STATE_DIR}/hold.pid"; exit 0' TERM INT
+    held=0
+    while :; do
+        if ! broker_login; then
+            log "hold: cannot write the broker login"
+            sleep 60 & child=$!; wait "${child}"; continue
+        fi
+        started="$(cut -d. -f1 /proc/uptime)"
+        XDG_CONFIG_HOME="${LOGIN_DIR}" mosquitto_pub -h "$(host)" -p 8883 --capath /etc/ssl/certs \
+            -t "${TOPIC_ROOT}/$(eui)/mgmt/response" -q 1 -k "${KEEPALIVE}" -l <&3 >/dev/null 2>&1 &
+        child=$!
+        [ "${held}" = 1 ] || log "hold: publishing pushes on a held connection"
+        held=1
+        wait "${child}"
+        # 15 s doubling to 5 minutes, as the subscription backs off.
+        if [ $(($(cut -d. -f1 /proc/uptime) - started)) -lt 10 ]; then
+            [ "${wait_s:-0}" -ge 15 ] && wait_s=$((wait_s * 2)) || wait_s=15
+            [ "${wait_s}" -le 300 ] || wait_s=300
+            log "hold: the broker connection ended at once; again in ${wait_s}s"
+            held=0
+            sleep "${wait_s}" & child=$!; wait "${child}"
+        else
+            wait_s=0
+        fi
+    done
 fi
 
 REQUEST="${TOPIC_ROOT}/$(eui)/mgmt/request"

@@ -32,6 +32,8 @@
 # system tells Pulzr Cloud. Not mirrored under /etc/parkeze: ParkezeOS never
 # read it.
 /etc/pulzr/reboot/
+# The power losses it lived through and the ones it did not (pulzr-power).
+/etc/pulzr/power/
 # Keys a technician provisioned on this unit. Pulzr's own key is NOT here:
 # it comes from the image, so that rotating it is a firmware upgrade rather
 # than a visit. See pulzr-fleet-keys.

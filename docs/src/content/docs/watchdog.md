@@ -82,13 +82,15 @@ never polls for it.
 | `install` | A firmware install or rollback |
 | `health` | The health watchdog, with the check that failed |
 | `recovery` | The cellular or Wi-Fi uplink watchdog: no way out to Pulzr Cloud |
+| `power` | The power-fail input fired and the stored charge ran out before the power came back ([power loss](/PulzrOS/power/)) |
 | `watchdog` | The hardware watchdog reset it, with no reason recorded |
-| `power` | Nothing was recorded and the watchdog did not fire: power loss, or a kernel panic (below) |
+| `unknown` | Nothing was recorded and the watchdog did not fire: a power loss on a board without a power-fail input, or a kernel panic (below) |
 
 Each entry also records how long the system had been up when it went down.
 `pulzr-reboot list` prints the history.
 
 A kernel panic, including one from `vm.panic_on_oom`, reboots after 3 seconds
-(`kernel.panic`). It leaves no record and shows as `power`, or as `watchdog`
-on a board whose driver reports the reset. The kernel log before a panic is
+(`kernel.panic`). It leaves no record and shows as `unknown`, or as `watchdog`
+on a board whose driver reports the reset. Before 0.7.36 `unknown` was filed
+as `power`; the first boot of 0.7.36 renames those entries. The kernel log before a panic is
 kept only on boards with pstore.

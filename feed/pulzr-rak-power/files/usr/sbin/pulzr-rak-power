@@ -5,6 +5,8 @@
 --
 --   pulzr-rak-power run       own the port until killed (procd runs this)
 --   pulzr-rak-power status    the last recorded state, as JSON
+--   pulzr-rak-power battery   its battery pack alone, as JSON, null for none
+--                             (board.conf PULZR_POWER_BATTERY, for pulzr-power)
 --
 -- The work is in /usr/lib/lua/pulzr/rak_power.lua; this is the clock, the
 -- loop and the record. See docs/src/content/docs/rak-power.md.
@@ -43,12 +45,22 @@ local function write_state(state)
   os.rename(tmp, STATE)
 end
 
-local function status()
+local function view()
   local f = io.open(STATE, "r")
   local text = f and f:read("*a")
   if f then f:close() end
   local ok, state = pcall(cjson.decode, text or "")
-  io.write(cjson.encode(power.view(ok and state or nil, uptime())), "\n")
+  return power.view(ok and state or nil, uptime())
+end
+
+local function status()
+  io.write(cjson.encode(view()), "\n")
+end
+
+-- The last reading, not a read of the bus: the daemon owns the port.
+local function battery()
+  local v = view()
+  io.write(v.running and v.battery and cjson.encode(v.battery) or "null", "\n")
 end
 
 -- pulzr-watchdog's judgement: healthy unless its record says otherwise or has
@@ -91,6 +103,12 @@ local function run()
     end,
     log = log,
     healthy = healthy,
+    -- pulzr-power's record of the input being out.
+    on_battery = function()
+      local f = io.open("/var/run/pulzr/power.state", "r")
+      if f then f:close() end
+      return f ~= nil
+    end,
   })
 
   local uloop = require("uloop")
@@ -115,7 +133,9 @@ if cmd == "run" then
   os.exit(run())
 elseif cmd == "status" then
   status()
+elseif cmd == "battery" then
+  battery()
 else
-  io.stderr:write("usage: pulzr-rak-power {run|status}\n")
+  io.stderr:write("usage: pulzr-rak-power {run|status|battery}\n")
   os.exit(2)
 end

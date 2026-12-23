@@ -13,7 +13,7 @@ import Spinner from '@/components/ui/Spinner';
 import ErrorState from '@/components/ErrorState';
 import TimeChart from '@/components/TimeChart';
 import Segmented from '@/components/ui/Segmented';
-import { bytes, inUnit, duration, rebootAt, rebootCause } from '@/lib/format';
+import { bytes, inUnit, duration, powerInput, powerOutcome, rebootAt, rebootCause } from '@/lib/format';
 import styles from './Resources.module.css';
 
 const SPANS = [
@@ -48,6 +48,7 @@ export default function Resources() {
     queryFn: () => api.get<SystemSummary>('/system/summary'),
   });
   const reboots = summary.data?.health.reboots ?? [];
+  const powerState = summary.data?.health.power ?? null;
 
   const points = history.data?.points ?? [];
   const times = useMemo(() => points.map((p) => p.t), [points]);
@@ -201,9 +202,13 @@ export default function Resources() {
         </Section>
       )}
 
-      {power.length > 0 && (
+      {(power.length > 0 || powerState) && (
         <Section title="Power" icon={Zap}>
           <FactList>
+            {powerState && <Fact label="Input" value={powerInput(powerState)} />}
+            {powerState?.battery?.voltage != null && (
+              <Fact label="Battery" value={`${powerState.battery.voltage.toFixed(2)} V`} />
+            )}
             {power.map((supply) => (
               <Fact
                 key={supply.name}
@@ -216,6 +221,13 @@ export default function Resources() {
                 ]
                   .filter(Boolean)
                   .join(' · ')}
+              />
+            ))}
+            {powerState?.history.map((e) => (
+              <Fact
+                key={`${e.boot}:${e.uptime}`}
+                label={rebootAt(e)}
+                value={e.uptime != null ? `${powerOutcome(e)} · up ${duration(e.uptime)}` : powerOutcome(e)}
               />
             ))}
           </FactList>

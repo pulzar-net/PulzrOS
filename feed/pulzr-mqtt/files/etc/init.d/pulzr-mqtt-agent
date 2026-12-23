@@ -33,6 +33,17 @@ start_service() {
     procd_set_param respawn 30 5 0
     procd_set_param stderr 1
     procd_close_instance
+
+    # The publisher pulzr-power writes to the moment the input power fails,
+    # kept connected because there is no time to connect then. Only where
+    # there is such an input: it is one more session on the broker.
+    if [ -x /usr/sbin/pulzr-power ] && /usr/sbin/pulzr-power enabled; then
+        procd_open_instance hold
+        procd_set_param command /usr/sbin/pulzr-mqtt-agent --hold
+        procd_set_param respawn 3600 5 0
+        procd_set_param stderr 1
+        procd_close_instance
+    fi
 }
 
 service_triggers() {

@@ -54,6 +54,9 @@ M.WATCHDOG_RETRY = 15
 M.TIMEOUT_MS = 300
 
 M.BATTERY_INTERVAL = 300
+-- While the battery is what holds the gateway up (pulzr-power saw the input
+-- fail), its charge is the number somebody is watching.
+M.BATTERY_ON_INTERVAL = 60
 -- An optional accessory: most units have no battery pack and never will.
 -- Asking one that has never answered every five minutes is bus time spent on
 -- nothing.
@@ -158,6 +161,8 @@ Service.__index = Service
 --   healthy   function() -> whether pulzr-watchdog judges the gateway any use;
 --             may be nil (always)
 --   log       function(level, message); may be nil
+--   on_battery  function() -> whether the input power is out (pulzr-power);
+--             may be nil (never)
 function M.new(deps)
   local self = setmetatable({}, Service)
   self.mb = deps.modbus
@@ -166,6 +171,7 @@ function M.new(deps)
   self.present = deps.present
   self.on_report = deps.report
   self.healthy = deps.healthy or function() return true end
+  self.on_battery = deps.on_battery or function() return false end
   self.logf = deps.log or function() end
   local now = self.clock()
   self.port = { state = "closed", due = now }
@@ -316,7 +322,7 @@ function Service:read_battery()
     bat.remaining, bat.fullCharge = values.remaining, values.full
     bat.remainingPercent = values.full > 0
       and math.floor(values.remaining / values.full * 10000 + 0.5) / 100 or nil
-    bat.due = now + M.BATTERY_INTERVAL
+    bat.due = now + (self.on_battery() and M.BATTERY_ON_INTERVAL or M.BATTERY_INTERVAL)
     return
   end
   bat.error = err
@@ -364,6 +370,10 @@ end
 -- Run whatever is due, the watchdog first, and return how long until the next
 -- thing is.
 function Service:tick()
+  local bat = self.battery
+  if bat.state == "ok" and bat.readAt and self.on_battery() then
+    bat.due = math.min(bat.due, bat.readAt + M.BATTERY_ON_INTERVAL)
+  end
   for _ = 1, 8 do
     local now = self.clock()
     if self.watchdog.due <= now then self:feed()
