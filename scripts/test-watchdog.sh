@@ -160,6 +160,31 @@ expect "an install that gave up is not this boot's reason" "power" "$(r last | j
 for _ in 1 2 3 4 5 6 7 8; do newboot; r boot none; done
 expect "ten kept" "10" "$(r list | j "len(d)")"
 
+# An install from a system that had no pulzr-reboot: the journal says it.
+export PULZR_REBOOT_UPGRADE="${SANDBOX}/journal" PULZR_REBOOT_BOARD="${SANDBOX}/board.conf"
+printf "PULZR_VERSION='0.7.33'\n" > "${PULZR_REBOOT_BOARD}"
+printf 'state=pending\nissuer=joseph\nfrom_version=0.7.31\ntarget_sha256=abc\n' > "${PULZR_REBOOT_UPGRADE}"
+newboot
+r boot none
+expect "an install the old system did not record: install" "install" "$(r last | j "d['cause']")"
+expect "from the journal's version" "from 0.7.31" "$(r last | j "d['detail']")"
+expect "by its issuer" "joseph" "$(r last | j "d['by']")"
+newboot
+r boot none
+expect "a second reboot before it is confirmed is not the install" "power" "$(r last | j "d['cause']")"
+printf 'state=pending\nissuer=joseph\nfrom_version=0.7.33\ntarget_sha256=def\n' > "${PULZR_REBOOT_UPGRADE}"
+newboot
+r boot none
+expect "an install that never happened (same version) is not one" "power" "$(r last | j "d['cause']")"
+printf 'state=pending\nissuer=joe\nfrom_version=0.7.32\ntarget_sha256=ghi\n' > "${PULZR_REBOOT_UPGRADE}"
+r note install 'from 0.7.32' 'joe'
+newboot
+r boot none
+newboot
+r boot none
+expect "a recorded install is filed once too" "install,power" "$(r list | j "','.join(x['cause'] for x in d[:2][::-1])")"
+rm -f "${PULZR_REBOOT_UPGRADE}"
+
 expect "an unknown cause is refused" "2" "$(r note sideways '' '' 2>/dev/null; echo $?)"
 r note asked 'a "quoted" \\ thing' 'x'
 newboot

@@ -44,6 +44,10 @@ DIR="${PULZR_REBOOT_DIR:-/etc/pulzr/reboot}"
 RUN="${PULZR_REBOOT_RUN:-/var/run/pulzr/reboot}"
 PENDING="${DIR}/pending"
 HISTORY="${DIR}/history"
+# pulzr-firmware's journal and this image's version: an install from a system
+# older than this tool wrote no reason, but the journal says one is pending.
+UPGRADE="${PULZR_REBOOT_UPGRADE:-/etc/pulzr/upgrade/journal}"
+BOARD="${PULZR_REBOOT_BOARD:-/etc/pulzr/board.conf}"
 KEEP=10
 
 log() { logger -t reboot -p daemon.notice "$*"; }
@@ -99,6 +103,15 @@ boot() {
         by="$(get by "${PENDING}")" uptime="$(get uptime "${PENDING}")" at="$(get at "${PENDING}")"
         case "${uptime}" in ''|*[!0-9]*) uptime=null ;; esac
         case "${at}" in ''|*[!0-9]*) at=null ;; esac
+        [ "${cause}" = install ] && get target_sha256 "${UPGRADE}" > "${DIR}/install-filed"
+    elif [ "$(get state "${UPGRADE}")" = pending ] \
+            && [ "$(get target_sha256 "${UPGRADE}")" != "$(cat "${DIR}/install-filed" 2>/dev/null)" ] \
+            && [ "$(get from_version "${UPGRADE}")" != "$(get PULZR_VERSION "${BOARD}" | tr -d "'\"")" ]; then
+        # Once per install: the journal stays pending until the health gate
+        # confirms the new system, and a reboot before then is not the install.
+        cause=install detail="$(clean "from $(get from_version "${UPGRADE}")")"
+        by="$(clean "$(get issuer "${UPGRADE}")")" uptime=null at=null
+        get target_sha256 "${UPGRADE}" > "${DIR}/install-filed"
     elif [ "${wdt}" = watchdog ]; then
         cause=watchdog detail="The hardware watchdog reset it: the system hung or the kernel crashed."
         by='' uptime=null at=null
