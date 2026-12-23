@@ -300,12 +300,22 @@ local function sim(dir)
   -- libmodbus and the slave are the same real ones.
   local before = #writes()
   local ticks, waits = 0, {}
+  -- As libubox's: the constructor arms the timer only for a timeout that is
+  -- not zero, and set() always does. run() fires an armed timer and nothing
+  -- else, so a timer that was never armed is a loop that never ticks.
   local uloop = { init = function() end }
-  function uloop.timer(cb)
-    uloop.cb = cb
-    return { set = function(_, ms) waits[#waits + 1] = ms end }
+  function uloop.timer(cb, ms)
+    uloop.cb, uloop.armed = cb, ms ~= nil and ms ~= 0
+    return { set = function(_, wait) waits[#waits + 1] = wait; uloop.armed = true end }
   end
-  function uloop.run() for _ = 1, 2 do ticks = ticks + 1; uloop.cb() end end
+  function uloop.run()
+    for _ = 1, 2 do
+      if not uloop.armed then return end
+      uloop.armed = false
+      ticks = ticks + 1
+      uloop.cb()
+    end
+  end
   package.loaded["uloop"] = uloop
   local saved = { read_board = power.read_board, resolve = power.resolve, present = power.present,
                   exit = os.exit, popen = io.popen, arg = arg }
@@ -329,8 +339,9 @@ local function sim(dir)
   eq("main: ran the loop", ticks, 2)
   eq("main: fed the watchdog on its first tick", writes()[before + 1], "200 1 10")
   eq("main: and not again inside two minutes", #writes(), before + 1)
+  eq("main: armed the first tick at once", waits[1], 0)
   check("main: rescheduled within the state interval",
-    waits[1] and waits[1] > 0 and waits[1] <= power.STATE_EVERY * 1000, waits[1])
+    waits[2] and waits[2] > 0 and waits[2] <= power.STATE_EVERY * 1000, waits[2])
   local opened = false
   for _, l in ipairs(logged) do if l:find("power board port " .. port .. " open", 1, true) then opened = true end end
   check("main: logged the port it opened", opened, table.concat(logged, " | "))

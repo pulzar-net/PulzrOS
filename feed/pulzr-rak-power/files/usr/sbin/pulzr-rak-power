@@ -79,12 +79,17 @@ local function run()
 
   local uloop = require("uloop")
   uloop.init()
+  -- Armed with set(0), never as uloop.timer(fn, 0): libubox arms a timer
+  -- from its constructor only when the timeout is not zero, so that one
+  -- never fired. The daemon sat in epoll for good, the watchdog never fed and
+  -- no record written (Big RAK, 0.7.27, 23 Dec 2026).
   local timer
   timer = uloop.timer(function()
     local wait = svc:tick()
     write_state(svc:state())
     timer:set(math.floor(math.min(wait, power.STATE_EVERY) * 1000))
-  end, 0)
+  end)
+  timer:set(0)
   uloop.run()
   return 0
 end
