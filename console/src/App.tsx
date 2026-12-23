@@ -23,7 +23,6 @@ const Wan = lazy(() => import('@/pages/network/Wan'));
 const Cellular = lazy(() => import('@/pages/network/Cellular'));
 const Wifi = lazy(() => import('@/pages/network/Wifi'));
 const Forwarders = lazy(() => import('@/pages/lorawan/Forwarders'));
-const LorawanSettings = lazy(() => import('@/pages/lorawan/Settings'));
 const Tunnels = lazy(() => import('@/pages/network/Tunnels'));
 const Forwarding = lazy(() => import('@/pages/network/Forwarding'));
 const Dns = lazy(() => import('@/pages/network/Dns'));
@@ -103,7 +102,9 @@ export default function App() {
         <Route path="lorawan" element={<Navigate to="/lorawan/forwarders/1/status" replace />} />
         <Route path="lorawan/forwarders" element={<Navigate to="/lorawan/forwarders/1/status" replace />} />
         <Route path="lorawan/forwarders/:forwarder/:tab" element={<Gated feature="lorawan"><Forwarders /></Gated>} />
-        <Route path="lorawan/settings" element={<Gated feature="lorawan"><LorawanSettings /></Gated>} />
+        {/* One LoRaWAN page (23 Dec 2026): the region and delivery are its
+            header card. Old links to its Settings land on it. */}
+        <Route path="lorawan/settings" element={<Navigate to="/lorawan/forwarders/1/status" replace />} />
         <Route path="network" element={<Network />} />
         {/* Ports, LAN and WiFi became the Network page (27 Nov 2026); a
             port or a radio named in an old link opens there. */}

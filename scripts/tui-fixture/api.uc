@@ -62,7 +62,10 @@ return {
             cellular: { up: false, modem: { kind: 'qmi', rssi: -71 } } }),
     },
     lorawan: {
-        status: () => ({ concentrator: { status: 'present', slots: 1, present: 1, channels: 8 },
+        status: () => ({ region: 'US915',
+            regionPlan: { region: 'US915', setBy: 'detected', band: '902-928', bandSource: 'factory', factoryPlan: 'US915',
+                country: 'US', countrySource: 'gnss', plan: 'US915', planSource: 'factory', choices: [], mismatch: null },
+            concentrator: { status: 'present', slots: 1, present: 1, channels: 8 },
             backhaul: { sending: true, wiredUp: true, wifiUp: false, allowCellular: true }, buffer: { enabled: false } }),
         concentrator: () => ({ configurable: true, region: 'US915', supported: [ { id: 'sx1302_spi', name: 'SX1302 (SPI)', detectable: true }, { id: 'sx1302_uart', name: 'SX1302 (UART)', detectable: false } ] }),
         forwarders: () => ({ region: 'US915', mqtt: { host: 'mqtt.pulzr.net', port: 8883, topicPrefix: 'us915', username: 'gw-a84041ffff1234ab', buffered: false },

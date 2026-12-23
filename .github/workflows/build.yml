@@ -260,6 +260,12 @@ jobs:
       - name: WiFi radios
         run: UCODE=/tmp/ucode/build/ucode scripts/test-radios.sh
 
+      # The LoRaWAN region plan: the band from the factory record, the
+      # country from a position against the boundary data region-data.py
+      # builds, and which plans that leaves a person to choose from.
+      - name: LoRaWAN region
+        run: UCODE=/tmp/ucode/build/ucode scripts/test-lora-region.sh
+
       # Whether a signed image is an upgrade or a downgrade only staff may
       # make: dotted release candidates (rc.9), the undotted ones before them
       # (rc8) and the releases they lead to, in semver's order.

@@ -1,0 +1,47 @@
+#!/usr/bin/env bash
+#
+# Put the region data pulzr-lora-region decides with into a package root.
+#
+#   fetch <package-arch> <dest-root> <cache-dir>
+#
+# Built from two upstream sources, used as they are published and pinned here
+# by commit and checksum (region-data.py says what each is for):
+#
+#   Natural Earth admin-0 countries, 1:50m   public domain
+#   The Things Network's frequency-plans.yml Apache-2.0
+#
+# Bumping either is changing its commit and checksum below; the build refuses
+# a download that does not match, so a moved tag cannot change what ships.
+
+set -euo pipefail
+
+DEST="${2:?dest}" CACHE="${3:?cache}"
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+
+NE_REF="f1890d9f152c896d250a77557a5751a93d494776"   # v5.1.2
+NE_SHA256="3e458fc036ad0a66411f2c1e6cac49c5d7bfb81cb1123bc513b22511a2b7fdeb"
+NE_URL="https://raw.githubusercontent.com/nvkelso/natural-earth-vector/${NE_REF}/geojson/ne_50m_admin_0_countries.geojson"
+
+FP_REF="bdf685f5f98b33b15df9748f3b37fbd96f28fd86"
+FP_SHA256="4719ed118298c7d9cf2e8008a7118fca36ce17b89008371b6c96003dbd793d42"
+FP_URL="https://raw.githubusercontent.com/TheThingsNetwork/lorawan-frequency-plans/${FP_REF}/frequency-plans.yml"
+
+sha256() { if command -v sha256sum >/dev/null; then sha256sum "$1"; else shasum -a 256 "$1"; fi | cut -d' ' -f1; }
+
+get() {
+  local url="$1" sum="$2" out="$3"
+  if [ ! -f "${out}" ] || [ "$(sha256 "${out}")" != "${sum}" ]; then
+    curl -fsSL --retry 3 -o "${out}.part" "${url}"
+    [ "$(sha256 "${out}.part")" = "${sum}" ] || { echo "checksum mismatch: ${url}" >&2; rm -f "${out}.part"; exit 1; }
+    mv "${out}.part" "${out}"
+  fi
+}
+
+mkdir -p "${CACHE}"
+get "${NE_URL}" "${NE_SHA256}" "${CACHE}/ne_50m_admin_0_countries-${NE_REF:0:12}.geojson"
+get "${FP_URL}" "${FP_SHA256}" "${CACHE}/frequency-plans-${FP_REF:0:12}.yml"
+
+python3 -I "${HERE}/region-data.py" \
+  "${CACHE}/ne_50m_admin_0_countries-${NE_REF:0:12}.geojson" \
+  "${CACHE}/frequency-plans-${FP_REF:0:12}.yml" \
+  "${DEST}/usr/share/pulzr/region"

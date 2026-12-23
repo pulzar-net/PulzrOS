@@ -1,9 +1,75 @@
-// LoRaWAN / Forwarders — console/src/pages/lorawan/Forwarders.tsx.
+// LoRaWAN — console/src/pages/lorawan/Forwarders.tsx.
 //
-// One forwarder per concentrator slot, each with the web page's four tabs.
+// The region plan and uplink delivery first, as the web page's header card
+// (@pulzr/ui LoraCard), then one forwarder per concentrator slot, each with
+// the web page's four tabs.
 return function(ctx) {
     const ui = ctx.ui, fmt = ctx.fmt, api = ctx.api;
-    const st = { view: null, concentrator: null, index: 0, tab: 'status', form: {}, formFrom: {}, result: null };
+    const st = { view: null, status: null, concentrator: null, index: 0, tab: 'status', form: {}, formFrom: {},
+                 result: null, regionResult: null };
+
+    // LoraCard's regionText and regionProblem, word for word.
+    const POSITION = { gnss: 'GNSS position', modem: 'modem position', map: 'map position' };
+    const band = (b) => b ? replace(b, '-', ui.glyph('dash')) + ' MHz' : null;
+    const regionText = (r) => {
+        if (!r.region) return null;
+        if (r.plan && r.region == r.plan && length(r.choices ?? []) < 2)
+            return r.planSource == 'factory' ? r.region + ', detected from the factory record'
+                 : sprintf('%s, detected from its %s', r.region, POSITION[r.countrySource] ?? 'position');
+        if (r.setBy == 'person') return r.region + ', chosen';
+        if (r.setBy == 'detected') return r.region + ', detected';
+        return r.region + ', board default';
+    };
+    const regionProblem = (r) => {
+        const where = r.country ?? 'this country';
+        if (r.mismatch == 'band') return sprintf('A %s card is not legal in %s.', band(r.band), where);
+        if (r.mismatch == 'unsupported') return sprintf('No plan this gateway carries is legal in %s.', where);
+        if (r.mismatch == 'plan') return r.country ? sprintf('%s is not legal in %s.', r.region, where)
+                                                   : sprintf('%s does not match the factory record.', r.region);
+        return null;
+    };
+
+    const setDelivery = (req) => { ctx.act('setBackhaul', req); ctx.later(3, () => ctx.refresh()); };
+
+    const header = (out) => {
+        const s = st.status;
+        if (!s) return;
+        const r = s.regionPlan ?? { region: s.region, setBy: 'board', choices: [] };
+        const problem = regionProblem(r);
+        if (problem) push(out, { t: 'notice', tone: 'warning', text: problem });
+        if (length(r.choices ?? []))
+            push(out, { t: 'choice', label: 'Region', value: r.region,
+                        options: map(r.choices, (p) => ({ value: p, label: p })),
+                        set: (v) => {
+                            if (v == r.region) return;
+                            const res = ctx.act('setConcentrator', { region: v });
+                            st.regionResult = res.error ? { tone: 'error', text: res.error } : null;
+                            ctx.later(3, () => ctx.refresh());
+                        } });
+        else
+            push(out, { t: 'fact', label: 'Region', value: regionText(r) });
+        if (st.regionResult) push(out, { t: 'notice', tone: st.regionResult.tone, text: st.regionResult.text });
+        if (r.band) push(out, { t: 'fact', label: 'Band', value: band(r.band) + ', factory record' });
+        if (r.country) push(out, { t: 'fact', label: 'Country', value: sprintf('%s, %s', r.country, POSITION[r.countrySource] ?? 'position') });
+
+        const b = s.backhaul;
+        if (b == null) return;
+        const buffer = s.buffer;
+        const holding = (buffer?.enabled ?? false) && (buffer?.persistent ?? false);
+        if (holding && !buffer.running)
+            push(out, { t: 'notice', tone: 'error', text: 'Holding is on and the local broker is not running. Uplinks are being lost.' });
+        else if (!b.sending && holding)
+            push(out, { t: 'notice', tone: 'warning', text: 'Wired and Wi-Fi are down. Uplinks are being held.' });
+        else if (!b.sending)
+            push(out, { t: 'notice', tone: 'error', text: 'Wired and Wi-Fi are down. Uplinks are being dropped.' });
+        push(out, { t: 'fact', label: 'Sending', value: ui.status(b.sending, 'Yes', holding ? 'Held' : 'No') });
+        if (holding) push(out, { t: 'fact', label: 'Queued', value: fmt.bytes(buffer.queuedBytes) });
+        push(out, { t: 'check', label: 'Uplinks over cellular', checked: !!b.allowCellular,
+                    set: (v) => setDelivery({ allowCellular: v }) });
+        push(out, { t: 'check', label: 'Hold unsent uplinks', checked: buffer?.enabled ?? false,
+                    set: (v) => setDelivery({ buffer: v }) });
+        push(out, { t: 'blank' });
+    };
 
     const TABS = [ [ 'status', 'Status' ], [ 'mqtt', 'MQTT' ], [ 'gnss', 'GNSS' ], [ 'concentrator', 'Concentrator' ] ];
 
@@ -119,12 +185,14 @@ return function(ctx) {
         interval: 10,
         load: function() {
             st.view = api.lorawan.forwarders();
+            st.status = api.lorawan.status();
             if (st.tab == 'concentrator') st.concentrator = api.lorawan.concentrator();
             if (st.index >= length(st.view.forwarders ?? [])) st.index = 0;
         },
         view: function(width) {
             const list = st.view.forwarders ?? [];
             const out = [];
+            header(out);
             if (!length(list)) return out;
 
             push(out, { t: 'tabs', items: map(list, (f) => ({

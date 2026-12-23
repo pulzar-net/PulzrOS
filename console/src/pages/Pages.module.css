@@ -158,3 +158,11 @@
   line-height: 1.5;
   white-space: pre;
 }
+
+/* The LoRaWAN page's header card (@pulzr/ui LoraCard), above the forwarder tabs. */
+.headerCard {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-bottom: 16px;
+}

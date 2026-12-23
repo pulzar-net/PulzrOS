@@ -1,9 +1,10 @@
 import { useEffect, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Navigate, useParams } from 'react-router';
-import { Cpu, RotateCw } from 'lucide-react';
+import { Cpu, RadioTower, RotateCw } from 'lucide-react';
+import { LoraCard } from '@pulzr/ui';
 import { api } from '@/services/api';
-import type { ConcentratorView, Forwarder, ForwardersView, Slot } from '@/types';
+import type { ConcentratorView, Forwarder, ForwardersView, LorawanStatus, Slot } from '@/types';
 import Section from '@/components/ui/Section';
 import Badge, { StatusBadge } from '@/components/ui/Badge';
 import Fact, { FactList } from '@/components/Fact';
@@ -14,7 +15,7 @@ import { SelectField, TextField } from '@/components/ui/Field';
 import type { SelectOption } from '@/components/ui/Select';
 import Spinner from '@/components/ui/Spinner';
 import ErrorState from '@/components/ErrorState';
-import { count } from '@/lib/format';
+import { bytes, count } from '@/lib/format';
 import styles from '../Pages.module.css';
 
 const SUBTABS = [
@@ -27,6 +28,11 @@ const SUBTABS = [
 type Subtab = (typeof SUBTABS)[number]['key'];
 
 /**
+ * The gateway's LoRaWAN page: its region plan and uplink delivery in the
+ * header card, then one tab per forwarder. The region and delivery were a
+ * Settings page of their own until 23 Dec 2026; the region is a fact the
+ * hardware and position decide, and a choice only where they leave one.
+ *
  * One tab per forwarder: a concentrator slot's concentratord and the MQTT
  * forwarder that carries what it hears. Most gateways have one; a RAK7289CV2
  * has two, and the network server sees each as its own gateway.
@@ -73,6 +79,8 @@ export default function Forwarders() {
 
   return (
     <div className="fade-in">
+      <LoraHeader />
+
       <Tabs
         tabs={data.forwarders.map((entry) => ({
           to: `/lorawan/forwarders/${entry.index + 1}/${tab}`,
@@ -108,6 +116,66 @@ export default function Forwarders() {
       {tab === 'mqtt' && <Mqtt forwarder={forwarder} view={data} />}
       {tab === 'gnss' && <Gnss forwarder={forwarder} view={data} />}
       {tab === 'concentrator' && <Concentrator slot={forwarder.slot} />}
+    </div>
+  );
+}
+
+/**
+ * The region plan and delivery. A plan change applies at once and restarts the
+ * forwarders, as it always did; a delivery switch applies at once, holding
+ * restarting them too.
+ */
+function LoraHeader() {
+  const queryClient = useQueryClient();
+  const status = useQuery({
+    queryKey: ['lorawan-status'],
+    queryFn: () => api.get<LorawanStatus>('/lorawan/status'),
+    refetchInterval: 15_000,
+  });
+  const refresh = () => {
+    queryClient.invalidateQueries({ queryKey: ['lorawan-status'] });
+    queryClient.invalidateQueries({ queryKey: ['forwarders'] });
+  };
+  const region = useMutation({
+    mutationFn: (plan: string) => api.post('/lorawan/concentrator', { region: plan }),
+    onSuccess: () => setTimeout(refresh, 3000),
+  });
+  const delivery = useMutation({
+    mutationFn: (body: { allowCellular?: boolean; buffer?: boolean }) => api.post('/lorawan/backhaul', body),
+    // Delayed: holding restarts the forwarders, and an immediate refetch would
+    // read the state they are on their way out of.
+    onSuccess: () => setTimeout(refresh, 3000),
+  });
+
+  if (status.isError) return <ErrorState error={status.error} onRetry={status.refetch} />;
+  const lora = status.data;
+  if (!lora) return null;
+  const plan = lora.regionPlan ?? null;
+  const fallback = plan ?? (lora.region ? {
+    region: lora.region, setBy: 'board', band: null, bandSource: null, factoryPlan: null, country: null,
+    countrySource: null, plan: null, planSource: null, choices: [], mismatch: null,
+  } : null);
+
+  return (
+    <div className={styles.headerCard}>
+      {region.isError && <Notice tone="error">{(region.error as Error).message}</Notice>}
+      {delivery.isError && <Notice tone="error">{(delivery.error as Error).message}</Notice>}
+      <LoraCard
+        icon={RadioTower}
+        region={fallback}
+        value={region.isPending ? region.variables : undefined}
+        onRegion={(next) => next !== lora.region && region.mutate(next)}
+        disabled={region.isPending || delivery.isPending}
+        delivery={lora.backhaul ? {
+          sending: lora.backhaul.sending,
+          allowCellular: lora.backhaul.allowCellular,
+          buffer: lora.buffer?.enabled ?? false,
+          persistent: lora.buffer?.persistent ?? null,
+          brokerRunning: lora.buffer?.running ?? null,
+          queued: lora.buffer ? bytes(lora.buffer.queuedBytes) : null,
+        } : null}
+        onDelivery={(change) => delivery.mutate(change)}
+      />
     </div>
   );
 }

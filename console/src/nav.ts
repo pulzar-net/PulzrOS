@@ -104,10 +104,6 @@ export const NAV_GROUPS: NavGroup[] = [
         label: 'LoRaWAN',
         icon: Radio, tone: 'teal',
         feature: 'lorawan',
-        children: [
-          { path: '/lorawan/forwarders', label: 'Forwarders' },
-          { path: '/lorawan/settings', label: 'Settings' },
-        ],
       },
       { path: '/bluetooth', label: 'Bluetooth', icon: Bluetooth, tone: 'indigo', feature: 'bluetooth' },
       { path: '/gnss', label: 'GNSS', icon: Satellite, tone: 'sky', feature: 'gnss' },

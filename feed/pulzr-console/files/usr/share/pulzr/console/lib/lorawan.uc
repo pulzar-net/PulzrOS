@@ -16,7 +16,7 @@ let _m_util = loadfile('/usr/share/pulzr/console/lib/util.uc', { raw_mode: true 
 // Declaring the names first makes every one of them a known local before any
 // body is compiled, so closures capture the binding rather than a missing
 // global and definition order stops mattering. auth.uc alone had six of these.
-let profile, supported, slotView, concentrator, setConcentrator, setSlot, detect, gps, syncGps, detectGps, setGpsSource, forwarders, status, restart, setBackhaul;
+let profile, supported, slotView, regionPlan, concentrator, setConcentrator, setSlot, detect, gps, syncGps, detectGps, setGpsSource, forwarders, status, restart, setBackhaul;
 
 let run = _m_util.run;; let runJson = _m_util.runJson;
 
@@ -88,6 +88,13 @@ slotView = function(uci, index) {
     };
 };
 
+// The plan in use and what detection makes of it: the band the unit was built
+// for, the country it is in, the plan they settle on, and the plans a person
+// may still choose between (pulzr-lora-region). Null without the tool.
+regionPlan = function() {
+    return runJson('/usr/sbin/pulzr-lora-region 2>/dev/null');
+};
+
 concentrator = function() {
     const uci = cursor();
     const count = int(uci.get('pulzr', 'concentrator', 'slots') || '1');
@@ -109,18 +116,23 @@ concentrator = function() {
         configurable: uci.get('pulzr', 'concentrator', 'configurable') != '0',
         supported: supported(),
         region: uci.get('pulzr', 'lorawan', 'region'),
+        regionPlan: regionPlan(),
     };
 };
 
-const REGIONS = /^(US915|EU868|AU915|AS923|IN865|KR920|RU864)$/;
-
+// Only a plan detection offers: one the band and country allow, that this
+// build carries, under the topic prefix the LNS adopted the gateway with. Any
+// other was the old menu's trap: seven plans offered, one shipped, and picking
+// another stopped the forwarder.
 setConcentrator = function(req, session) {
     const uci = cursor();
 
     if (req.region != null) {
-        if (!match(req.region, REGIONS))
-            return { error: 'Unknown region plan.' };
+        const plan = regionPlan();
+        if (!plan || index(plan.choices ?? [], req.region) < 0)
+            return { error: "That plan does not fit this gateway's band and country." };
         uci.set('pulzr', 'lorawan', 'region', req.region);
+        uci.set('pulzr', 'lorawan', 'region_source', 'person');
         uci.commit('pulzr');
         restart();
     }
@@ -383,6 +395,7 @@ status = function() {
     return {
         gatewayEui: uci.get('pulzr', 'identity', 'gateway_eui'),
         region: uci.get('pulzr', 'lorawan', 'region'),
+        regionPlan: regionPlan(),
         concentrator: {
             status: uci.get('pulzr', 'concentrator', 'status') || 'unknown',
             slots: int(uci.get('pulzr', 'concentrator', 'slots') || '1'),
@@ -466,4 +479,4 @@ restart = function() {
 // its handler in TEMPLATE mode and loads anything else through loadfile(),
 // neither of which is module mode — `export` is a syntax error there. See the
 // header of api/index.uc for the full contract.
-return { concentrator, detect, detectGps, forwarders, gps, restart, setBackhaul, setConcentrator, setGpsSource, setSlot, status, supported, syncGps };
+return { concentrator, detect, regionPlan, detectGps, forwarders, gps, restart, setBackhaul, setConcentrator, setGpsSource, setSlot, status, supported, syncGps };

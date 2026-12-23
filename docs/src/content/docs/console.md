@@ -43,8 +43,7 @@ Details: [Networking](/PulzrOS/networking.html), [Setup access](/PulzrOS/access.
 
 | Page | What you do there | Feature |
 |---|---|---|
-| **LoRaWAN > Forwarders** | each concentrator slot: detected part, gateway ID, packets, the LNS broker it publishes to | `lorawan` |
-| **LoRaWAN > Settings** | region plan, bus and reset line on kit boards, uplink delivery over cellular | `lorawan` |
+| **LoRaWAN** | the region plan and where it was detected from, uplink delivery over cellular, then each concentrator slot: detected part, gateway ID, packets, the LNS broker it publishes to, bus and reset line on kit boards | `lorawan` |
 | **Bluetooth** | the adapter and what it forwards | `bluetooth` (the pulzr-ble add-on) |
 | **GNSS** | receiver, live fix and recorded position | `gnss` |
 

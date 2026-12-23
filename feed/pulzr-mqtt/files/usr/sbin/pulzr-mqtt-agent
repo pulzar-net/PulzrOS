@@ -314,6 +314,15 @@ dispatch() {
         radio-assign)
             out="$(bounded 15 radio assign "$(field radio)" "$(field use)")" || { echo "${out}"; return 1; } ;;
 
+        # Where Pulzr Cloud's map puts the gateway, sent when someone places
+        # it there: the position its region plan is detected from when it has
+        # no fix of its own. pulzr-lora-region never lets it replace a fix.
+        # The answer is the detection.
+        place)
+            [ -x /usr/sbin/pulzr-lora-region ] || { echo '{"error":"this gateway has no LoRaWAN"}'; return 1; }
+            out="$(bounded 20 /usr/sbin/pulzr-lora-region place "$(field latitude)" "$(field longitude)")" \
+                || { echo "${out}"; return 1; } ;;
+
         thread)    out="$(bounded 15 op_thread)" ;;
 
         # Everything at once, for the case this exists to serve: somebody

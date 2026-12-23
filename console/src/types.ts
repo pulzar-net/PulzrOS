@@ -1,3 +1,4 @@
+import type { LoraRegion } from '@pulzr/ui';
 /**
  * The shapes the ucode API returns.
  *
@@ -274,11 +275,15 @@ export interface ConcentratorView {
   configurable: boolean;
   supported: SupportedPart[];
   region: string;
+  /** Null on firmware without region detection. */
+  regionPlan?: LoraRegion | null;
 }
 
 export interface LorawanStatus {
   gatewayEui: string | null;
   region: string | null;
+  /** The band, the country and the plan they settle on (pulzr-lora-region). */
+  regionPlan?: LoraRegion | null;
   concentrator: {
     status: string;
     slots: number;

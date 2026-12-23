@@ -106,6 +106,45 @@ with its MT7628 patch made a build option, set for `ramips`, whose SPI
 controller is half-duplex. Pi images also carry
 `chirpstack-concentratord-sx1301`.
 
+## Region plan
+
+The region plan is detected, not picked. A card's RF front end fixes its
+band when it is made: a 902–928 MHz card cannot transmit legally at 868 MHz
+or hear it well. Within a band, the country fixes which plans are legal.
+The SX130x and its radios tune 150 to 960 MHz and report neither band nor
+plan, so `pulzr-lora-region` works the plan out from two other things:
+
+| Fact | From |
+|---|---|
+| band | the unit's factory record. A RAK keeps a descriptor in its factory partition (`pulzr-hwdesc get LORA.band`) naming the plan its card was built for |
+| country | the gateway's position: its GNSS or modem fix, otherwise the position on Pulzr Cloud's map, which the cloud sends (MQTT op `place`) and which never replaces a fix |
+| legal plans | the country, in The Things Network's `frequency-plans.yml` (from the LoRa Alliance's Regional Parameters) |
+| boundaries | Natural Earth's 1:50m countries |
+
+Both data sets are pinned by commit and checksum in `feed/pulzr-lorawan/fetch`
+and converted at build time by `region-data.py` into
+`/usr/share/pulzr/region/{plans.json,countries/}`.
+
+- The factory plan stands when the country allows it, or when no country is
+  known. A country missing from the upstream table (Germany is) is unknown,
+  not forbidden.
+- Where the band and country leave more than one plan (AU915 and AS923 on a
+  915 card in Australia), the LoRaWAN page offers them. Nowhere else is the
+  plan a choice.
+- Only plans whose channel plan this build carries, under the topic prefix
+  the LNS adopted the gateway with, are offered, so a choice can never send
+  uplinks to a region the LNS does not serve. Today that is US915 only.
+- A card whose band is not legal where it stands (an 868 card in the US), a
+  plan in use that the country forbids, and a country whose legal plans this
+  build does not carry are each a one-sentence warning on the LoRaWAN page.
+- Detection never changes a running gateway's plan. It sets one only on first
+  boot, when none is set (`pulzr-lora-region seed`); otherwise the board's
+  `PULZR_LORA_REGION`.
+
+A board without such a record (a Pi with a HAT, so far every board but the
+RAKs) has no band from hardware; its plan comes from the country alone where
+the country allows one plan, and is a choice where it allows several.
+
 ## Two concentrators
 
 Slot 0 uses the gateway's EUI. A second slot runs its own concentratord and

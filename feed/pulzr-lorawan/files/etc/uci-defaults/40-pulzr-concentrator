@@ -18,8 +18,15 @@ uci -q get pulzr.concentrator >/dev/null || {
     uci -q set pulzr.concentrator.status='unknown'
 }
 uci -q get pulzr.lorawan >/dev/null || uci -q set pulzr.lorawan=lorawan
-uci -q get pulzr.lorawan.region >/dev/null || uci -q set pulzr.lorawan.region="${PULZR_LORA_REGION:-US915}"
 uci commit pulzr
+
+# An empty plan takes what the unit says it was built for (pulzr-lora-region:
+# a RAK names its card's plan at the factory), and the board's only where it
+# says nothing. A plan already set is left alone by both.
+/usr/sbin/pulzr-lora-region seed >/dev/null 2>&1 || {
+    uci -q get pulzr.lorawan.region >/dev/null || uci -q set pulzr.lorawan.region="${PULZR_LORA_REGION:-US915}"
+    uci commit pulzr
+}
 
 # Detection at image-build time would record the *builder's* hardware, so this
 # only ever runs on the device, on first boot.

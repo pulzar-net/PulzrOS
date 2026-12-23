@@ -1,0 +1,286 @@
+#!/usr/bin/ucode
+// Which LoRaWAN region plan this gateway should run, and how that is known.
+//
+//   pulzr-lora-region                 JSON: the band, the country, the plan
+//                                     detected from them, and the plan in use
+//   pulzr-lora-region place <lat> <lon>
+//                                     record the map position Pulzr Cloud has
+//                                     for the gateway, unless a receiver gave
+//                                     it a fix; then as above
+//   pulzr-lora-region seed            first boot: set the plan from detection
+//                                     when there is none yet; prints the plan
+//   pulzr-lora-region country <lat> <lon>
+//                                     the country code a position is in
+//   pulzr-lora-region decide '<json>' the decision alone, on given inputs (tests)
+//
+// Nobody can usually choose. The concentrator's RF front end fixes the band at
+// manufacture: a 915 MHz card cannot transmit legally at 868 MHz or hear it
+// well. Within that band the country fixes which plans are legal. So the band
+// comes from what the unit says it was built as (a RAK's factory descriptor
+// names its card's plan), the country from where the gateway is (its own GNSS
+// or modem fix, else the position on Pulzr Cloud's map), and a choice is left
+// to a person only where the two still allow more than one plan, as AU915 and
+// AS923 both are in Australia.
+//
+// The chip does not help: an SX1302/SX1303 and its SX1250 radios tune 150 to
+// 960 MHz; the filters and matching on the card are what make it a 915 or an
+// 868 card, and nothing on the card reports them.
+//
+// Detection never changes a running gateway's plan. It reports; the plan in
+// use changes only when a person picks one, or at first boot (seed) when none
+// was set. A plan is offered only where this build carries its channel plan
+// and its topic prefix is the one the LNS adopted the gateway under, so a
+// choice here can never point uplinks at a region the LNS does not serve.
+//
+// Data (built from upstream by the package's fetch, region-data.py):
+//   <data>/countries/index.json   [code, west, south, east, north] per country
+//   <data>/countries/<code>.json  its polygons, rings as flat lon,lat lists
+//   <data>/plans.json             {code: [plan, ...]}: the plans it allows
+
+let fs = require('fs');
+// Loaded where it is used: `decide` and `country` run on CI's ucode, which has
+// no uci module.
+let uci = { cursor: () => require('uci').cursor() };
+
+const SHARE = getenv('PULZR_SHARE') ?? '/usr/share/pulzr';
+const DATA = getenv('PULZR_REGION_DATA') ?? SHARE + '/region';
+const CACHE = getenv('PULZR_REGION_CACHE') ?? '/var/run/pulzr/lora/region.json';
+
+// Every plan by the band its hardware is built for. 902-928 MHz cards carry
+// the US, Australian, Asian and Korean plans; 863-870 MHz cards the European,
+// Indian and Russian ones.
+const BANDS = {
+    '902-928': ['US915', 'AU915', 'AS923', 'AS923_2', 'AS923_3', 'AS923_4', 'KR920'],
+    '863-870': ['EU868', 'IN865', 'RU864'],
+    '470-510': ['CN470'],
+    '433': ['EU433'],
+};
+const PLAN = /^(US915|AU915|AS923(_[234])?|KR920|EU868|IN865|RU864|CN470|EU433)$/;
+
+let bandOf, readJson, contains, countryAt, plansFor, shipped, decide, gather, report, place, seed;
+
+bandOf = function(plan) {
+    for (let band, plans in BANDS)
+        if (index(plans, plan) >= 0) return band;
+    return null;
+};
+
+readJson = function(path) {
+    const raw = fs.readfile(path);
+    if (raw == null) return null;
+    try { return json(raw); } catch (e) { return null; }
+};
+
+// Even-odd ray casting on one polygon's rings: inside the outline and in no
+// hole. Rings are flat [lon, lat, lon, lat, ...].
+contains = function(polygon, x, y) {
+    let inside = false;
+    for (let ring in polygon) {
+        const n = length(ring) / 2;
+        for (let i = 0, j = n - 1; i < n; j = i++) {
+            const xi = ring[2 * i], yi = ring[2 * i + 1];
+            const xj = ring[2 * j], yj = ring[2 * j + 1];
+            if ((yi > y) != (yj > y) && x < (xj - xi) * (y - yi) / (yj - yi) + xi)
+                inside = !inside;
+        }
+    }
+    return inside;
+};
+
+// The country a position is in, or null at sea or with no data.
+countryAt = function(lat, lon) {
+    const idx = readJson(DATA + '/countries/index.json');
+    if (type(idx) != 'array') return null;
+    for (let row in idx) {
+        if (lon < row[1] || lon > row[3] || lat < row[2] || lat > row[4]) continue;
+        const shapes = readJson(sprintf('%s/countries/%s.json', DATA, row[0]));
+        for (let polygon in (shapes ?? []))
+            if (contains(polygon, lon, lat)) return row[0];
+    }
+    return null;
+};
+
+// The plans a country allows, or null when the table does not list it (the
+// upstream table has gaps, Germany among them: unknown, not forbidden).
+plansFor = function(country) {
+    if (!country) return null;
+    const table = readJson(DATA + '/plans.json');
+    return type(table) == 'object' && type(table[country]) == 'array' ? table[country] : null;
+};
+
+// The plans this gateway can run: a channel plan in the build, and a topic
+// prefix the LNS will route. Adopted, that is the prefix it was adopted
+// under; not adopted, any plan the build carries.
+shipped = function(adopted) {
+    const out = [];
+    for (let name in (fs.lsdir(DATA) ?? [])) {
+        if (!match(name, PLAN)) continue;
+        const conf = fs.readfile(sprintf('%s/%s/region.conf', DATA, name));
+        if (!conf) continue;
+        const prefix = match(conf, /TOPIC_PREFIX="([^"]*)"/);
+        if (adopted && (!prefix || prefix[1] != adopted)) continue;
+        push(out, name);
+    }
+    return sort(out);
+};
+
+// The decision, from plain inputs:
+//   factoryPlan  the plan the unit's factory record names, or null
+//   country      ISO code from the position, or null
+//   countrySource gnss | modem | map | null
+//   legal        the plans the country allows, or null when unknown
+//   supported    the plans this gateway can run
+//   configured   the plan in use; setBy person | detected | board
+decide = function(i) {
+    const factory = match(i.factoryPlan ?? '', PLAN) ? i.factoryPlan : null;
+    const band = factory ? bandOf(factory) : null;
+    const inBand = i.legal == null ? null
+        : filter(i.legal, (p) => !band || bandOf(p) == band);
+
+    let plan = null, planSource = null, mismatch = null, candidates = [];
+
+    if (inBand == null) {
+        // Nothing narrows it beyond the factory record.
+        if (factory) { plan = factory; planSource = 'factory'; }
+    } else if (length(inBand) == 0) {
+        // The card's band is not legal here: an 868 card in the US.
+        if (band) mismatch = 'band';
+    } else if (factory && index(inBand, factory) >= 0) {
+        plan = factory; planSource = 'factory';
+        candidates = inBand;
+    } else if (length(inBand) == 1) {
+        plan = inBand[0]; planSource = 'country';
+        candidates = inBand;
+    } else {
+        candidates = inBand;
+    }
+
+    const choices = filter(candidates, (p) => index(i.supported, p) >= 0);
+    if (!mismatch && length(candidates) && !length(choices)) mismatch = 'unsupported';
+    if (plan && index(i.supported, plan) < 0) plan = null;
+
+    // In use and not one the band and country allow.
+    if (!mismatch && i.configured && (plan || length(choices))
+        && i.configured != plan && index(choices, i.configured) < 0)
+        mismatch = 'plan';
+
+    // A choice is a person's only where more than one plan fits, or to put
+    // right a plan that does not.
+    const options = length(choices) > 1 ? choices
+        : mismatch == 'plan' ? (plan ? [plan] : choices) : [];
+
+    return {
+        region: i.configured,
+        setBy: i.setBy ?? 'board',
+        band: band,
+        bandSource: band ? 'factory' : null,
+        factoryPlan: factory,
+        country: i.country,
+        countrySource: i.country ? i.countrySource : null,
+        plan: plan,
+        planSource: plan ? planSource : null,
+        legal: i.legal,
+        choices: options,
+        mismatch: mismatch,
+    };
+};
+
+gather = function() {
+    const c = uci.cursor();
+    const get = (s, o) => c.get('pulzr', s, o);
+
+    let factoryPlan = null;
+    const hw = fs.popen('/usr/sbin/pulzr-hwdesc get LORA.band 2>/dev/null', 'r');
+    if (hw) { factoryPlan = trim(hw.read('all') ?? '') || null; hw.close(); }
+
+    const lat = +(get('location', 'latitude') ?? 'x');
+    const lon = +(get('location', 'longitude') ?? 'x');
+    const number = (v) => (type(v) == 'int' || type(v) == 'double') && v == v;
+    // 0,0 is what an unset receiver reports, not a gateway in the Gulf of Guinea.
+    const placed = number(lat) && number(lon) && !(lat == 0 && lon == 0);
+    const source = get('location', 'source');
+
+    return {
+        factoryPlan: factoryPlan,
+        lat: placed ? lat : null,
+        lon: placed ? lon : null,
+        countrySource: !placed ? null : source == 'map' ? 'map' : source == 'modem' ? 'modem' : 'gnss',
+        adopted: get('mqtt', 'host') ? get('mqtt', 'topic_prefix') : null,
+        configured: get('lorawan', 'region'),
+        setBy: get('lorawan', 'region_source') ?? 'board',
+    };
+};
+
+// Cached by its inputs: the country lookup reads polygons, which a status
+// page asking every fifteen seconds should not repeat.
+report = function() {
+    const g = gather();
+    const key = sprintf('%J', g);
+    const cached = readJson(CACHE);
+    if (type(cached) == 'object' && cached.key == key) return cached.result;
+
+    const country = g.lat != null ? countryAt(g.lat, g.lon) : null;
+    const result = decide({
+        factoryPlan: g.factoryPlan, country: country, countrySource: g.countrySource,
+        legal: plansFor(country), supported: shipped(g.adopted),
+        configured: g.configured, setBy: g.setBy,
+    });
+    fs.mkdir(replace(CACHE, /\/[^\/]*$/, ''));
+    fs.writefile(CACHE, sprintf('%J', { key: key, result: result }));
+    return result;
+};
+
+// The map's position stands in for a fix, never over one: a receiver on the
+// roof knows better than a pin somebody dropped.
+place = function(lat, lon) {
+    lat = +lat; lon = +lon;
+    const number = (v) => (type(v) == 'int' || type(v) == 'double') && v == v;
+    if (!number(lat) || !number(lon)) return { error: 'latitude and longitude are numbers' };
+    if (lat < -90 || lat > 90 || lon < -180 || lon > 180) return { error: 'not a position' };
+    const c = uci.cursor();
+    const source = c.get('pulzr', 'location', 'source');
+    if (!source || source == 'map') {
+        c.set('pulzr', 'location', 'location');
+        c.set('pulzr', 'location', 'latitude', sprintf('%.6f', lat));
+        c.set('pulzr', 'location', 'longitude', sprintf('%.6f', lon));
+        c.set('pulzr', 'location', 'source', 'map');
+        c.commit('pulzr');
+    }
+    return report();
+};
+
+// First boot only: an empty plan takes the detected one. Anything already
+// set, by a person or by an earlier boot, stays.
+seed = function() {
+    const c = uci.cursor();
+    if (c.get('pulzr', 'lorawan', 'region')) return c.get('pulzr', 'lorawan', 'region');
+    const r = report();
+    if (!r.plan) return null;
+    c.set('pulzr', 'lorawan', 'region', r.plan);
+    c.set('pulzr', 'lorawan', 'region_source', 'detected');
+    c.commit('pulzr');
+    fs.unlink(CACHE);
+    return r.plan;
+};
+
+const args = ARGV;
+if (args[0] == 'decide') {
+    print(sprintf('%J\n', decide(json(args[1]))));
+} else if (args[0] == 'country') {
+    const code = countryAt(+args[1], +args[2]);
+    if (code) print(code + '\n');
+    exit(code ? 0 : 1);
+} else if (args[0] == 'place') {
+    const r = place(args[1], args[2]);
+    print(sprintf('%J\n', r));
+    exit(r.error ? 1 : 0);
+} else if (args[0] == 'seed') {
+    const plan = seed();
+    if (plan) print(plan + '\n');
+    exit(plan ? 0 : 1);
+} else if (!length(args)) {
+    print(sprintf('%J\n', report()));
+} else {
+    warn('usage: pulzr-lora-region [place <lat> <lon> | seed | country <lat> <lon> | decide <json>]\n');
+    exit(2);
+}

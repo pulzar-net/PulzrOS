@@ -73,10 +73,7 @@ const NAV_GROUPS = [
         ] },
     ] },
     { label: 'Radios', entries: [
-        { path: '/lorawan', label: 'LoRaWAN', feature: 'lorawan', children: [
-            { path: '/lorawan/forwarders', label: 'Forwarders' },
-            { path: '/lorawan/settings', label: 'Settings' },
-        ] },
+        { path: '/lorawan', label: 'LoRaWAN', feature: 'lorawan' },
         { path: '/bluetooth', label: 'Bluetooth', feature: 'bluetooth' },
         { path: '/gnss', label: 'GNSS', feature: 'gnss' },
     ] },
@@ -97,7 +94,7 @@ for (let g in NAV_GROUPS) push(NAV, ...g.entries);
 const PAGES = {
     '/': 'overview',
     '/network/wan': 'ethernet', '/network/wifi': 'wifi', '/network/cellular': 'cellular',
-    '/lorawan/forwarders': 'forwarders', '/lorawan/settings': 'lorawan-settings',
+    '/lorawan': 'forwarders',
     '/gnss': 'gnss', '/bluetooth': 'bluetooth', '/io': 'panel',
     '/logs': 'logs', '/system/resources': 'resources', '/system/maintenance': 'maintenance',
     '/adopt': 'claim',
