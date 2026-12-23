@@ -77,3 +77,216 @@ index 0000000000..d76a1b1045
 +		;;
 +	esac
 +}
+diff --git a/target/linux/ramips/patches-6.12/406-mtd-spi-nor-keep-no-reset-flash-in-3-byte-mode.patch b/target/linux/ramips/patches-6.12/406-mtd-spi-nor-keep-no-reset-flash-in-3-byte-mode.patch
+new file mode 100644
+index 0000000..0b3d83a
+--- /dev/null
++++ b/target/linux/ramips/patches-6.12/406-mtd-spi-nor-keep-no-reset-flash-in-3-byte-mode.patch
+@@ -0,0 +1,207 @@
++From: Joseph Telaak <joseph@pulzr.net>
++Subject: mtd: spi-nor: keep a flash with no reset line in 3-byte mode
++
++A W25Q256FV has no 4-byte program or erase opcodes, so the kernel puts it
++in 4-byte address mode at probe and leaves it there. Its RESET# is not
++wired on the RAK636 module, and the MT7628's boot ROM reads in 3-byte
++mode, so any reset the kernel does not see coming (the SoC watchdog, a
++hang, a panic) leaves a board that does not boot until power is removed.
++broken-flash-reset only covers a clean shutdown.
++
++The FV does have 4-byte read opcodes (13h, 0Ch), which work in either
++mode. With broken-flash-reset, read with those and stay in 3-byte mode;
++send a program or erase below 16 MiB with 3-byte addresses and enter
++4-byte mode only while one above 16 MiB is in flight. This is what
++OpenWrt carried for the W25Q256 until 5.10.
++
++The boot loader may leave the flash in 4-byte mode after a write of its
++own (a saved environment followed by a reset does not boot either), so
++with broken-flash-reset also leave 4-byte mode at init. That covers the
++W25Q256JV, which the kernel otherwise never switches.
++
++diff -ru a/drivers/mtd/spi-nor/core.c b/drivers/mtd/spi-nor/core.c
++--- a/drivers/mtd/spi-nor/core.c
+++++ b/drivers/mtd/spi-nor/core.c
++@@ -1372,6 +1372,42 @@
++ 	return ret;
++ }
++ 
+++/*
+++ * A program or erase on a flash kept in 3-byte mode (SNOR_F_3B_IDLE): below
+++ * 16 MiB it is sent with 3-byte addresses, above it the flash enters 4-byte
+++ * mode until the operation ends. Called with the lock held, so no read
+++ * sees the switched address width.
+++ */
+++static int spi_nor_3b_idle_begin(struct spi_nor *nor, loff_t start, size_t len)
+++{
+++	if (!(nor->flags & SNOR_F_3B_IDLE))
+++		return 0;
+++
+++	if (start + len <= SZ_16M) {
+++		nor->addr_nbytes = 3;
+++		return 0;
+++	}
+++
+++	return nor->params->set_4byte_addr_mode(nor, true);
+++}
+++
+++static void spi_nor_3b_idle_end(struct spi_nor *nor)
+++{
+++	int ret;
+++
+++	if (!(nor->flags & SNOR_F_3B_IDLE))
+++		return;
+++
+++	if (nor->addr_nbytes == 3) {
+++		nor->addr_nbytes = 4;
+++		return;
+++	}
+++
+++	ret = nor->params->set_4byte_addr_mode(nor, false);
+++	if (ret)
+++		dev_err(nor->dev, "Failed to exit 4-byte address mode, err = %d\n", ret);
+++}
+++
++ static void spi_nor_unlock_and_unprep_pe(struct spi_nor *nor, loff_t start, size_t len)
++ {
++ 	if (!spi_nor_use_parallel_locking(nor)) {
++@@ -1809,6 +1845,10 @@
++ 	if (ret)
++ 		return ret;
++ 
+++	ret = spi_nor_3b_idle_begin(nor, instr->addr, instr->len);
+++	if (ret)
+++		goto erase_unlock;
+++
++ 	/* chip (die) erase? */
++ 	if ((len == mtd->size && !(nor->flags & SNOR_F_NO_OP_CHIP_ERASE)) ||
++ 	    multi_die_erase) {
++@@ -1857,6 +1897,8 @@
++ 	ret = spi_nor_write_disable(nor);
++ 
++ erase_err:
+++	spi_nor_3b_idle_end(nor);
+++erase_unlock:
++ 	spi_nor_unlock_and_unprep_pe(nor, instr->addr, instr->len);
++ 
++ 	return ret;
++@@ -2232,6 +2274,10 @@
++ 	if (ret)
++ 		return ret;
++ 
+++	ret = spi_nor_3b_idle_begin(nor, to, len);
+++	if (ret)
+++		goto write_unlock;
+++
++ 	for (i = 0; i < len; ) {
++ 		ssize_t written;
++ 		loff_t addr = to + i;
++@@ -2268,6 +2314,8 @@
++ 	}
++ 
++ write_err:
+++	spi_nor_3b_idle_end(nor);
+++write_unlock:
++ 	spi_nor_unlock_and_unprep_pe(nor, to, len);
++ 
++ 	return ret;
++@@ -2735,6 +2783,23 @@
++ 	    !(nor->flags & SNOR_F_HAS_4BAIT))
++ 		spi_nor_set_4byte_opcodes(nor);
++ 
+++	/*
+++	 * With no reset line, a reset the kernel does not see coming (a
+++	 * watchdog, a hang) leaves the flash in whatever address mode it was
+++	 * in, and a boot ROM that reads in 3-byte mode cannot boot from it. A
+++	 * flash with 4-byte reads but only 3-byte program and erase
+++	 * (W25Q256FV) therefore stays in 3-byte mode and reads with the
+++	 * 4-byte opcodes; it enters 4-byte mode only while a program or erase
+++	 * above 16 MiB is in flight.
+++	 */
+++	if (nor->addr_nbytes == 4 && nor->flags & SNOR_F_BROKEN_RESET &&
+++	    nor->flags & SNOR_F_4B_READ_OPCODES &&
+++	    !(nor->flags & SNOR_F_4B_OPCODES) &&
+++	    nor->read_proto != SNOR_PROTO_8_8_8_DTR) {
+++		nor->read_opcode = spi_nor_convert_3to4_read(nor->read_opcode);
+++		nor->flags |= SNOR_F_3B_IDLE;
+++	}
+++
++ 	return 0;
++ }
++ 
++@@ -3281,9 +3346,22 @@
++ 
++ 	if (nor->addr_nbytes == 4 &&
++ 	    nor->read_proto != SNOR_PROTO_8_8_8_DTR &&
++-	    !(nor->flags & SNOR_F_4B_OPCODES))
+++	    !(nor->flags & (SNOR_F_4B_OPCODES | SNOR_F_3B_IDLE)))
++ 		return spi_nor_set_4byte_addr_mode(nor, true);
++ 
+++	/*
+++	 * The boot loader may have left the flash in 4-byte mode after a write
+++	 * of its own. With no reset line nothing else takes it out, and the
+++	 * next reset would not boot.
+++	 */
+++	if (nor->addr_nbytes == 4 && nor->flags & SNOR_F_BROKEN_RESET &&
+++	    nor->read_proto != SNOR_PROTO_8_8_8_DTR &&
+++	    nor->params->set_4byte_addr_mode) {
+++		err = nor->params->set_4byte_addr_mode(nor, false);
+++		if (err && err != -EOPNOTSUPP)
+++			return err;
+++	}
+++
++ 	return 0;
++ }
++ 
++@@ -3693,6 +3771,14 @@
++ 		.length = nor->params->size,
++ 	};
++ 	struct spi_mem_op *op = &info.op_tmpl;
+++
+++	/*
+++	 * A template fixes the address width at probe; a flash kept in 3-byte
+++	 * mode programs with 3 or 4 address bytes depending on where, so it
+++	 * builds each program op itself.
+++	 */
+++	if (nor->flags & SNOR_F_3B_IDLE)
+++		return 0;
++ 
++ 	if (nor->program_opcode == SPINOR_OP_AAI_WP && nor->sst_write_second)
++ 		op->addr.nbytes = 0;
++diff -ru a/drivers/mtd/spi-nor/core.h b/drivers/mtd/spi-nor/core.h
++--- a/drivers/mtd/spi-nor/core.h
+++++ b/drivers/mtd/spi-nor/core.h
++@@ -140,6 +140,8 @@
++ 	SNOR_F_RWW		= BIT(14),
++ 	SNOR_F_ECC		= BIT(15),
++ 	SNOR_F_NO_WP		= BIT(16),
+++	SNOR_F_4B_READ_OPCODES	= BIT(17),
+++	SNOR_F_3B_IDLE		= BIT(18),
++ };
++ 
++ struct spi_nor_read_command {
++diff -ru a/drivers/mtd/spi-nor/debugfs.c b/drivers/mtd/spi-nor/debugfs.c
++--- a/drivers/mtd/spi-nor/debugfs.c
+++++ b/drivers/mtd/spi-nor/debugfs.c
++@@ -29,6 +29,8 @@
++ 	SNOR_F_NAME(RWW),
++ 	SNOR_F_NAME(ECC),
++ 	SNOR_F_NAME(NO_WP),
+++	SNOR_F_NAME(4B_READ_OPCODES),
+++	SNOR_F_NAME(3B_IDLE),
++ };
++ #undef SNOR_F_NAME
++ 
++diff -ru a/drivers/mtd/spi-nor/winbond.c b/drivers/mtd/spi-nor/winbond.c
++--- a/drivers/mtd/spi-nor/winbond.c
+++++ b/drivers/mtd/spi-nor/winbond.c
++@@ -58,6 +58,9 @@
++ 	if (bfpt_header->major == SFDP_JESD216_MAJOR &&
++ 	    bfpt_header->minor == SFDP_JESD216A_MINOR)
++ 		nor->flags |= SNOR_F_4B_OPCODES;
+++	else
+++		/* The FV reads with 4-byte addresses (13h, 0Ch) in either mode. */
+++		nor->flags |= SNOR_F_4B_READ_OPCODES;
++ 
++ 	return 0;
++ }

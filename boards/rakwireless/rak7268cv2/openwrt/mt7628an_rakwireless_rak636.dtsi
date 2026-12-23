@@ -81,11 +81,13 @@
 		compatible = "jedec,spi-nor";
 		reg = <0>;
 		spi-max-frequency = <10000000>;
-		/* The module's W25Q256FV has no 4-byte opcodes, so Linux puts it
-		 * in 4-byte address mode, and its RESET# is not wired to the SoC.
-		 * This has the kernel put it back in 3-byte mode on shutdown, as
-		 * the boot ROM reads it; upstream OpenWrt sets it for every
-		 * ramips board with this chip (74516f4357). */
+		/* RESET# is not wired to the SoC and the boot ROM reads in
+		 * 3-byte mode, so a reset that finds the flash in 4-byte mode
+		 * (a watchdog, a hang) does not boot until power is removed.
+		 * With this the kernel keeps the flash in 3-byte mode except
+		 * while it writes above 16 MiB (patches-6.12/406), and puts it
+		 * back on shutdown. Upstream sets it for every ramips board
+		 * with this chip (74516f4357). */
 		broken-flash-reset;
 
 		partitions {
