@@ -48,7 +48,7 @@ Guards:
 On the RAK7289CV2, `pulzr-rak-power` feeds the power board's watchdog only
 while this daemon reports the gateway healthy. On DC power, that board cuts
 and restores the power 10 minutes after its last feed. See
-[the power board](../rak-power/).
+[the power board](/PulzrOS/rak-power/).
 
 ## Installs
 
