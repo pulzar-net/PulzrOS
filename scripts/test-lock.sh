@@ -221,6 +221,12 @@ check "off" lock set usb 2-1 off >/dev/null
 check "disables the port" test "$(cat "${SYS}/devices/usb2/2-0:1.0/usb2-port1/disable")" = 1
 check "on again" lock set usb 2-1 open >/dev/null
 check "enables it" test "$(cat "${SYS}/devices/usb2/2-0:1.0/usb2-port1/disable")" = 0
+# A port something else cut (pulzr-modem-park, a switched-off modem) stays cut:
+# the lock turns back on only the ports it turned off.
+echo 1 > "${SYS}/devices/usb2/2-0:1.0/usb2-port1/disable"
+check "apply at boot" lock apply usb >/dev/null
+check "leaves another's cut port off" test "$(cat "${SYS}/devices/usb2/2-0:1.0/usb2-port1/disable")" = 1
+echo 0 > "${SYS}/devices/usb2/2-0:1.0/usb2-port1/disable"
 
 # ── Ethernet ──
 check "turning off the uplink refused" not lock set eth eth0 off

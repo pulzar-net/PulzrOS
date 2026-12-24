@@ -228,13 +228,18 @@ recover() {
 
 # Ports ($4...) off for $2 s and back on, then waits for the device ($3) to
 # be back. The hotplug leaves the marks of a device taken off this way.
+#
+# Only the ports that were on: a port already off is someone else's, and on
+# a shared hub that is a switched-off modem pulzr-modem-park cut, which
+# turning back on re-enumerates and hands to ModemManager.
 port_off() {
-    local mark="$1" secs="$2" dev="$3" p n=0
+    local mark="$1" secs="$2" dev="$3" p n=0 on=""
     shift 3
     touch "${mark}.resetting"
-    for p in "$@"; do echo 1 > "${p}"; done
+    for p in "$@"; do [ "$(cat "${p}" 2>/dev/null)" = 1 ] || on="${on} ${p}"; done
+    for p in ${on}; do echo 1 > "${p}"; done
     sleep "${secs}"
-    for p in "$@"; do echo 0 > "${p}"; done
+    for p in ${on}; do echo 0 > "${p}"; done
     while [ ! -e "${dev}/idVendor" ] && [ "${n}" -lt 30 ]; do sleep 1; n=$((n + 1)); done
     sleep 5
     rm -f "${mark}.resetting"

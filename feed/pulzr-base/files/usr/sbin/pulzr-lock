@@ -155,7 +155,7 @@ set_authorized() {
 }
 
 apply_usb() {
-    local d name p hub dir kept=
+    local d name p hub dir kept= off
     # New devices start unauthorized only while there is a port to keep them off.
     for d in "${USB}"/usb*; do
         [ -f "${d}/authorized_default" ] || continue
@@ -176,14 +176,24 @@ apply_usb() {
         set_authorized "${name}" 0
     done
     [ -z "${kept}" ] || ( pulzr-claim lock ) >/dev/null 2>&1 &
+    # Only a port this turned off is turned back on. pulzr-modem-park cuts a
+    # switched-off modem's port at START=11, and this ran at 21 and powered
+    # it again: Big RAK (RAK7289CV2, 0.7.41) re-enumerated its modem 120 s
+    # after the cut, and ModemManager's hotplug spun on it until the park
+    # caught up a minute and a half later (24 Dec 2026).
+    mkdir -p "${RUN}"
+    off="$(cat "${RUN}/usb-off" 2>/dev/null)"
+    : > "${RUN}/usb-off.new"
     usb_ports | while read -r p hub dir; do
         [ -f "${dir}/disable" ] || continue
         if in_list "${p}" "$(uci_list usb_off)"; then
             [ "$(cat "${dir}/disable")" = 1 ] || echo 1 > "${dir}/disable"
-        else
+            echo "${p}" >> "${RUN}/usb-off.new"
+        elif in_list "${p}" "${off}"; then
             [ "$(cat "${dir}/disable")" = 0 ] || echo 0 > "${dir}/disable"
         fi
     done
+    mv "${RUN}/usb-off.new" "${RUN}/usb-off"
 }
 
 # A device plugged in (hotplug, usb_device add): authorized unless it is on a
