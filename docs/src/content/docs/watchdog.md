@@ -41,6 +41,7 @@ Guards:
 
 - **Boot grace**: nothing is judged until boot has finished (`/etc/init.d/pulzr-boot-done`, the last boot script) and 5 minutes have passed, and nothing sampled before then counts. The first boot after an install restores the settings and runs every uci-defaults script; on a RAK7289CV2 that ran past 5 minutes with sshd not yet up, and the probes from those minutes read as an unresponsive gateway.
 - **Wedged boot**: a boot that has not finished 30 minutes after power-on is judged unhealthy (`boot did not finish`).
+- **Add-on installs**: while `pulzr-addon` holds its lock, nothing is judged (`busy`), and nothing sampled during the job counts after it. apk on a 128 MB gateway leaves it answering nothing for minutes, and the restore ten minutes after an upgrade was read as unresponsive and rebooted mid-install every boot. A job still running after 30 minutes is judged as usual.
 - **Loop cap**: after 3 health reboots in a row, each within an hour of boot,
   the daemon stops judging and only feeds. The history shows why.
 - **Clean stop**: stopping the service writes the magic close and gives the

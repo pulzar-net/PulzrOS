@@ -116,6 +116,17 @@ out="$(decide "{\"uptime\":1810,\"samples\":[],\"rounds\":[],\"history\":[],\"bo
 case "$(field "${out}" reason)" in "boot did not finish: "*) r=yes ;; *) r="$(field "${out}" reason)" ;; esac
 expect "a boot still running after 30 min: wedged" "yes" "${r}"
 
+# An add-on install starves a 128 MB gateway for minutes: not judged while it
+# runs, its rounds do not count after, and a job hung past 30 min is judged.
+out="$(decide "{\"uptime\":1000,\"samples\":$(samples 1000 2000 0),\"rounds\":$(rounds 1000 false false),\"history\":[],\"busy\":200}")"
+expect "an add-on install running: not judged" "false" "$(field "${out}" judging)"
+expect "and not rebooted" "true" "$(field "${out}" healthy)"
+out="$(decide "{\"uptime\":1010,\"samples\":[],\"rounds\":$(rounds 1000 false false),\"history\":[],\"from\":1005}")"
+expect "rounds during an install do not count after it" "true" "$(field "${out}" healthy)"
+out="$(decide "{\"uptime\":3000,\"samples\":[],\"rounds\":$(rounds 3000 false false),\"history\":[],\"busy\":1900}")"
+case "$(field "${out}" reason)" in "unresponsive: "*) r=yes ;; *) r="$(field "${out}" reason)" ;; esac
+expect "an install hung past 30 min: judged" "yes" "${r}"
+
 loop='[{"cause":"health","uptime":700},{"cause":"health","uptime":900},{"cause":"health","uptime":650}]'
 out="$(decide "{\"uptime\":1000,\"samples\":$(samples 1000 8000 10000),\"rounds\":[],\"history\":${loop}}")"
 expect "three quick health reboots: no longer judged" "false" "$(field "${out}" judging)"

@@ -53,6 +53,8 @@ const BOOTED = getenv('PULZR_WATCHDOG_BOOTED') ?? '/var/run/pulzr/booted';
 // Its rc.d link: without one nothing will write BOOTED, and a boot is taken
 // as finished at GRACE rather than judged wedged at BOOT_LIMIT.
 const BOOT_DONE = '/etc/rc.d/S99pulzr-boot-done';
+// Held by pulzr-addon while it installs, removes or restores an add-on.
+const ADDON_LOCK = getenv('PULZR_WATCHDOG_ADDON_LOCK') ?? '/var/run/pulzr/addon.lock';
 
 const FEED_MS = 5000;       // procd's own interval; the driver's timeout is 30 s
 const SAMPLE_MS = 10000;
@@ -73,6 +75,13 @@ const THRASH_AVAIL_KB = 16384;
 const LOW_AVAIL_KB = 3072;
 const DEAF_ROUNDS = 3;      // rounds in a row that neither answered
 const CAP = 3, CAP_UPTIME = 3600;
+// An add-on job is judged by none of the above until it has run this long.
+// apk on a 128 MB gateway reads the indexes and unpacks through memory, and
+// for minutes the box answers nothing: the restore that waits until ten
+// minutes after boot read as unresponsive every time, and a RAK7289CV2 was
+// rebooted mid-install, every boot, until the cap (Big RAK on 0.7.37, 24 Dec
+// 2026). A job still running after this is a hung one, and is judged.
+const BUSY_LIMIT = 1800;
 
 // WDIOF_CARDRESET in WDIOC_GETBOOTSTATUS: the last reset was the watchdog's.
 const WDIOF_CARDRESET = 0x20;
@@ -121,7 +130,9 @@ history = function() {
 //   s.history   pulzr-reboot list
 //   s.booted    whether boot has finished (absent: it has)
 //   s.from      uptime judging began at: the end of GRACE, or the end of boot
-//               if that was later. Nothing sampled before it counts.
+//               or of the last add-on job if later. Nothing sampled before it
+//               counts.
+//   s.busy      seconds the add-on job running now has run (absent: none)
 //
 // Returns { judging, healthy, reason }.
 decide = function(s) {
@@ -141,6 +152,9 @@ decide = function(s) {
     if (!booted)
         return { judging: true, healthy: false,
                  reason: sprintf('boot did not finish: %d min after power-on', BOOT_LIMIT / 60) };
+
+    if (s.busy != null && s.busy < BUSY_LIMIT)
+        return { judging: false, healthy: true, reason: 'busy: an add-on is being installed' };
 
     const samples = filter(s.samples ?? [], (x) => x.t >= from && x.t >= s.uptime - WINDOW - SAMPLE_MS / 1000);
     const first = samples[0], last = samples[length(samples) - 1];
@@ -222,6 +236,18 @@ run = function() {
     let hist = null;
     // When boot finished, in uptime; judging starts at the later of it and GRACE.
     let booted_at = null;
+    // The add-on job running now: since when, and the last time one was seen
+    // within BUSY_LIMIT, after which judging starts afresh.
+    let busy_since = null, busy_seen = null;
+    // A job holds the lock while its pid lives; a lock left by a killed one
+    // is not a job.
+    const addon_busy = function() {
+        const job = fs.readfile(ADDON_LOCK + '/job');
+        if (!job) return fs.stat(ADDON_LOCK)?.type == 'directory';
+        let pid = null;
+        try { pid = json(job)?.pid; } catch (e) { return true; }
+        return type(pid) == 'int' && !!fs.access('/proc/' + pid);
+    };
 
     const feed = function() {
         if (feeding && wdt) { wdt.write('1'); wdt.flush(); }
@@ -304,10 +330,19 @@ run = function() {
             const was = verdict;
             if (booted_at == null && (fs.access(BOOTED) || (now >= GRACE && !fs.access(BOOT_DONE))))
                 booted_at = now;
-            const from = booted_at == null ? null : (booted_at > GRACE ? booted_at : GRACE);
+            let busy = null;
+            if (addon_busy()) {
+                if (busy_since == null) busy_since = now;
+                busy = now - busy_since;
+                if (busy < BUSY_LIMIT) busy_seen = now;
+            } else {
+                busy_since = null;
+            }
+            let from = booted_at == null ? null : (booted_at > GRACE ? booted_at : GRACE);
+            if (from != null && busy_seen != null && busy_seen > from) from = busy_seen;
             if (hist == null && (from != null ? now >= from : now >= BOOT_LIMIT)) hist = history();
             verdict = decide({ uptime: now, samples, rounds, history: hist ?? [],
-                               booted: booted_at != null, from });
+                               booted: booted_at != null, from, busy });
             if (was.reason != verdict.reason && verdict.reason && match(verdict.reason, /^capped/))
                 log('warning', verdict.reason);
             if (!verdict.healthy) trip(verdict.reason);
