@@ -76,6 +76,30 @@ port() {
 # init script's stop return, and the park behind it never ran.
 mm() { [ -x "${MM_INIT}" ] && pulzr-timeout 20 "${MM_INIT}" "$1" >/dev/null 2>&1; }
 
+# ModemManager's pids, by builtins only: the watchdog asks every minute, and a
+# fork per process in /proc would cost more than the check saves.
+mm_pids() {
+    local c n
+    for c in "${PROC:-/proc}"/[0-9]*/comm; do
+        read -r n < "${c}" 2>/dev/null || continue
+        [ "${n}" = ModemManager ] || continue
+        c="${c%/comm}"
+        echo "${c##*/}"
+    done
+}
+
+# Stopped through its init, then signalled directly. A stop that lands while
+# ModemManager-wrapper is still starting kills the wrapper, and the
+# ModemManager it was about to start comes up seconds later on its own, with
+# no procd instance left to stop it: Big RAK ran one that way, cellular off and
+# modem parked, from 370 s on (0.7.40, 24 Dec 2026).
+mm_off() {
+    local p
+    mm stop
+    for p in $(mm_pids); do kill "${p}" 2>/dev/null; done
+    return 0
+}
+
 park() {
     # Parked already: only the port again. A reset of the hub it hangs off
     # re-enables every port on it, and the modem came back and churned on
@@ -83,6 +107,9 @@ park() {
     # every interval, so this puts it back.
     if [ "$(cat "${STATE}" 2>/dev/null)" = "$1" ]; then
         [ "$1" = off ] && port 1
+        # Parked at boot before ModemManager started (pulzr-modem-boot): its
+        # init starts it anyway, at 70, with no modem to manage.
+        [ "$1" = off ] && [ -n "$(mm_pids)" ] && mm_off
         return 0
     fi
     mkdir -p "${STATE%/*}"
@@ -93,8 +120,7 @@ park() {
     # ModemManager stuck in D state, and Big RAK (0.7.27, 22 Dec 2026) thrashed
     # with the port never cut.
     [ "$1" = off ] && port 1
-    mm stop
-    return 0
+    mm_off
 }
 
 unpark() {

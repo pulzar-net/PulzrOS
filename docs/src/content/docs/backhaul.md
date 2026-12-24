@@ -438,10 +438,13 @@ parked. Cellular switched off (the cellular page, or `set_interface cellular`)
 parks it for good: ModemManager stopped and the modem's USB hub port disabled,
 so it draws nothing and enumerates nothing (`pulzr-modem-park off`). On
 Big RAK, ModemManager alone took 7% of the CPU and 11 MB with cellular off and
-the modem still probed. The park runs at boot right after ModemManager starts
-(`pulzr-modem-boot`, START=71), not when the watchdog starts at 99: until it
-did, those 11 MB through most of the boot left a 128 MB RAK re-reading its
-firmware from flash at 99% CPU for twenty minutes.
+the modem still probed. The park runs at boot (`pulzr-modem-boot`, START=11):
+the port is cut before ModemManager starts at 70, and ModemManager is stopped
+the moment it does, not when the watchdog starts at 99. Until then those 11 MB
+through most of the boot left a 128 MB RAK re-reading its firmware from flash
+at 99% CPU for twenty minutes. A park also signals any ModemManager left
+running outside procd, which a stop during its wrapper's startup leaves
+behind.
 
 `scripts/test-cellular-watchdog.sh` drives all of it against stubs, in CI.
 

@@ -11,12 +11,30 @@
 # START=99 came at twelve, and the LoRa forwarder missed its MQTT keepalive
 # for ten more (Big RAK, 0.7.39, 24 Dec 2026).
 #
-# So the park runs right after ModemManager starts. The port first, then
-# ModemManager stopped: see pulzr-modem-park. With cellular on, sync does
-# nothing at boot.
+# Parking at 71 instead (0.7.40) halved it, and still came at six minutes:
+# the scripts before 71 are what the box is slow at. So the modem's port is
+# cut here, right after boot loads the modules, and the modem never reaches
+# ModemManager. ModemManager starts at 70 all the same, with nothing to manage;
+# the wait below stops it as soon as it does, and the watchdog's sync would
+# at 99. With cellular on, sync does nothing at boot.
 
-START=71
+START=11
 
 start() {
     /usr/sbin/pulzr-modem-park sync
+    [ "$(/usr/sbin/pulzr-modem-park status)" = off ] || return 0
+    # Up to ten minutes, a builtin-only check every 2 s.
+    (
+        i=0
+        while [ "${i}" -lt 300 ]; do
+            sleep 2
+            i=$((i + 1))
+            for c in /proc/[0-9]*/comm; do
+                read -r n < "${c}" 2>/dev/null || continue
+                [ "${n}" = ModemManager ] || continue
+                /usr/sbin/pulzr-modem-park sync
+                exit 0
+            done
+        done
+    ) </dev/null >/dev/null 2>&1 &
 }
