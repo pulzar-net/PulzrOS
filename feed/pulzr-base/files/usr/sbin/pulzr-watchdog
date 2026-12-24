@@ -191,10 +191,22 @@ decide = function(s) {
 
 // One round: sshd's banner and an HTTP answer from the console, each in its
 // own child so a hung one never stalls the feeding. `done(which, ok)`.
+//
+// Only tools this image has. Its BusyBox nc is the minimal build: no -w, no
+// -z (pulzr-backhaul-check found the same). `nc -w 5` printed its usage and
+// exited, so both answers read false on every round of every gateway, and a
+// healthy gateway was rebooted three rounds after its boot finished, every
+// boot, until the cap stopped judging (Big RAK on 0.7.37, 24 Dec 2026: 22 MB
+// available, no refaults, its console answering in half a second).
+//
+// sshd: plain nc, bounded by pulzr-timeout, whose /dev/null stdin makes nc
+// half-close at once and read the banner sshd sends first. The console:
+// curl, which pulzr-base already needs, and which exits 0 on any HTTP answer
+// at all, a redirect or a 401 included.
 probe = function(uloop, done) {
-    uloop.process('/bin/sh', ['-c', 'nc -w 5 127.0.0.1 22 </dev/null 2>/dev/null | head -c 4 | grep -q SSH-'],
+    uloop.process('/bin/sh', ['-c', 'pulzr-timeout 5 nc 127.0.0.1 22 2>/dev/null | head -c 4 | grep -q SSH-'],
                   {}, (code) => done('ssh', code == 0));
-    uloop.process('/bin/sh', ['-c', "printf 'HEAD / HTTP/1.0\\r\\n\\r\\n' | nc -w 5 127.0.0.1 80 2>/dev/null | head -c 5 | grep -q HTTP/"],
+    uloop.process('/bin/sh', ['-c', 'curl -s -o /dev/null -m 5 -I http://127.0.0.1/'],
                   {}, (code) => done('console', code == 0));
 };
 

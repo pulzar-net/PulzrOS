@@ -62,7 +62,10 @@ log() { logger -t reboot -p daemon.notice "$*"; }
 
 # One line of key=value, safe in a JSON string: no quotes, backslashes or
 # control characters, and short.
-clean() { printf '%s' "$1" | tr -d '"\\' | tr -c '[:print:]' ' ' | cut -c1-160; }
+# Printable ASCII by range: this BusyBox's tr has no character classes, and
+# '[:print:]' was read as the eight characters in it, so every reason was
+# kept as only its p, r, i, n, t and colons (" nr  p n i  : n it  r").
+clean() { printf '%s' "$1" | tr -d '"\\' | tr -c ' -~' ' ' | cut -c1-160; }
 
 uptime_s() { cut -d. -f1 /proc/uptime 2>/dev/null || echo 0; }
 

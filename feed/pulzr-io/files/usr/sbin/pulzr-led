@@ -191,7 +191,7 @@ case "${1:-}" in
         printf '%-10s %-24s %s\n' LOGICAL PHYSICAL PRESENT
         for logical in power status lora lora2 cloud cellular; do
             path="$(resolve "${logical}" 2>/dev/null)" && state=yes || state=no
-            eval "physical=\${PULZR_LED_$(echo "${logical}" | tr '[:lower:]' '[:upper:]')}"
+            eval "physical=\${PULZR_LED_$(echo "${logical}" | tr 'a-z' 'A-Z')}"
             printf '%-10s %-24s %s\n' "${logical}" "${physical:--}" "${state}"
         done
         echo

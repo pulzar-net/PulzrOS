@@ -36,5 +36,22 @@ for entry in ${MISSING}; do
     fi
 done
 
+# Options and forms this BusyBox was built without. Searched in every feed
+# file, ucode included, because a ucode file runs them through /bin/sh -c:
+#
+#   nc -w / -z   the minimal nc has neither. pulzr-watchdog's `nc -w 5` probes
+#                failed on every round, and it rebooted healthy gateways.
+#   tr [:class:] no character classes: '[:print:]' is the eight characters in
+#                it. Use ranges (' -~', 'a-z').
+files="$(find feed -type f -path '*/files/*')"
+# shellcheck disable=SC2086
+hits="$(grep -nE "(^|[^a-z_-])nc[[:space:]]+-[A-Za-z]*[wz]|(^|[^a-z_-])tr[[:space:]][^|]*\[:[a-z]+:\]" ${files} \
+    | grep -vE '^[^:]+:[0-9]+:[[:space:]]*(#|//)' || true)"
+if [ -n "${hits}" ]; then
+    echo "an option or form this BusyBox lacks (nc -w/-z, tr [:class:]):" >&2
+    echo "${hits}" >&2
+    fail=1
+fi
+
 [ "${fail}" = 0 ] && echo "no calls to commands the image lacks"
 exit "${fail}"

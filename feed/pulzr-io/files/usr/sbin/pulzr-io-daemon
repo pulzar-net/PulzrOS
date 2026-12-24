@@ -63,7 +63,7 @@ STATS=/var/run/pulzr/lora/uplinks
 led() { /usr/sbin/pulzr-led "$@"; }
 
 has_led() {
-    eval "test -n \"\${PULZR_LED_$(echo "$1" | tr '[:lower:]' '[:upper:]')}\""
+    eval "test -n \"\${PULZR_LED_$(echo "$1" | tr 'a-z' 'A-Z')}\""
 }
 
 backhaul_state() {
