@@ -1,0 +1,22 @@
+#!/bin/sh /etc/rc.common
+#
+# Cellular switched off is off from boot, not from the end of it.
+#
+# ModemManager starts at 70 and pulzr-cellular-watchdog, which parks a modem
+# nobody wants, at 99. On a 128 MB RAK7289CV2 that was most of the boot:
+# ModemManager (11 MB with its dbus and qmi-proxy) probed the modem while
+# everything between 70 and 99 started, the page cache could no longer hold
+# the programs being run, and the box read its 20 MB squashfs more than
+# twenty times over from SPI flash. The CPU sat at 99% for twenty minutes,
+# START=99 came at twelve, and the LoRa forwarder missed its MQTT keepalive
+# for ten more (Big RAK, 0.7.39, 24 Dec 2026).
+#
+# So the park runs right after ModemManager starts. The port first, then
+# ModemManager stopped: see pulzr-modem-park. With cellular on, sync does
+# nothing at boot.
+
+START=71
+
+start() {
+    /usr/sbin/pulzr-modem-park sync
+}
