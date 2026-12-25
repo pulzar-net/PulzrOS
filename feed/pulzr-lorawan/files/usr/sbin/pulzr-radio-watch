@@ -213,7 +213,7 @@ once() {
 }
 
 status() {
-    local now slots i=0 sep='' quiet
+    local now slots i=0 sep='' quiet gap allowed
     now="$(uptime_s)"
     slots="$(uci -q get pulzr.concentrator.slots || echo 0)"
     printf '['
@@ -221,8 +221,10 @@ status() {
         load "${i}"
         if [ "${heard}" -gt 0 ]; then quiet=$((now - heard)); else quiet=$((now - since)); fi
         [ -n "${pid}" ] || quiet=0
+        gap="$(longest)"
+        allowed="$(limit "${gap}" "${restarts}")"
         printf '%s{"slot":%d,"pid":%s,"quietSeconds":%d,"allowedSeconds":%d,"longestGapSeconds":%d,"restarts":%d}' \
-            "${sep}" "${i}" "${pid:-null}" "${quiet}" "$(limit "$(longest)" "${restarts}")" "$(longest)" "${restarts}"
+            "${sep}" "${i}" "${pid:-null}" "${quiet}" "${allowed}" "${gap}" "${restarts}"
         sep=','
         i=$((i + 1))
     done
