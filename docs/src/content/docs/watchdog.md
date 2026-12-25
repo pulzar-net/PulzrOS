@@ -56,6 +56,24 @@ while this daemon reports the gateway healthy. On DC power, that board cuts
 and restores the power 10 minutes after its last feed. See
 [the power board](/PulzrOS/rak-power/).
 
+## A deaf concentrator
+
+A concentrator can keep running with its radio hearing nothing, so the
+process looks healthy while no frames arrive. `pulzr-radio-watch` checks each
+slot every minute and restarts the LoRa stack, the forwarder included, when:
+
+| Check | Fails when |
+|---|---|
+| Silence | No frame heard, CRC errors included, for twice the longest gap among the last 16 the slot has heard. Never less than 30 minutes, and 6 hours until it has learned a gap |
+| Stats | concentratord has logged no stats line for 5 minutes |
+
+If nothing is heard after a restart, the next wait is doubled, up to a day.
+The next frame resets it. The longest gap is kept in `/etc/pulzr/radio-watch`
+across reboots and upgrades, so a radio that comes up deaf after a boot is
+judged by what the site was like before. Each restart is logged at warning
+level, which sends it to Pulzr Cloud. `pulzr-radio-watch status` prints each
+slot's silence, its limit and its restarts.
+
 ## Installs
 
 `pulzr-firmware handoff` runs every install and rollback:

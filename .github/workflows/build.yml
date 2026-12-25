@@ -188,6 +188,7 @@ jobs:
           ./scripts/test-push-changed.sh
           ./scripts/test-logship.sh
           ./scripts/test-lora-profile.sh
+          ./scripts/test-radio-watch.sh
 
       # The reset button, the setup AP and which uplinks count: shell that
       # otherwise only runs on a gateway, behind a physical button.

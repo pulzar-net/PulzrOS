@@ -49,6 +49,9 @@
 # own settings are in keep.d/pulzr-addons, generated with the image. Not
 # mirrored under /etc/parkeze: no ParkezeOS image has add-ons.
 /etc/pulzr/addons/
+# How long each concentrator's site usually goes quiet (pulzr-radio-watch), so
+# a radio that comes up deaf after the upgrade is judged by it.
+/etc/pulzr/radio-watch
 # SSH host keys. Pulzr Cloud pins the one a gateway reports, so a new key after
 # an upgrade is a gateway nobody can open a shell on until it reports again.
 # dropbear's as well as sshd's: they are the same keys (see pulzr-ssh-setup),

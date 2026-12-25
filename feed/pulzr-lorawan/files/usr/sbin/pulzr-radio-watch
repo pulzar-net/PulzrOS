@@ -1,0 +1,239 @@
+#!/bin/sh
+#
+# Restart a concentrator that has stopped hearing.
+#
+#   pulzr-radio-watch run              check every minute, until stopped (procd)
+#   pulzr-radio-watch once             one check of every slot (tests)
+#   pulzr-radio-watch status           JSON: one object per slot
+#   pulzr-radio-watch limit <gap> <n>  seconds of silence allowed after a
+#                                      longest gap of <gap> and <n> restarts
+#
+# ── WHY ────────────────────────────────────────────────────────────────────
+#
+# Concentratord can go on running with its radio deaf. Big RAK (RAK7289CV2,
+# SX1302 over USB) came out of the restart after its 0.7.42 install with every
+# stats line reading rx_received 0 for twenty minutes, through two of its
+# LAS7's uplinks, until somebody restarted the LoRa stack by hand (24 Dec
+# 2026). Nothing else noticed: the process ran, the forwarder was connected
+# and stats reached the network server on time, all of it reporting nothing.
+# Upstream knows a second way to be stuck on the same board: a read from the
+# MCU with no timeout, after which the stats stop as well
+# (chirpstack/chirpstack-concentratord#292).
+#
+# Its own beacons cannot tell a deaf radio from an empty sky: they are not
+# counted in tx_emitted, which reads 0 on a radio that hears fine. What is
+# left is traffic. A deaf radio and a quiet site both hear nothing; what tells
+# them apart is how long this site usually goes quiet. So this learns the
+# longest gaps between frames each slot has heard, and restarts the
+# concentrator once a silence runs to twice the longest of them, never sooner
+# than half an hour and, until there is anything to learn from, after six.
+# Each restart that hears nothing after it doubles the wait, to a day at
+# most, so a gateway with nothing in range restarts its radio about once a
+# day, not every half hour. Any frame starts again from the learned wait.
+#
+# Every frame counts, CRC errors included: a frame that failed its check was
+# still heard. The learned gaps are kept on flash (and across upgrades), so a
+# radio that comes up deaf right after a boot is judged by what the site was
+# like before it.
+#
+# A restart is the whole LoRa stack, the forwarder included: that is what
+# brought Big RAK's radio back, and the only restart seen to. Stopping
+# concentratord alone skips the forwarder's fresh connect, on which the
+# network server sends its channel plan again, and has never been seen to
+# cure a deaf radio. It runs in its own session: this watcher is one of the
+# stack's instances, and stopping the stack stops it.
+#
+# Times are uptime, read when a stats line is seen, not the log's stamps: a
+# gateway before NTP has a 1970 clock, and the step to the real time would
+# read as a silence of 56 years. The stamps only say which lines are new.
+
+RUN="${PULZR_RADIO_WATCH_RUN:-/var/run/pulzr/lora/watch}"
+KEEP="${PULZR_RADIO_WATCH_KEEP:-/etc/pulzr/radio-watch}"
+UPTIME="${PULZR_RADIO_WATCH_UPTIME:-/proc/uptime}"
+EVERY=60
+MIN=1800        # never judge a silence shorter than this
+FIRST=21600     # and with nothing learned yet, nothing shorter than this
+CAP=86400       # the most the doubling waits
+STALL=300       # a running concentratord silent in the log this long is hung
+GAPS=16         # gaps remembered per slot
+
+uptime_s() { cut -d. -f1 "${UPTIME}"; }
+
+limit() { # limit <longest gap, 0 for none> <restarts since the last frame>
+    local gap="$1" n="$2" t
+    if [ "${gap}" -gt 0 ]; then t=$((gap * 2)); else t=${FIRST}; fi
+    [ "${t}" -lt "${MIN}" ] && t=${MIN}
+    [ "${t}" -gt "${FIRST}" ] && t=${FIRST}
+    while [ "${n}" -gt 0 ] && [ "${t}" -lt "${CAP}" ]; do
+        t=$((t * 2)); n=$((n - 1))
+    done
+    [ "${t}" -gt "${CAP}" ] && t=${CAP}
+    echo "${t}"
+}
+
+longest() {
+    local m=0 g
+    for g in ${gaps}; do [ "${g}" -gt "${m}" ] && m="${g}"; done
+    echo "${m}"
+}
+
+kept_gap() { # kept_gap <slot>
+    sed -n "s/^slot$1 \([0-9][0-9]*\)$/\1/p" "${KEEP}" 2>/dev/null | tail -n1
+}
+
+# Only numbers and the stamp go in, all written by save, so it is sourced.
+load() { # load <slot>
+    pid='' since=0 stamp=0 heard=0 logged=0 restarts=0 gaps='' kept=0 kept_at=0
+    if [ -f "${RUN}/slot$1" ]; then
+        # shellcheck source=/dev/null
+        . "${RUN}/slot$1"
+    else
+        kept="$(kept_gap "$1")"
+        kept="${kept:-0}"
+        [ "${kept}" -gt 0 ] && gaps="${kept}"
+    fi
+}
+
+save() { # save <slot>
+    mkdir -p "${RUN}"
+    printf 'pid=%s\nsince=%s\nstamp=%s\nheard=%s\nlogged=%s\nrestarts=%s\ngaps="%s"\nkept=%s\nkept_at=%s\n' \
+        "${pid}" "${since}" "${stamp}" "${heard}" "${logged}" "${restarts}" "${gaps}" \
+        "${kept}" "${kept_at}" > "${RUN}/slot$1.tmp"
+    mv "${RUN}/slot$1.tmp" "${RUN}/slot$1"
+}
+
+# The longest gap goes to flash when it has moved by more than a tenth, and
+# at most once an hour: a regular sensor's gaps differ by seconds, and NOR
+# flash should not be written every time one does.
+persist() { # persist <slot> <now>
+    local m d others
+    m="$(longest)"
+    [ "${m}" -gt 0 ] || return 0
+    d=$((m - kept)); [ "${d}" -lt 0 ] && d=$((-d))
+    [ "${kept}" -gt 0 ] && [ $((d * 10)) -le "${kept}" ] && return 0
+    [ "${kept_at}" -gt 0 ] && [ $(($2 - kept_at)) -lt 3600 ] && return 0
+    others="$(grep -v "^slot$1 " "${KEEP}" 2>/dev/null)"
+    mkdir -p "$(dirname "${KEEP}")"
+    { [ -n "${others}" ] && echo "${others}"; echo "slot$1 ${m}"; } > "${KEEP}.tmp"
+    mv "${KEEP}.tmp" "${KEEP}"
+    kept="${m}" kept_at="$2"
+}
+
+instances() { ubus call service list '{"name":"pulzr-packet-forwarder"}' 2>/dev/null; }
+
+pid_of() { # pid_of <instances json> <slot>
+    echo "$1" | jsonfilter -e "@['pulzr-packet-forwarder'].instances['concentratord$2'].pid" 2>/dev/null
+}
+
+# This pid's stats lines after <stamp>, as "<stamp> <rx_received>", oldest
+# first. `logread -t` puts logd's own stamp in the sixth field:
+#   Thu Dec 24 22:20:21 2026 [1798169092.119] user.info chirpstack-concentratord-sx1302[1360]: Publishing stats event, rx_received: 0, ...
+# A stamp below the one already seen means the clock stepped back, and then
+# the whole window counts again: frames counted twice are harmless, frames
+# never counted would read as silence.
+stats_after() { # stats_after <pid> <stamp>
+    logread -t -l 2000 2>/dev/null | grep -a "\[$1\]: Publishing stats event" | awk -v after="$2" '
+        { s = substr($6, 2, length($6) - 2); rx = $0
+          sub(/.*rx_received: */, "", rx); sub(/[^0-9].*/, "", rx)
+          lines[++n] = s " " (rx + 0); if (s + 0 > newest) newest = s + 0 }
+        END { if (newest < after + 0) after = 0
+              for (i = 1; i <= n; i++) { split(lines[i], f, " "); if (f[1] + 0 > after + 0) print lines[i] } }'
+}
+
+RESTART="${PULZR_RADIO_WATCH_RESTART:-/etc/init.d/pulzr-packet-forwarder restart}"
+
+restart() { # restart <slot> <reason>
+    logger -t lora -p daemon.warn "slot $1: $2; restarting LoRa"
+    # shellcheck disable=SC2086
+    setsid ${RESTART} </dev/null >/dev/null 2>&1 &
+}
+
+check() { # check <slot> <instances json> <now>
+    local slot="$1" now="$3" p s rx quiet allowed stall n learned
+    p="$(pid_of "$2" "${slot}")"
+    load "${slot}"
+    if [ -z "${p}" ]; then
+        save "${slot}"
+        return 0
+    fi
+    if [ "${p}" != "${pid}" ]; then
+        # A new process: its silence starts now, and the gap before its
+        # first frame is no gap of the site's.
+        pid="${p}" since="${now}" heard=0 logged="${now}"
+    fi
+
+    while read -r s rx; do
+        [ -n "${s}" ] || continue
+        stamp="${s}" logged="${now}"
+        [ "${rx}" -gt 0 ] || continue
+        # Lines read in one pass are one minute apart at most: only the
+        # first of them ends a gap.
+        if [ "${heard}" -gt 0 ] && [ "${now}" -gt "${heard}" ]; then
+            gaps="$(echo "${gaps}" $((now - heard)) | awk -v n="${GAPS}" '{ for (i = (NF > n ? NF - n + 1 : 1); i <= NF; i++) printf "%s%s", $i, (i < NF ? " " : "") }')"
+        fi
+        heard="${now}" restarts=0
+    done <<EOF
+$(stats_after "${pid}" "${stamp}")
+EOF
+    persist "${slot}" "${now}"
+
+    if [ "${heard}" -gt 0 ]; then quiet=$((now - heard)); else quiet=$((now - since)); fi
+    allowed="$(limit "$(longest)" "${restarts}")"
+    # Doubled the same way: stats that never come back after restarts are
+    # not worth a restart every five minutes.
+    stall="${STALL}" n="${restarts}"
+    while [ "${n}" -gt 0 ] && [ "${stall}" -lt "${CAP}" ]; do stall=$((stall * 2)); n=$((n - 1)); done
+    if [ "$(longest)" -gt 0 ]; then
+        learned="the longest quiet here was $(($(longest) / 60)) min"
+    else
+        learned="nothing heard here yet to learn from"
+    fi
+    if [ $((now - since)) -ge "${stall}" ] && [ $((now - logged)) -ge "${stall}" ]; then
+        restarts=$((restarts + 1))
+        save "${slot}"
+        restart "${slot}" "no stats from concentratord for $((now - logged)) s"
+    elif [ "${quiet}" -ge "${allowed}" ]; then
+        restarts=$((restarts + 1))
+        save "${slot}"
+        restart "${slot}" "heard nothing for $((quiet / 60)) min (${learned})"
+    else
+        save "${slot}"
+    fi
+}
+
+once() {
+    local json now slots i=0
+    json="$(instances)"
+    now="$(uptime_s)"
+    slots="$(uci -q get pulzr.concentrator.slots || echo 0)"
+    while [ "${i}" -lt "${slots}" ]; do
+        check "${i}" "${json}" "${now}"
+        i=$((i + 1))
+    done
+}
+
+status() {
+    local now slots i=0 sep='' quiet
+    now="$(uptime_s)"
+    slots="$(uci -q get pulzr.concentrator.slots || echo 0)"
+    printf '['
+    while [ "${i}" -lt "${slots}" ]; do
+        load "${i}"
+        if [ "${heard}" -gt 0 ]; then quiet=$((now - heard)); else quiet=$((now - since)); fi
+        [ -n "${pid}" ] || quiet=0
+        printf '%s{"slot":%d,"pid":%s,"quietSeconds":%d,"allowedSeconds":%d,"longestGapSeconds":%d,"restarts":%d}' \
+            "${sep}" "${i}" "${pid:-null}" "${quiet}" "$(limit "$(longest)" "${restarts}")" "$(longest)" "${restarts}"
+        sep=','
+        i=$((i + 1))
+    done
+    printf ']\n'
+}
+
+case "$1" in
+    run)
+        while :; do sleep "${EVERY}"; once; done ;;
+    once) once ;;
+    status) status ;;
+    limit) limit "${2:?gap}" "${3:?restarts}" ;;
+    *) echo "usage: $0 {run|once|status|limit <gap> <restarts>}" >&2; exit 2 ;;
+esac
