@@ -52,20 +52,33 @@ EOF
 
 cat > "${STUBS}/jsonfilter" <<'EOF'
 #!/usr/bin/env python3
-import json, sys
+import json, re, sys
 args = sys.argv[1:]
 expr = args[args.index('-e') + 1]
 src = open(args[args.index('-i') + 1]) if '-i' in args else sys.stdin
 try:
     value = json.load(src)
-    for part in filter(None, expr[2:].split('.')):
-        value = value[part]
+    for dotted, quoted in re.findall(r"\.([^.\[]+)|\['([^']*)'\]", expr[1:]):
+        value = value[dotted or quoted]
 except Exception:
     sys.exit(1)
 if value is None: sys.exit(1)
+if '-t' in args:
+    print({str: 'string', bool: 'boolean', int: 'int', float: 'double',
+           dict: 'object', list: 'array'}[type(value)])
+    sys.exit(0)
 if isinstance(value, bool): print('true' if value else 'false')
 elif isinstance(value, (dict, list)): print(json.dumps(value))
 else: print(value)
+EOF
+
+# The image's BusyBox tr has no classes: '[:space:]' is a set of letters. A
+# host tr would pass a script that fails on the box, so this one refuses.
+REAL_TR="$(command -v tr)"
+cat > "${STUBS}/tr" <<EOF
+#!/bin/sh
+for a in "\$@"; do case "\${a}" in *'[:'*) echo "tr: no classes in BusyBox" >&2; exit 1 ;; esac; done
+exec "${REAL_TR}" "\$@"
 EOF
 
 cat > "${STUBS}/logger" <<'EOF'
@@ -234,6 +247,18 @@ refused "a latitude off the earth" 'location={"latitude":134.0,"longitude":1}'
 refused "an APN with a space" 'uplink={"cellular":{"apn":"iot example"}}'
 refused "an upper-case label key" 'labels={"Site":"x"}'
 refused "a label key with a space" 'labels={"a b":"x"}'
+refused "a number for a label" 'labels={"site":4}'
+refused "a label over 256 characters" "labels={\"site\":\"$(printf 'x%.0s' $(seq 257))\"}"
+refused "labels that are a list" 'labels=["site"]'
+refused "33 labels" "labels={$(for i in $(seq 33); do printf '"k%s":"v",' "$i"; done | sed 's/,$//')}"
+
+# Keys made of the letters BusyBox's tr took '[:space:]' to mean, and an
+# accented name of 64 characters (more bytes than that).
+fresh
+write_seed "${CARD}" 'labels={"c/1":"a","a-b":"b","space.ace":"c"}' "name=\"$(printf 'é%.0s' $(seq 64))\""
+check "keys of any of its letters: loaded" seed boot
+check "a 64-character accented name: kept" [ "$(get pulzr.seed.name)" = "$(printf 'é%.0s' $(seq 64))" ]
+refused "a 65-character accented name" "name=\"$(printf 'é%.0s' $(seq 65))\""
 fresh
 python3 -c "print('{\"seedVersion\":1,\"name\":\"' + 'x' * 17000 + '\"}')" > "${CARD}"
 check "over 16 KiB: refused" not seed boot

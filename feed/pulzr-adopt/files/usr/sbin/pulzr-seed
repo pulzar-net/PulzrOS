@@ -132,6 +132,10 @@ fetch() {
 NL='
 '
 # grep reads lines, so a newline is never one of the characters it matches.
+# Characters, not bytes: ash's ${#v} counts bytes, and a UTF-8 character
+# is one byte that is not a continuation byte (0x80-0xbf).
+chars() { printf '%s' "$1" | LC_ALL=C tr -d '\200-\277' | wc -c | tr -d ' '; }
+
 no_control() {
     case "$1" in *"${NL}"*) return 1 ;; esac
     ! printf '%s' "$1" | LC_ALL=C grep -q '[[:cntrl:]]'
@@ -139,7 +143,7 @@ no_control() {
 
 # Everything but the manager, which pulzr-claim checks: says why on stderr.
 check() {
-    local f="$1" v lat lon keys
+    local f="$1" v lat lon keys k
     [ "$(wc -c < "${f}" | tr -d ' ')" -le "${MAX_BYTES}" ] || { echo "it is over 16 KiB"; return 1; }
     [ "$(field "${f}" '@.seedVersion')" = 1 ] || { echo "it is not a version 1 seed"; return 1; }
 
@@ -150,11 +154,11 @@ check() {
 
     v="$(field "${f}" '@.name')" || v=""
     if [ -n "${v}" ]; then
-        [ "${#v}" -le 64 ] && no_control "${v}" || { echo "its name is not 1 to 64 plain characters"; return 1; }
+        [ "$(chars "${v}")" -le 64 ] && no_control "${v}" || { echo "its name is not 1 to 64 plain characters"; return 1; }
     fi
     v="$(field "${f}" '@.location.description')" || v=""
     if [ -n "${v}" ]; then
-        [ "${#v}" -le 128 ] && no_control "${v}" || { echo "its location is not up to 128 plain characters"; return 1; }
+        [ "$(chars "${v}")" -le 128 ] && no_control "${v}" || { echo "its location is not up to 128 plain characters"; return 1; }
     fi
     lat="$(field "${f}" '@.location.latitude')" || lat=""
     lon="$(field "${f}" '@.location.longitude')" || lon=""
@@ -175,9 +179,18 @@ check() {
         # One key a line, every line matched whole: no word splitting.
         keys="$(jsonfilter -i "${f}" -e '@.labels' 2>/dev/null \
             | tr -d '\n' | grep -oE '"[^"\\]*"[[:space:]]*:' | sed 's/^"//; s/"[^"]*$//')"
+        [ "$(jsonfilter -i "${f}" -t -e '@.labels')" = object ] || { echo "its labels are not an object"; return 1; }
         if printf '%s\n' "${keys}" | grep -qvxE -e "${LABEL_KEY_RE}"; then
             echo "a label key is not [a-z0-9][a-z0-9._/-]*"; return 1
         fi
+        [ "$(printf '%s\n' "${keys}" | wc -l | tr -d ' ')" -le 32 ] || { echo "it has over 32 labels"; return 1; }
+        # Values as the manager takes them: a string of up to 256 characters.
+        # A value it refuses would cost the code.
+        for k in ${keys}; do
+            [ "$(jsonfilter -i "${f}" -t -e "@.labels['${k}']")" = string ] \
+                && [ "$(chars "$(jsonfilter -i "${f}" -e "@.labels['${k}']")")" -le 256 ] \
+                || { echo "label ${k} is not a string of up to 256 characters"; return 1; }
+        done
     fi
     return 0
 }

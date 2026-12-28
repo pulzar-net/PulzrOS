@@ -98,6 +98,14 @@ else:
 EOF
 
 # The URL and body of each request; the answer is ${CURL_ANSWER}.
+# pulzr-claim redeem: what pulzr-adopt handed it.
+cat > "${STUBS}/pulzr-claim" <<'EOF'
+#!/bin/sh
+[ "$1" = redeem ] || exit 2
+cat > "${SANDBOX}/redeem.json"
+EOF
+chmod +x "${STUBS}/pulzr-claim"
+
 cat > "${STUBS}/curl" <<'EOF'
 #!/bin/sh
 for a in "$@"; do case "${a}" in http*) echo "${a}" >> "${SANDBOX}/curl.log" ;; esac; done
@@ -237,9 +245,12 @@ sh "${ADOPT}" --release >/dev/null 2>&1
 check "release keeps the manager" is pulzr.manager.url https://manager.dealer.example
 bundle
 cp "${SANDBOX}/bundle.json" "${SANDBOX}/answer.json"
-CURL_ANSWER="${SANDBOX}/answer.json" sh "${ADOPT}" ABCD-EFGH >/dev/null 2>&1
-check "adoption asks the manager" grep -qx "https://manager.dealer.example/api/v1/gateway-ops/adopt" "${SANDBOX}/curl.log"
-check "and not Pulzr Cloud" not grep -q "app.pulzr.net" "${SANDBOX}/curl.log"
+sh "${ADOPT}" ABCD-EFGH-JKLM >/dev/null 2>&1
+check "a typed code is spent on the claim" [ "$(cat "${SANDBOX}/redeem.json")" = '{"code":"ABCD-EFGH-JKLM"}' ]
+check "and posts nothing itself" not grep -q "gateway-ops/adopt" "${SANDBOX}/curl.log"
+rm -f "${SANDBOX}/redeem.json"
+check "a malformed code is refused" not sh "${ADOPT}" 'ABCD-EFGH-JKL"' >/dev/null 2>&1
+check "before redeeming" [ ! -e "${SANDBOX}/redeem.json" ]
 check "a re-adoption with no manager keeps it" is pulzr.manager.url https://manager.dealer.example
 check "and its CAs" is pulzr.manager.ssh_ca "$(blob "${CA1}") $(blob "${CA2}")"
 
