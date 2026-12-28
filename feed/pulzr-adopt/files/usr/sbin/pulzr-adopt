@@ -284,7 +284,11 @@ install_bundle() {
         chmod 0644 "${STATE}/recovery.pub"
     fi
 
-    [ -z "${manager}" ] || { uci -q delete pulzr.manager; printf '%s\n' "${manager}" | uci -q batch; }
+    # A failed batch must not leave the delete staged for the next commit.
+    if [ -n "${manager}" ]; then
+        uci -q delete pulzr.manager || true
+        printf '%s\n' "${manager}" | uci -q batch || { uci -q revert pulzr; die "Could not write the manager."; }
+    fi
     uci -q batch <<EOF
 set pulzr.adoption.state='adopted'
 set pulzr.adoption.org='${org}'

@@ -57,9 +57,19 @@ def run(cmd, rest):
     elif cmd == 'delete':
         for k in [k for k in db if k == rest[0] or k.startswith(rest[0] + '.')]: del db[k]
     elif cmd == 'commit':
-        pass
+        with open(db_path + '.committed', 'w') as f:
+            for k, v in db.items(): f.write(f'{k}={v}\n')
+    elif cmd == 'revert':
+        # Back to the last commit: what a failed batch must leave.
+        if os.path.exists(db_path + '.committed'):
+            db.clear()
+            for line in open(db_path + '.committed'):
+                k, _, v = line.rstrip('\n').partition('=')
+                db[k] = v
     else:
         sys.exit(1)
+if args[0] == 'batch' and os.environ.get('UCI_BATCH_FAIL'):
+    sys.exit(1)
 if args[0] == 'batch':
     for line in sys.stdin:
         parts = line.strip().split(None, 1)
@@ -181,7 +191,7 @@ unset_() { not get "$1"; }
 called() { grep -qx "$1" "${SANDBOX}/calls"; }
 
 fresh() {
-    rm -rf "${SANDBOX}/state" "${SANDBOX}/calls" "${SANDBOX}/log" "${SANDBOX}/curl.log"
+    rm -rf "${SANDBOX}/state" "${SANDBOX}/calls" "${SANDBOX}/log" "${SANDBOX}/curl.log" "${UCI_DB}.committed"
     mkdir -p "${SANDBOX}/state"
     printf '%s\n' 'pulzr.identity.gateway_eui=0016c001f1500abc' 'pulzr.adoption.state=unadopted' > "${UCI_DB}"
 }
@@ -262,6 +272,17 @@ check "its URL" is pulzr.manager.url https://other.example:8443/base
 check "only its CA" is pulzr.manager.ssh_ca "$(blob "${CA2}")"
 check "no fleet key left from the last" unset_ pulzr.manager.fleet_key
 check "no console CA left from the last" unset_ pulzr.manager.console_ca
+
+# A manager uci cannot write: the adoption stops, and the last manager is not
+# left deleted for the next commit to apply.
+sh "${ADOPT}" --release >/dev/null 2>&1
+bundle "$(manager url=https://third.example "sshUserCAs=[\"${CA1}\"]")"
+export UCI_BATCH_FAIL=1
+check "a manager uci cannot write: not adopted" not apply
+unset UCI_BATCH_FAIL
+check "says so" grep -q "Could not write the manager" "${SANDBOX}/out"
+check "the last manager is not left deleted" is pulzr.manager.url https://other.example:8443/base
+check "nor its CA" is pulzr.manager.ssh_ca "$(blob "${CA2}")"
 
 # Named and empty: none, never the image's.
 fresh
@@ -370,6 +391,13 @@ check "and sshd's CA" called pulzr-ssh-setup
 check "a new claim is minted" [ -s "${SANDBOX}/claim/id" ]
 check "not the old one" [ "$(cat "${SANDBOX}/claim/id")" != "${old_id}" ]
 check "from stdin as well" sh -c 'bash "$1" manager set - < "$2" >/dev/null 2>&1' sh "${CLAIM}" "${SANDBOX}/m.json"
+manager url=https://other.example "sshUserCAs=[\"${CA2}\"]" > "${SANDBOX}/m2.json"
+export UCI_BATCH_FAIL=1
+check "a manager uci cannot write: refused" not claim manager set "${SANDBOX}/m2.json"
+unset UCI_BATCH_FAIL
+check "says so" grep -q "Could not write the manager" "${SANDBOX}/out"
+check "the last manager is not left deleted" is pulzr.manager.url https://manager.dealer.example
+check "nor its CA" is pulzr.manager.ssh_ca "$(blob "${CA1}")"
 
 # A claim at the new manager whose bundle brings no recovery key is no adoption:
 # the image's key is gone and the manager's is required.

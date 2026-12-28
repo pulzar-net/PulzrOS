@@ -1463,7 +1463,8 @@ manager_cmd() {
         fi
         [ -s "${lines}" ] || { rm -f "${lines}"; die "That names no manager."; }
         uci -q delete pulzr.manager || true
-        uci -q batch < "${lines}"
+        # A failed batch must not leave the delete staged for the next commit.
+        uci -q batch < "${lines}" || { rm -f "${lines}"; uci -q revert pulzr; die "Could not write the manager."; }
         rm -f "${lines}"
         rm -f "${RECOVERY_PUB}"
     else
