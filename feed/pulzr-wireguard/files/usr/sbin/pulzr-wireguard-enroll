@@ -14,7 +14,9 @@
 
 . /etc/pulzr/board.conf
 
-NET_URL="${PULZR_NET_URL:-https://app.pulzr.net}"
+# The manager an adoption named, else the image's (pulzr-adopt).
+NET_URL="$(uci -q get pulzr.manager.url)" || NET_URL=""
+NET_URL="${NET_URL:-${PULZR_NET_URL:-https://app.pulzr.net}}"
 CLAIM=/etc/pulzr/claim
 DIR=/etc/pulzr/wireguard
 TUNNEL="${DIR}/tunnel.json"

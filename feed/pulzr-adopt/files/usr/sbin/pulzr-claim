@@ -101,7 +101,9 @@ STATE="${PULZR_CLAIM_DIR:-/etc/pulzr/claim}"
 # The claim waiting to replace a revoked one. Inside STATE so keep.d carries it
 # across an upgrade with the rest.
 NEXT="${STATE}/next"
-NET_URL="${PULZR_NET_URL:-https://app.pulzr.net}"
+# The manager an adoption named, else the image's (pulzr-adopt).
+NET_URL="$(uci -q get pulzr.manager.url)" || NET_URL=""
+NET_URL="${NET_URL:-${PULZR_NET_URL:-https://app.pulzr.net}}"
 
 # How far apart the two revoked answers must be. See the header.
 REVOKED_CONFIRM=60

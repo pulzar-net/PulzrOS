@@ -180,6 +180,10 @@ clear_uci; adopted
 check "unset: Pulzr Net's firmware host" 'hosts = ["fw.app.pulzr.net"]' "$(sh -c '. "$1"; edge_firmware' sh "${LIB}" | grep hosts)"
 set_uci edge.firmware_hosts 'fw.example.net'
 check "set: only what is set" 'hosts = ["fw.example.net"]' "$(sh -c '. "$1"; edge_firmware' sh "${LIB}" | grep hosts)"
+clear_uci; adopted; set_uci manager.url 'https://manager.dealer.example:8443/base'
+check "unset, adopted into another manager: its fw. host" 'hosts = ["fw.manager.dealer.example"]' "$(sh -c '. "$1"; edge_firmware' sh "${LIB}" | grep hosts)"
+set_uci edge.firmware_hosts 'fw.example.net'
+check "set still wins over the manager" 'hosts = ["fw.example.net"]' "$(sh -c '. "$1"; edge_firmware' sh "${LIB}" | grep hosts)"
 
 # --- not adopted, or a login that cannot go into TOML --------------------------
 clear_uci; adopted; set_uci adoption.state unadopted

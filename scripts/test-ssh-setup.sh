@@ -32,9 +32,12 @@ mkdir -p "${STUBS}"
 cat > "${STUBS}/uci" <<'EOF'
 #!/bin/sh
 [ "$1" = "-q" ] && shift
-[ "$1 $2" = "get pulzr.identity.gateway_eui" ] || exit 1
-[ -n "${EUI:-}" ] || exit 1
-echo "${EUI}"
+case "$1 $2" in
+    "get pulzr.identity.gateway_eui") [ -n "${EUI:-}" ] || exit 1; echo "${EUI}" ;;
+    "get pulzr.manager.url") [ -n "${MANAGER_URL:-}" ] || exit 1; echo "${MANAGER_URL}" ;;
+    "get pulzr.manager.ssh_ca") [ -n "${MANAGER_CA:-}" ] || exit 1; echo "${MANAGER_CA}" ;;
+    *) exit 1 ;;
+esac
 EOF
 
 cat > "${STUBS}/logger" <<'EOF'
@@ -216,6 +219,40 @@ fresh
 echo "ssh-rsa AAAAB3NzaC1yc2EAAAADAQABAAABAQ pulzr-net-ssh-ca" > "${SHARE}/pulzr_user_ca.pub"
 setup
 check "a CA that is not ed25519 is refused" [ ! -e "${SSH}/sshd_config.d/pulzr-ca.conf" ]
+
+# ── a gateway adopted into a manager that named itself ──────────────────────
+# pulzr-adopt stores the base64 of each CA the manager named; those replace
+# the image's, and a manager that named none gets none, never the image's.
+
+CA_A="AAAAC3NzaC1lZDI1NTE5AAAAIAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+CA_B="AAAAC3NzaC1lZDI1NTE5AAAAIBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB"
+SHIPPED_BLOB="$(awk '{ print $2 }' "${SHIPPED_CA}")"
+
+fresh
+export EUI=ac1f09fffe0a1b2c MANAGER_URL=https://manager.dealer.example MANAGER_CA="${CA_A} ${CA_B}"
+setup
+check "the manager's CAs are trusted" [ "$(cat "${SSH}/pulzr_user_ca.pub")" = "ssh-ed25519 ${CA_A}
+ssh-ed25519 ${CA_B}" ]
+check "the image's is not" not grep -qF "${SHIPPED_BLOB}" "${SSH}/pulzr_user_ca.pub"
+check "the CA config is the same two lines" [ "$(cat "${SSH}/sshd_config.d/pulzr-ca.conf")" = "TrustedUserCAKeys ${SSH}/pulzr_user_ca.pub
+AuthorizedPrincipalsFile ${SSH}/auth_principals/%u" ]
+check "the principal is still the EUI" [ "$(cat "${SSH}/auth_principals/root")" = ac1f09fffe0a1b2c ]
+
+MANAGER_CA="${CA_A} ssh-rsa AAAAB3NzaC1yc2EAAAADAQABAAABAQ"
+setup
+check "a CA that is not ed25519 is skipped, the rest kept" [ "$(cat "${SSH}/pulzr_user_ca.pub")" = "ssh-ed25519 ${CA_A}" ]
+
+MANAGER_CA=""
+setup
+check "a manager that named no CA: no CA config" [ ! -e "${SSH}/sshd_config.d/pulzr-ca.conf" ]
+check "and not the image's CA" [ ! -e "${SSH}/pulzr_user_ca.pub" ]
+check "and no principal" [ ! -e "${SSH}/auth_principals/root" ]
+check "the reason is logged" grep -q "the manager named no SSH CA" "${SANDBOX}/log"
+
+MANAGER_URL="" MANAGER_CA="${CA_A}"
+setup
+check "no manager: the image's CA again" cmp -s "${SHIPPED_CA}" "${SSH}/pulzr_user_ca.pub"
+unset MANAGER_URL MANAGER_CA
 
 # ── a gateway flashed with this image ───────────────────────────────────────
 

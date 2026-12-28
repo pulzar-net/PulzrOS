@@ -78,9 +78,12 @@ adoptionCheckResult = function() {
 };
 
 // The platform's base URL, and the bare host for places that want to show
-// something typeable rather than a link.
+// something typeable rather than a link. The manager an adoption named
+// (pulzr-adopt), else board.conf's.
 platformUrl = function() {
-    const url = trim(run("sed -n \"s/^PULZR_NET_URL='\\(.*\\)'$/\\1/p\" /etc/pulzr/board.conf") ?? '');
+    const named = cursor().get('pulzr', 'manager', 'url');
+    const url = (type(named) == 'string' && length(named)) ? named
+        : trim(run("sed -n \"s/^PULZR_NET_URL='\\(.*\\)'$/\\1/p\" /etc/pulzr/board.conf") ?? '');
     const base = length(url) ? url : 'https://app.pulzr.net';
     let host = base;
     host = replace(host, /^https?:\/\//, '');

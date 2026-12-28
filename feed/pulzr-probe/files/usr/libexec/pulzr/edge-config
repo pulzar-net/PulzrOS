@@ -66,10 +66,16 @@ edge_common() {
 # SMP uploads), https only. Unset, it is Pulzr Net's own device-firmware host,
 # fw.app.pulzr.net, which serves one-time links to the images it signed: an
 # OTA asks for a URL, and a gateway that would fetch from any host would
-# fetch from anyone's. Set, it replaces that.
+# fetch from anyone's. Set, it replaces that. On a gateway adopted into
+# another manager (pulzr-adopt), unset is that manager's fw.<host>: Pulzr's
+# host would be another operator's.
 edge_firmware() {
-    local h hosts list=""
-    hosts="$(uci -q get pulzr.edge.firmware_hosts)" || hosts=fw.app.pulzr.net
+    local h hosts list="" manager
+    if ! hosts="$(uci -q get pulzr.edge.firmware_hosts)"; then
+        manager="$(uci -q get pulzr.manager.url)" || manager=""
+        manager="${manager#*://}"; manager="${manager%%/*}"; manager="${manager%%:*}"
+        hosts="fw.${manager:-app.pulzr.net}"
+    fi
     for h in ${hosts}; do
         case "${h}" in
             *[!a-z0-9.-]* | .* | *. | '') logger -t pulzr-edge -p daemon.err "pulzr.edge.firmware_hosts: ${h} is not a host name; skipped"; continue ;;

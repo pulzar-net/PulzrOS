@@ -37,6 +37,11 @@
 # a gateway that does not know its EUI, gets no CA configuration at all, and
 # the fleet key in authorized_keys is the way in, as before.
 #
+# A gateway adopted into a manager that named itself (pulzr-adopt) trusts
+# that manager's CAs instead, from pulzr.manager.ssh_ca, and never the
+# image's: the image's is Pulzr's, and a box another operator adopted must
+# not open to a certificate Pulzr signs. A manager that named no CA gets none.
+#
 # ── THE CONSOLE ACCOUNT ───────────────────────────────────────────────────
 #
 # `pulzr` (and `parkeze`, its ParkezeOS name), no password: sshd_config runs
@@ -98,6 +103,27 @@ principal() {
     eui="$(uci -q get pulzr.identity.gateway_eui 2>/dev/null | tr 'A-F' 'a-f')"
     printf '%s' "${eui}" | grep -qE '^[0-9a-f]{16}$' || return 1
     echo "${eui}"
+}
+
+# An ed25519 public key's base64: "ssh-ed25519" and 32 bytes, 68 characters.
+ED25519_BLOB='AAAAC3NzaC1lZDI1NTE5AAAAI[A-Za-z0-9+/]{43}'
+
+# Whether an adoption named a manager, whose CAs then replace the image's.
+managed() { [ -n "$(uci -q get pulzr.manager.url 2>/dev/null)" ]; }
+
+# The manager's CA lines, one per key it named, if any are usable.
+manager_ca_lines() {
+    local blob out=""
+    for blob in $(uci -q get pulzr.manager.ssh_ca 2>/dev/null); do
+        if ! printf '%s' "${blob}" | grep -qxE "${ED25519_BLOB}"; then
+            err "pulzr.manager.ssh_ca: not an ed25519 key; skipped"
+            continue
+        fi
+        out="${out}${out:+
+}ssh-ed25519 ${blob}"
+    done
+    [ -n "${out}" ] || return 1
+    echo "${out}"
 }
 
 # The CA line, if the image carries a usable one.
@@ -180,7 +206,11 @@ setup() {
     fi
 
     local line eui
-    line="$(ca_line)" || line=""
+    if managed; then
+        line="$(manager_ca_lines)" || line=""
+    else
+        line="$(ca_line)" || line=""
+    fi
     eui="$(principal)" || eui=""
     if [ -n "${line}" ] && [ -n "${eui}" ]; then
         put "${CA}" 0644 "${line}"
@@ -190,7 +220,13 @@ setup() {
         put "${CA_CONF}" 0644 "TrustedUserCAKeys ${CA}
 AuthorizedPrincipalsFile ${PRINCIPALS}/%u"
     else
-        [ -n "${line}" ] || log "this image carries no SSH CA; certificates are not accepted"
+        if [ -z "${line}" ]; then
+            if managed; then
+                log "the manager named no SSH CA; certificates are not accepted"
+            else
+                log "this image carries no SSH CA; certificates are not accepted"
+            fi
+        fi
         [ -n "${eui}" ] || err "no valid gateway EUI; certificates are not accepted"
         drop "${CA_CONF}"
         drop "${PRINCIPALS}/root"

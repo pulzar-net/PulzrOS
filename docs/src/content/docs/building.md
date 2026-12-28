@@ -52,7 +52,7 @@ Three public keys decide what an image trusts. None is secret.
 
 ## Adopting into your own cloud
 
-By default a gateway adopts into Pulzr Cloud at `https://app.pulzr.net`. To use your own, set `PULZR_NET_URL` and `PULZR_MQTT_HOST` in `boards/common/board.conf` to a server that implements the gateway API under `/api/v1/gateway-ops/`: claim registration and polling, adoption, reporting and WireGuard enrolment. [One-touch provisioning](/PulzrOS/provisioning.html) walks the protocol.
+By default a gateway adopts into Pulzr Cloud at `https://app.pulzr.net`. To use your own, set `PULZR_NET_URL` and `PULZR_MQTT_HOST` in `boards/common/board.conf` to a server that implements the gateway API under `/api/v1/gateway-ops/`: claim registration and polling, adoption, reporting and WireGuard enrolment. [One-touch provisioning](/PulzrOS/provisioning.html) walks the protocol. A manager can also take over a gateway built from Pulzr's image: an adoption bundle that names one replaces the image's URL, SSH CA and fleet keys ([The manager a bundle names](/PulzrOS/provisioning.html#the-manager-a-bundle-names)).
 
 ## Repository layout
 

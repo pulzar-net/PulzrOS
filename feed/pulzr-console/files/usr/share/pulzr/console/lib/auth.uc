@@ -363,8 +363,11 @@ backhaulUp = function() {
     return system('/usr/sbin/pulzr-backhaul-check >/dev/null 2>&1') == 0;
 };
 
-// The platform's base URL, from board.conf — the one place a host is named.
+// The platform's base URL: the manager an adoption named (pulzr-adopt), else
+// board.conf's, the one place the image names a host.
 platformUrl = function() {
+    const named = cursor().get('pulzr', 'manager', 'url');
+    if (type(named) == 'string' && length(named)) return named;
     const conf = readfile('/etc/pulzr/board.conf') ?? '';
     const m = match(conf, /PULZR_NET_URL='([^']*)'/);
     return (m && length(m[1])) ? m[1] : 'https://app.pulzr.net';

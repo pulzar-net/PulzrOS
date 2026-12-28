@@ -121,8 +121,10 @@ let hostOf = (url) => {
 };
 
 // The registrable domain of each Pulzr endpoint, as 25-pulzr-lan works
-// it out for the pulzr_dst set.
-let pulzrDomains = () => uniq(filter(map([hostOf(board('PULZR_NET_URL')), board('PULZR_MQTT_HOST')], (h) => {
+// it out for the pulzr_dst set: the image's, and the manager and broker
+// adoption named (pulzr-adopt), which may be another operator's.
+let pulzrDomains = () => uniq(filter(map([hostOf(board('PULZR_NET_URL')), board('PULZR_MQTT_HOST'),
+        hostOf(cursor.get('pulzr', 'manager', 'url')), cursor.get('pulzr', 'mqtt', 'host')], (h) => {
     let parts = split(lc(h ?? ''), '.');
     return length(parts) >= 2 ? join('.', slice(parts, -2)) : null;
 }), (d) => d));

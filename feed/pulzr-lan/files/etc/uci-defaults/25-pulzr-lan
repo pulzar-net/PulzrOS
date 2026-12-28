@@ -65,10 +65,11 @@
 
 # The registrable domain of each Pulzr endpoint, and dnsmasq matches a domain's
 # subdomains too. The image's own endpoints and the broker the gateway was
-# actually given: an adopted gateway keeps the host adoption handed it, which
-# may differ from the image's default.
+# actually given, and the manager it was given (pulzr-adopt): an adopted
+# gateway keeps the hosts adoption handed it, which may differ from the
+# image's default.
 domains=""
-for host in "${PULZR_NET_URL}" "${PULZR_MQTT_HOST}" "$(uci -q get pulzr.mqtt.host)"; do
+for host in "${PULZR_NET_URL}" "${PULZR_MQTT_HOST}" "$(uci -q get pulzr.mqtt.host)" "$(uci -q get pulzr.manager.url)"; do
 	[ -n "${host}" ] || continue
 	host="${host#*://}"; host="${host%%/*}"; host="${host%%:*}"
 	domain="$(echo "${host}" | awk -F. 'NF >= 2 { print $(NF-1) "." $NF }')"

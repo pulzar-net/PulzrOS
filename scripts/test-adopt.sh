@@ -1,0 +1,334 @@
+#!/usr/bin/env bash
+#
+# Run pulzr-adopt's bundle install and pulzr-fleet-keys against a sandbox.
+#
+#   scripts/test-adopt.sh
+#
+# An adoption bundle may name the manager the gateway answers to from then
+# on: its URL, the SSH user CAs and fleet keys root trusts, and the CA its
+# console certificate must come from. What gets written decides who has root
+# on the gateway, so: that a bundle with no manager changes nothing (Pulzr
+# Cloud's, every gateway today), that a manager replaces the image's keys
+# rather than adding to them, that one bad field refuses the whole adoption,
+# and that the manager's URL is where the gateway calls afterwards. With uci,
+# jsonfilter, curl and logger stubbed; openssl is the host's.
+
+set -uo pipefail
+
+ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+ADOPT="${ROOT_DIR}/feed/pulzr-adopt/files/usr/sbin/pulzr-adopt"
+FLEET_KEYS="${ROOT_DIR}/feed/pulzr-base/files/usr/sbin/pulzr-fleet-keys"
+SHIPPED_CA="${ROOT_DIR}/boards/common/ssh/pulzr_user_ca.pub"
+SHIPPED_FLEET="${ROOT_DIR}/boards/common/ssh/fleet/pulzr-fleet.pub"
+
+command -v python3 >/dev/null 2>&1 || { echo "python3 is required" >&2; exit 2; }
+command -v openssl >/dev/null 2>&1 || { echo "openssl is required" >&2; exit 2; }
+
+SANDBOX="$(mktemp -d)"
+trap 'rm -rf "${SANDBOX}"' EXIT
+STUBS="${SANDBOX}/bin"
+mkdir -p "${STUBS}"
+export SANDBOX UCI_DB="${SANDBOX}/uci.db"
+
+# ── stubs ───────────────────────────────────────────────────────────────────
+
+# key=value lines; a list is its values, space-separated, as `uci get` prints.
+cat > "${STUBS}/uci" <<'EOF'
+#!/usr/bin/env python3
+import os, re, sys
+db_path = os.environ['UCI_DB']
+args = [a for a in sys.argv[1:] if a != '-q']
+db = {}
+if os.path.exists(db_path):
+    for line in open(db_path):
+        k, _, v = line.rstrip('\n').partition('=')
+        db[k] = v
+def value(v):
+    v = v.strip()
+    return v[1:-1] if len(v) >= 2 and v[0] == v[-1] == "'" else v
+def run(cmd, rest):
+    if cmd == 'get':
+        if rest[0] not in db: sys.exit(1)
+        print(db[rest[0]])
+    elif cmd == 'set':
+        k, _, v = rest[0].partition('='); db[k] = value(v)
+    elif cmd == 'add_list':
+        k, _, v = rest[0].partition('='); db[k] = (db.get(k, '') + ' ' + value(v)).strip()
+    elif cmd == 'delete':
+        for k in [k for k in db if k == rest[0] or k.startswith(rest[0] + '.')]: del db[k]
+    elif cmd == 'commit':
+        pass
+    else:
+        sys.exit(1)
+if args[0] == 'batch':
+    for line in sys.stdin:
+        parts = line.strip().split(None, 1)
+        if parts: run(parts[0], parts[1:])
+else:
+    run(args[0], args[1:])
+with open(db_path, 'w') as f:
+    for k, v in db.items(): f.write(f'{k}={v}\n')
+EOF
+
+# jsonfilter -e '@.a.b' or '@.a.b[*]', from stdin or -i.
+cat > "${STUBS}/jsonfilter" <<'EOF'
+#!/usr/bin/env python3
+import json, sys
+args = sys.argv[1:]
+expr = args[args.index('-e') + 1]
+src = open(args[args.index('-i') + 1]) if '-i' in args else sys.stdin
+each = expr.endswith('[*]')
+path = expr[2:-3] if each else expr[2:]
+try:
+    value = json.load(src)
+    for part in filter(None, path.split('.')):
+        value = value[part]
+except Exception:
+    sys.exit(1)
+def show(v):
+    if isinstance(v, bool): print('true' if v else 'false')
+    elif isinstance(v, (dict, list)): print(json.dumps(v))
+    elif v is not None: print(v)
+if each:
+    if not isinstance(value, list): sys.exit(1)
+    for v in value: show(v)
+else:
+    if value is None: sys.exit(1)
+    show(value)
+EOF
+
+# The URL and body of each request; the answer is ${CURL_ANSWER}.
+cat > "${STUBS}/curl" <<'EOF'
+#!/bin/sh
+for a in "$@"; do case "${a}" in http*) echo "${a}" >> "${SANDBOX}/curl.log" ;; esac; done
+cat "${CURL_ANSWER}"
+EOF
+
+cat > "${STUBS}/logger" <<'EOF'
+#!/bin/sh
+echo "$*" >> "${SANDBOX}/log"
+EOF
+
+for cmd in pulzr-ssh-setup pulzr-fleet-keys; do
+    printf '#!/bin/sh\necho %s >> "${SANDBOX}/calls"\n' "${cmd}" > "${STUBS}/${cmd}"
+done
+
+chmod +x "${STUBS}"/*
+export PATH="${STUBS}:${PATH}"
+
+BOARD="${SANDBOX}/board.conf"
+cat > "${BOARD}" <<'EOF'
+PULZR_NET_URL='https://app.pulzr.net'
+BOARD_ID='rpi4'
+PULZR_VERSION='0.0.0'
+EOF
+export PULZR_BOARD_CONF="${BOARD}" PULZR_STATE_DIR="${SANDBOX}/state"
+
+# ── keys ────────────────────────────────────────────────────────────────────
+
+# An OpenSSH public key line of a type, with made-up key bytes.
+key() {
+    python3 - "$1" "$2" <<'PY'
+import base64, struct, sys
+kind, fill = sys.argv[1], sys.argv[2].encode()
+s = lambda b: struct.pack('>I', len(b)) + b
+if kind == 'ssh-ed25519':
+    blob = s(b'ssh-ed25519') + s(fill * 32)
+elif kind == 'ssh-rsa':
+    blob = s(b'ssh-rsa') + s(b'\x01\x00\x01') + s(b'\x00' + fill * 256)
+elif kind == 'ecdsa-sha2-nistp256':
+    blob = s(b'ecdsa-sha2-nistp256') + s(b'nistp256') + s(b'\x04' + fill * 64)
+else:
+    blob = s(kind.encode()) + s(fill * 32)
+print(kind, base64.b64encode(blob).decode(), 'comment@somewhere')
+PY
+}
+blob() { echo "$1" | awk '{ print $2 }'; }
+
+CA1="$(key ssh-ed25519 a)"
+CA2="$(key ssh-ed25519 b)"
+FLEET_ED="$(key ssh-ed25519 c)"
+FLEET_RSA="$(key ssh-rsa d)"
+FLEET_P256="$(key ecdsa-sha2-nistp256 e)"
+openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 30 \
+    -keyout "${SANDBOX}/ca.key" -out "${SANDBOX}/ca.pem" -subj /CN=console-ca 2>/dev/null
+CONSOLE_CA="$(openssl x509 -in "${SANDBOX}/ca.pem" -outform DER | openssl base64 -A)"
+RECOVERY="$(key ssh-ed25519 r | awk '{ print $2 }')"
+
+# ── helpers ─────────────────────────────────────────────────────────────────
+
+pass=0 fail=0
+check() {
+    local what="$1"; shift
+    if "$@" >/dev/null 2>&1; then pass=$((pass + 1)); else echo "FAIL: ${what}"; fail=1; fi
+}
+not() { ! "$@"; }
+get() { "${STUBS}/uci" -q get "$1"; }
+is() { [ "$(get "$1")" = "$2" ]; }
+unset_() { not get "$1"; }
+called() { grep -qx "$1" "${SANDBOX}/calls"; }
+
+fresh() {
+    rm -rf "${SANDBOX}/state" "${SANDBOX}/calls" "${SANDBOX}/log" "${SANDBOX}/curl.log"
+    mkdir -p "${SANDBOX}/state"
+    printf '%s\n' 'pulzr.identity.gateway_eui=0016c001f1500abc' 'pulzr.adoption.state=unadopted' > "${UCI_DB}"
+}
+
+# bundle <manager JSON or nothing> [recovery key]: an adoption bundle for
+# this gateway.
+bundle() {
+    python3 - "${1:-}" "${2-${RECOVERY}}" > "${SANDBOX}/bundle.json" <<'PY'
+import json, sys
+b = {'eui': '0016c001f1500abc', 'org': 'org-1',
+     'mqtt': {'username': 'gw', 'password': 'pw', 'host': 'mqtt.example.net', 'topicPrefix': 'gw/x'}}
+if sys.argv[2]:
+    b['recoveryPublicKey'] = sys.argv[2]
+if sys.argv[1]:
+    b['manager'] = json.loads(sys.argv[1])
+print(json.dumps(b))
+PY
+}
+apply() { sh "${ADOPT}" --from-bundle "${SANDBOX}/bundle.json" > "${SANDBOX}/out" 2>&1; }
+
+manager() {
+    python3 - "$@" <<'PY'
+import json, sys
+m = {}
+for arg in sys.argv[1:]:
+    k, _, v = arg.partition('=')
+    m[k] = json.loads(v) if v[:1] in '[{"' else v
+print(json.dumps(m))
+PY
+}
+
+# ── a bundle with no manager: Pulzr Cloud's, every gateway today ────────────
+
+fresh
+bundle
+check "adopts" apply
+check "adopted" is pulzr.adoption.state adopted
+check "no manager is written" unset_ pulzr.manager.url
+check "no CA is written" unset_ pulzr.manager.ssh_ca
+check "what root trusts is not recomposed" [ ! -e "${SANDBOX}/calls" ]
+
+# ── a bundle that names a manager ───────────────────────────────────────────
+
+fresh
+bundle "$(manager url=https://manager.dealer.example/ \
+    "sshUserCAs=[\"${CA1}\", \"${CA2}\"]" \
+    "fleetKeys=[\"${FLEET_ED}\", \"${FLEET_RSA}\", \"${FLEET_P256}\"]" \
+    "consoleCa=\"${CONSOLE_CA}\"")"
+check "adopts" apply
+check "adopted" is pulzr.adoption.state adopted
+check "the URL, without its trailing slash" is pulzr.manager.url https://manager.dealer.example
+check "both CAs, as their base64" is pulzr.manager.ssh_ca "$(blob "${CA1}") $(blob "${CA2}")"
+check "every fleet key, as its base64" is pulzr.manager.fleet_key "$(blob "${FLEET_ED}") $(blob "${FLEET_RSA}") $(blob "${FLEET_P256}")"
+check "the console CA" is pulzr.manager.console_ca "${CONSOLE_CA}"
+check "the manager's recovery key" [ "$(cat "${SANDBOX}/state/recovery.pub")" = "${RECOVERY}" ]
+check "authorized_keys is recomposed now" called pulzr-fleet-keys
+check "sshd's CA is rewritten now" called pulzr-ssh-setup
+
+# The next adoption call goes to the manager, not the image's URL.
+sh "${ADOPT}" --release >/dev/null 2>&1
+check "release keeps the manager" is pulzr.manager.url https://manager.dealer.example
+bundle
+cp "${SANDBOX}/bundle.json" "${SANDBOX}/answer.json"
+CURL_ANSWER="${SANDBOX}/answer.json" sh "${ADOPT}" ABCD-EFGH >/dev/null 2>&1
+check "adoption asks the manager" grep -qx "https://manager.dealer.example/api/v1/gateway-ops/adopt" "${SANDBOX}/curl.log"
+check "and not Pulzr Cloud" not grep -q "app.pulzr.net" "${SANDBOX}/curl.log"
+check "a re-adoption with no manager keeps it" is pulzr.manager.url https://manager.dealer.example
+check "and its CAs" is pulzr.manager.ssh_ca "$(blob "${CA1}") $(blob "${CA2}")"
+
+# A new manager replaces the old one whole: no CA of the last survives.
+bundle "$(manager url=https://other.example:8443/base "sshUserCAs=[\"${CA2}\"]")"
+sh "${ADOPT}" --release >/dev/null 2>&1
+check "adopts into another manager" apply
+check "its URL" is pulzr.manager.url https://other.example:8443/base
+check "only its CA" is pulzr.manager.ssh_ca "$(blob "${CA2}")"
+check "no fleet key left from the last" unset_ pulzr.manager.fleet_key
+check "no console CA left from the last" unset_ pulzr.manager.console_ca
+
+# Named and empty: none, never the image's.
+fresh
+bundle "$(manager url=https://manager.dealer.example "sshUserCAs=[]")"
+check "a manager with no keys adopts" apply
+check "with no CA" unset_ pulzr.manager.ssh_ca
+check "and no fleet key" unset_ pulzr.manager.fleet_key
+check "and is still the manager" is pulzr.manager.url https://manager.dealer.example
+
+# ── one bad field refuses the adoption ──────────────────────────────────────
+
+refused() {
+    local what="$1"
+    fresh
+    bundle "$2" "${3-${RECOVERY}}"
+    check "${what}: refused" not apply
+    check "${what}: says why" grep -q "Refusing to adopt" "${SANDBOX}/out"
+    check "${what}: left unadopted" is pulzr.adoption.state unadopted
+    check "${what}: no manager written" unset_ pulzr.manager.url
+    check "${what}: no broker login written" unset_ pulzr.mqtt.username
+    check "${what}: local sign-in left on" unset_ pulzr.console.local_login
+}
+
+refused "no URL" "$(manager "sshUserCAs=[\"${CA1}\"]")"
+refused "an http:// URL" "$(manager url=http://manager.dealer.example)"
+refused "a URL with a quote" "$(manager "url=https://manager.dealer.example/'x")"
+refused "a URL with a space" "$(manager "url=https://manager.dealer.example/ x")"
+refused "an RSA CA" "$(manager url=https://m.example "sshUserCAs=[\"${FLEET_RSA}\"]")"
+refused "a CA with a short key" "$(manager url=https://m.example "sshUserCAs=[\"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIA\"]")"
+refused "a CA whose type and key disagree" "$(manager url=https://m.example "sshUserCAs=[\"ssh-ed25519 $(blob "${FLEET_P256}")\"]")"
+refused "a fleet key of another type" "$(manager url=https://m.example "fleetKeys=[\"$(key ssh-dss f)\"]")"
+refused "a fleet key that is the CA" "$(manager url=https://m.example "sshUserCAs=[\"${CA1}\"]" "fleetKeys=[\"${CA1}\"]")"
+refused "a console CA that is not a certificate" "$(manager url=https://m.example "consoleCa=\"bm90IGEgY2VydA==\"")"
+
+# The image's recovery key is Pulzr's: kept, it would sign this gateway's
+# console sign-ins for Pulzr. An image whose key is on disk still refuses.
+fresh
+echo "image recovery key" > "${SANDBOX}/state/recovery.pub"
+bundle "$(manager url=https://m.example)" ""
+check "a manager with no recovery key: refused" not apply
+check "says why" grep -q "named no recovery key" "${SANDBOX}/out"
+check "no manager written" unset_ pulzr.manager.url
+check "left unadopted" is pulzr.adoption.state unadopted
+check "the image's key is not replaced by nothing" [ "$(cat "${SANDBOX}/state/recovery.pub")" = "image recovery key" ]
+bundle "" ""
+check "no manager and no recovery key, with the image's: adopts as before" apply
+
+# ── pulzr-fleet-keys ────────────────────────────────────────────────────────
+
+ROOT="${SANDBOX}/root"
+compose() { PULZR_ROOT="${ROOT}" sh "${FLEET_KEYS}"; }
+authorized() { cat "${ROOT}/root/.ssh/authorized_keys" 2>/dev/null; }
+rm -rf "${ROOT}"
+mkdir -p "${ROOT}/usr/share/pulzr" "${ROOT}/etc/pulzr"
+cp "${SHIPPED_FLEET}" "${ROOT}/usr/share/pulzr/fleet-keys"
+printf '%s\n' 'pulzr.identity.gateway_eui=0016c001f1500abc' > "${UCI_DB}"
+
+check "no manager: runs" compose
+check "no manager: the image's fleet key" [ "$(authorized)" = "$(grep -hE '^(ssh-|ecdsa-)' "${SHIPPED_FLEET}")" ]
+check "and dropbear's copy" cmp -s "${ROOT}/etc/dropbear/authorized_keys" "${ROOT}/root/.ssh/authorized_keys"
+
+"${STUBS}/uci" set pulzr.manager.url=https://manager.dealer.example
+"${STUBS}/uci" add_list pulzr.manager.fleet_key="$(blob "${FLEET_ED}")"
+"${STUBS}/uci" add_list pulzr.manager.fleet_key="$(blob "${FLEET_RSA}")"
+"${STUBS}/uci" add_list pulzr.manager.fleet_key="$(blob "${FLEET_P256}")"
+check "a manager: runs" compose
+check "a manager: its ed25519 key" grep -qx "ssh-ed25519 $(blob "${FLEET_ED}")" "${ROOT}/root/.ssh/authorized_keys"
+check "its RSA key" grep -qx "ssh-rsa $(blob "${FLEET_RSA}")" "${ROOT}/root/.ssh/authorized_keys"
+check "its P-256 key" grep -qx "ecdsa-sha2-nistp256 $(blob "${FLEET_P256}")" "${ROOT}/root/.ssh/authorized_keys"
+check "and not the image's" not grep -qF "$(awk '{ print $2 }' "${SHIPPED_FLEET}")" "${ROOT}/root/.ssh/authorized_keys"
+check "three keys" [ "$(authorized | wc -l | tr -d ' ')" = 3 ]
+
+"${STUBS}/uci" delete pulzr.manager.fleet_key
+check "a manager that named none: runs" compose
+check "a manager that named none: no authorized_keys" [ ! -e "${ROOT}/root/.ssh/authorized_keys" ]
+check "and not dropbear's either" [ ! -e "${ROOT}/etc/dropbear/authorized_keys" ]
+
+# A development image's site keys still go in beside the manager's.
+echo "PULZR_DEV=1" > "${SANDBOX}/dev.conf"
+echo "${FLEET_ED}" > "${ROOT}/etc/pulzr/site-keys"
+check "a development image: runs" env PULZR_BOARD_CONF="${SANDBOX}/dev.conf" PULZR_ROOT="${ROOT}" sh "${FLEET_KEYS}"
+check "a development image: its site key" grep -qF "$(blob "${FLEET_ED}")" "${ROOT}/root/.ssh/authorized_keys"
+
+echo "${pass} passed"
+exit "${fail}"

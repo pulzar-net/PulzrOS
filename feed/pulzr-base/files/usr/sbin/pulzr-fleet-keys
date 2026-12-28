@@ -30,16 +30,22 @@
 # A key in neither file is not in authorized_keys after a reboot. That is the
 # point: revoking fleet access has to be possible, and "it is still in a file
 # somebody edited once" is not a revocation.
+#
+# A gateway adopted into a manager that named itself (pulzr-adopt) takes that
+# manager's fleet keys, pulzr.manager.fleet_key, in place of the image's:
+# the image's are Pulzr's, and root on a box another operator adopted is that
+# operator's. A manager that named none gets none.
 
 set -eu
 
-FLEET=/usr/share/pulzr/fleet-keys
-SITE=/etc/pulzr/site-keys
-OUT=/etc/dropbear/authorized_keys
+# Under PULZR_ROOT so scripts/test-adopt.sh can run this against a sandbox.
+FLEET="${PULZR_ROOT:-}/usr/share/pulzr/fleet-keys"
+SITE="${PULZR_ROOT:-}/etc/pulzr/site-keys"
+OUT="${PULZR_ROOT:-}/etc/dropbear/authorized_keys"
 # sshd reads $HOME/.ssh. OpenWrt's dropbear, which images before the switch to
 # OpenSSH ran, reads /etc/dropbear/authorized_keys; still written, so a
 # rollback to one of those images keeps the same keys.
-HOME_OUT=/root/.ssh/authorized_keys
+HOME_OUT="${PULZR_ROOT:-}/root/.ssh/authorized_keys"
 
 valid() { grep -hE '^(ssh-(rsa|ed25519)|ecdsa-sha2-)' "$1" 2>/dev/null || true; }
 
@@ -52,7 +58,28 @@ if [ "${PULZR_DEV:-0}" != 1 ] && [ -e "${SITE}" ]; then
     logger -t pulzr -p daemon.notice "site SSH keys removed: production builds take Pulzr's only"
 fi
 
-composed="$( { [ -f "${FLEET}" ] && valid "${FLEET}"
+# pulzr-adopt stores the base64 alone, as uci lists split on spaces; the
+# type is the one its first bytes name.
+manager_keys() {
+    local blob
+    for blob in $(uci -q get pulzr.manager.fleet_key 2>/dev/null || true); do
+        case "${blob}" in
+            AAAAC3NzaC1lZDI1NTE5*) echo "ssh-ed25519 ${blob}" ;;
+            AAAAB3NzaC1yc2E*) echo "ssh-rsa ${blob}" ;;
+            AAAAE2VjZHNhLXNoYTItbmlzdHAyNTY*) echo "ecdsa-sha2-nistp256 ${blob}" ;;
+        esac
+    done
+}
+
+if [ -n "$(uci -q get pulzr.manager.url 2>/dev/null || true)" ]; then
+    fleet_keys() { manager_keys; }
+else
+    fleet_keys() { [ -f "${FLEET}" ] && valid "${FLEET}"; }
+fi
+
+# `|| true`: under set -e a function returning 1 ends the substitution, and
+# the site keys with it.
+composed="$( { fleet_keys || true
                [ -f "${SITE}" ] && valid "${SITE}"; } | sort -u)"
 
 if [ -z "${composed}" ]; then
@@ -63,8 +90,8 @@ if [ -z "${composed}" ]; then
     exit 0
 fi
 
-mkdir -p /etc/dropbear /root/.ssh
-chmod 0700 /etc/dropbear /root/.ssh
+mkdir -p "${OUT%/*}" "${HOME_OUT%/*}"
+chmod 0700 "${OUT%/*}" "${HOME_OUT%/*}"
 
 # Written only when it differs, so a read-mostly boot does not rewrite flash.
 if [ "$(cat "${OUT}" 2>/dev/null || true)" != "${composed}" ]; then
