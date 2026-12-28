@@ -208,7 +208,8 @@ check() {
 #               goes there (pulzr.manager.url)
 #   sshUserCAs  ssh-ed25519 lines; root takes certificates from these and no
 #               other CA (pulzr.manager.ssh_ca, pulzr-ssh-setup)
-#   fleetKeys   ssh-ed25519, ssh-rsa or ecdsa-sha2-nistp256 lines; root's
+#   fleetKeys   ssh-ed25519, ssh-rsa (3072 bits or more) or
+#               ecdsa-sha2-nistp256 lines; root's
 #               authorized_keys (pulzr.manager.fleet_key, pulzr-fleet-keys)
 #   consoleCa   base64 DER, optional; the console takes a signed certificate
 #               only if this CA issued it (pulzr.manager.console_ca,
@@ -232,7 +233,8 @@ check() {
 
 # An ed25519 public key's base64: "ssh-ed25519" and 32 bytes, 68 characters.
 ED25519_BLOB='AAAAC3NzaC1lZDI1NTE5AAAAI[A-Za-z0-9+/]{43}'
-# Without a length: musl's regcomp refuses a count over 255.
+# Without a length: musl's regcomp refuses a count over 255. 544 characters is
+# 3072 bits, net-api's floor for an RSA key.
 RSA_BLOB='AAAAB3NzaC1yc2E[A-Za-z0-9+/]+={0,2}'
 P256_BLOB='AAAAE2VjZHNhLXNoYTItbmlzdHAyNTYAAAAIbmlzdHAyNTYAAABB[A-Za-z0-9+/]{87}='
 MANAGER_URL='https://[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?(:[0-9]{1,5})?(/[A-Za-z0-9._~/-]*)?'
@@ -248,7 +250,7 @@ key_blob() {
         [ "${type}" = "${t}" ] || continue
         case "${t}" in
             ssh-ed25519) printf '%s' "${blob}" | grep -qxE "${ED25519_BLOB}" ;;
-            ssh-rsa) printf '%s' "${blob}" | grep -qxE "${RSA_BLOB}" && [ "${#blob}" -ge 372 ] ;;
+            ssh-rsa) printf '%s' "${blob}" | grep -qxE "${RSA_BLOB}" && [ "${#blob}" -ge 544 ] ;;
             ecdsa-sha2-nistp256) printf '%s' "${blob}" | grep -qxE "${P256_BLOB}" ;;
             *) false ;;
         esac && { echo "${blob}"; return 0; }
@@ -257,7 +259,7 @@ key_blob() {
 }
 
 # manager_uci <bundle>: the uci lines for the bundle's manager, nothing when
-# it names none. Fails, printing why, when it names one badly.
+# it names none. Fails, with why on stderr, when it names one badly.
 manager_uci() {
     local response="$1" url line blob cas="" ca console
     [ -n "$(echo "${response}" | jsonfilter -e '@.manager' 2>/dev/null)" ] || return 0
@@ -265,7 +267,7 @@ manager_uci() {
     url="$(echo "${response}" | jsonfilter -e '@.manager.url' 2>/dev/null)"
     url="${url%/}"
     printf '%s' "${url}" | grep -qxE "${MANAGER_URL}" \
-        || { echo "the manager's URL is not an https:// URL"; return 1; }
+        || { echo "the manager's URL is not an https:// URL" >&2; return 1; }
     echo "set pulzr.manager=manager"
     echo "set pulzr.manager.url='${url}'"
 
@@ -273,7 +275,7 @@ manager_uci() {
     while IFS= read -r line; do
         [ -n "${line}" ] || continue
         blob="$(key_blob "${line}" ssh-ed25519)" \
-            || { echo "an SSH user CA from the manager is not one ssh-ed25519 key"; return 1; }
+            || { echo "an SSH user CA from the manager is not one ssh-ed25519 key" >&2; return 1; }
         cas="${cas} ${blob}"
         echo "add_list pulzr.manager.ssh_ca='${blob}'"
     done <<EOF
@@ -283,10 +285,10 @@ EOF
     while IFS= read -r line; do
         [ -n "${line}" ] || continue
         blob="$(key_blob "${line}" ssh-ed25519 ssh-rsa ecdsa-sha2-nistp256)" \
-            || { echo "a fleet key from the manager is not an ssh-ed25519, ssh-rsa or ecdsa-sha2-nistp256 key"; return 1; }
+            || { echo "a fleet key from the manager is not an ssh-ed25519, ssh-rsa or ecdsa-sha2-nistp256 key" >&2; return 1; }
         # As build.sh refuses it: a CA in authorized_keys is every gateway.
         for ca in ${cas}; do
-            [ "${ca}" != "${blob}" ] || { echo "a fleet key from the manager is its SSH CA"; return 1; }
+            [ "${ca}" != "${blob}" ] || { echo "a fleet key from the manager is its SSH CA" >&2; return 1; }
         done
         echo "add_list pulzr.manager.fleet_key='${blob}'"
     done <<EOF
@@ -298,7 +300,7 @@ EOF
         printf '%s' "${console}" | grep -qxE '[A-Za-z0-9+/]+={0,2}' \
             && printf '%s' "${console}" | openssl base64 -d -A 2>/dev/null \
                 | openssl x509 -inform DER -noout 2>/dev/null \
-            || { echo "the manager's console CA is not a base64 DER certificate"; return 1; }
+            || { echo "the manager's console CA is not a base64 DER certificate" >&2; return 1; }
         echo "set pulzr.manager.console_ca='${console}'"
     fi
 }
@@ -328,10 +330,17 @@ install_bundle() {
 
     # Before anything is written: a manager this gateway cannot take is no
     # adoption at all.
-    manager="$(manager_uci "${response}")" || {
+    # The uci lines to a file and the reason alone to the message.
+    local why lines
+    lines="$(mktemp)" || die "Could not stage the adoption."
+    if why="$(manager_uci "${response}" 2>&1 >"${lines}")"; then
+        manager="$(cat "${lines}")"
+        rm -f "${lines}"
+    else
+        rm -f "${lines}"
         uci -q set pulzr.adoption.state='unadopted'; uci commit pulzr
-        die "Refusing to adopt: ${manager}. Local sign-in is left enabled."
-    }
+        die "Refusing to adopt: ${why}. Local sign-in is left enabled."
+    fi
     # The image's recovery key is the image's manager's: kept, it would sign
     # console sign-ins and recovery for a gateway another manager adopted.
     if [ -n "${manager}" ] && [ -z "${recovery}" ]; then
@@ -366,6 +375,9 @@ EOF
     if [ -n "${manager}" ]; then
         pulzr-fleet-keys >/dev/null 2>&1 || logger -t adopt "could not compose authorized_keys"
         pulzr-ssh-setup >/dev/null 2>&1 || logger -t adopt "could not apply the manager's SSH CA"
+        # The LAN's pulzr_dst names, which otherwise learn the manager only at
+        # the next upgrade.
+        . "${PULZR_SHARE_DIR:-/usr/share/pulzr}/pulzr-dst.sh" && pulzr_dst_refresh
         logger -t adopt "manager is $(uci -q get pulzr.manager.url)"
     fi
 

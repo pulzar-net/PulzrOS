@@ -87,8 +87,8 @@ An image answers to one manager, Pulzr Cloud unless it was built otherwise
 (`PULZR_NET_URL`), and trusts that manager's keys: the SSH user CA, the fleet
 keys in root's `authorized_keys`, and any console certificate it is handed.
 A gateway flashed from a public image and adopted into another operator's
-manager would still open to Pulzr's certificates, so a bundle, online or
-offline, may name its own:
+manager would still open to Pulzr's certificates, so a bundle may name its
+own:
 
 ```json
 "manager": {
@@ -103,13 +103,20 @@ offline, may name its own:
 |---|---|---|---|
 | `url` | required, `https://` | `pulzr.manager.url` | `PULZR_NET_URL`: every call to the manager, the console's links, the backhaul probe, the LAN's `pulzr_dst` names |
 | `sshUserCAs` | `ssh-ed25519` lines | `pulzr.manager.ssh_ca` | the image's CA (`pulzr-ssh-setup`) |
-| `fleetKeys` | `ssh-ed25519`, `ssh-rsa` (2048 bits or more) or `ecdsa-sha2-nistp256` lines | `pulzr.manager.fleet_key` | the image's fleet keys (`pulzr-fleet-keys`) |
+| `fleetKeys` | `ssh-ed25519`, `ssh-rsa` (3072 bits or more) or `ecdsa-sha2-nistp256` lines | `pulzr.manager.fleet_key` | the image's fleet keys (`pulzr-fleet-keys`) |
 | `consoleCa` | optional | `pulzr.manager.console_ca` | nothing: a console certificate is installed only if this CA issued it |
 
 A missing or empty list is none, not the image's. A bad field refuses the
 whole adoption, and nothing is written. Both take effect at once: adoption
 recomposes `authorized_keys` and rewrites sshd's CA, restarting it.
-`pulzr.edge.firmware_hosts`, unset, becomes `fw.<the manager's host>`.
+`pulzr.edge.firmware_hosts`, unset, becomes `fw.<the manager's host>`, and
+the LAN's `pulzr_dst` set takes the manager's domain.
+
+The bundle has to reach the gateway first. A gateway on a public image
+claims at the image's manager, and checks an offline bundle against the
+image's recovery key, both Pulzr's. So the first bundle that names another
+manager comes from Pulzr Cloud, or the gateway runs an image built with that
+manager's `PULZR_NET_URL` and keys.
 
 A bundle without `manager` leaves `pulzr.manager` as it is. Pulzr Cloud sends
 none, so its gateways behave as they always have; a gateway given a manager

@@ -123,6 +123,7 @@ BOARD_ID='rpi4'
 PULZR_VERSION='0.0.0'
 EOF
 export PULZR_BOARD_CONF="${BOARD}" PULZR_STATE_DIR="${SANDBOX}/state"
+export PULZR_SHARE_DIR="${ROOT_DIR}/feed/pulzr-base/files/usr/share/pulzr"
 
 # ── keys ────────────────────────────────────────────────────────────────────
 
@@ -135,7 +136,10 @@ s = lambda b: struct.pack('>I', len(b)) + b
 if kind == 'ssh-ed25519':
     blob = s(b'ssh-ed25519') + s(fill * 32)
 elif kind == 'ssh-rsa':
+    blob = s(b'ssh-rsa') + s(b'\x01\x00\x01') + s(b'\x00' + fill * 384)
+elif kind == 'ssh-rsa-2048':
     blob = s(b'ssh-rsa') + s(b'\x01\x00\x01') + s(b'\x00' + fill * 256)
+    kind = 'ssh-rsa'
 elif kind == 'ecdsa-sha2-nistp256':
     blob = s(b'ecdsa-sha2-nistp256') + s(b'nistp256') + s(b'\x04' + fill * 64)
 else:
@@ -264,6 +268,7 @@ refused() {
     bundle "$2" "${3-${RECOVERY}}"
     check "${what}: refused" not apply
     check "${what}: says why" grep -q "Refusing to adopt" "${SANDBOX}/out"
+    check "${what}: and only why" not grep -q "pulzr.manager" "${SANDBOX}/out"
     check "${what}: left unadopted" is pulzr.adoption.state unadopted
     check "${what}: no manager written" unset_ pulzr.manager.url
     check "${what}: no broker login written" unset_ pulzr.mqtt.username
@@ -277,6 +282,7 @@ refused "a URL with a space" "$(manager "url=https://manager.dealer.example/ x")
 refused "an RSA CA" "$(manager url=https://m.example "sshUserCAs=[\"${FLEET_RSA}\"]")"
 refused "a CA with a short key" "$(manager url=https://m.example "sshUserCAs=[\"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIA\"]")"
 refused "a CA whose type and key disagree" "$(manager url=https://m.example "sshUserCAs=[\"ssh-ed25519 $(blob "${FLEET_P256}")\"]")"
+refused "an RSA fleet key under 3072 bits" "$(manager url=https://m.example "fleetKeys=[\"$(key ssh-rsa-2048 d)\"]")"
 refused "a fleet key of another type" "$(manager url=https://m.example "fleetKeys=[\"$(key ssh-dss f)\"]")"
 refused "a fleet key that is the CA" "$(manager url=https://m.example "sshUserCAs=[\"${CA1}\"]" "fleetKeys=[\"${CA1}\"]")"
 refused "a console CA that is not a certificate" "$(manager url=https://m.example "consoleCa=\"bm90IGEgY2VydA==\"")"
@@ -293,6 +299,34 @@ check "left unadopted" is pulzr.adoption.state unadopted
 check "the image's key is not replaced by nothing" [ "$(cat "${SANDBOX}/state/recovery.pub")" = "image recovery key" ]
 bundle "" ""
 check "no manager and no recovery key, with the image's: adopts as before" apply
+
+# ── the LAN's pulzr_dst names ───────────────────────────────────────────────
+# Written by 25-pulzr-lan at first boot and by adoption when it names a
+# manager, from one list.
+
+fresh
+printf '%s\n' 'dhcp.pulzr_dst=ipset' 'dhcp.pulzr_dst.domain=pulzr.net' >> "${UCI_DB}"
+bundle "$(manager url=https://manager.dealer.example:8443 "sshUserCAs=[\"${CA1}\"]")"
+check "adopts" apply
+check "the set names the manager's domain beside Pulzr's" is dhcp.pulzr_dst.domain "pulzr.net example.net dealer.example"
+
+fresh
+printf '%s\n' 'dhcp.pulzr_dst=ipset' 'dhcp.pulzr_dst.domain=pulzr.net' >> "${UCI_DB}"
+bundle
+check "a bundle with no manager adopts" apply
+check "and leaves the set alone" is dhcp.pulzr_dst.domain pulzr.net
+
+fresh
+bundle "$(manager url=https://manager.dealer.example)"
+check "a gateway without the LAN add-on adopts" apply
+check "and gets no set" unset_ dhcp.pulzr_dst.domain
+
+domains() { sh -c '. "$1"; . "$2"; pulzr_dst_domains' sh "${BOARD}" "${PULZR_SHARE_DIR}/pulzr-dst.sh"; }
+fresh
+check "no manager: the image's" [ "$(domains)" = "pulzr.net" ]
+"${STUBS}/uci" set pulzr.mqtt.host=mqtt.example.net
+"${STUBS}/uci" set pulzr.manager.url=https://a.b.dealer.example/x
+check "the broker and the manager too, once each" [ "$(domains)" = "pulzr.net example.net dealer.example" ]
 
 # ── pulzr-fleet-keys ────────────────────────────────────────────────────────
 
