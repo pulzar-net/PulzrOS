@@ -165,9 +165,13 @@ setManager = function(req) {
         let given = type(req.manager) == 'string' ? trim(req.manager) : sprintf('%J', req.manager);
         if (!length(given)) return { error: 'Paste the manager settings.' };
         if (length(given) > 16384) return { error: 'That is too long to be a manager.' };
-        const path = '/tmp/.claim-manager-in';
-        if (!writeBundle(path, given))
+        // mktemp's, not a fixed name: two requests cannot share it, and a
+        // link made there first cannot send the write elsewhere.
+        const path = run('mktemp /tmp/.claim-manager.XXXXXX');
+        if (!path || !writeBundle(path, given)) {
+            if (path) run(sprintf('rm -f %s', path));
             return { error: 'Could not stage the manager.' };
+        }
         out = run(sprintf('/usr/sbin/pulzr-claim manager set %s 2>&1; echo "exit=$?"', path));
         run(sprintf('rm -f %s', path));
     }
