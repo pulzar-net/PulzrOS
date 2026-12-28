@@ -120,8 +120,9 @@ A card can carry a seed, `pulzr-seed.json` at the root of the boot partition:
 the manager the gateway is to trust and an adoption code to spend. On first
 boot an unadopted gateway applies it (`pulzr-seed`), adopts itself with the
 code as soon as it has a route out, and deletes the seed. A sysupgrade config
-archive can carry the same file as `/etc/pulzr/seed.json`. The format is in
-`pulzr-seed`'s header. A seed with anything wrong in it is refused whole, and
+archive can carry the same file as `/etc/pulzr/seed.json`, and a gateway
+already on PulzrOS takes one through its console (`POST /api/claim/seed`,
+signed in with its password). The format is in `pulzr-seed`'s header. A seed with anything wrong in it is refused whole, and
 an adopted gateway reads none.
 
 ## RAK WisGate and GL.iNet: from flash, not a card
