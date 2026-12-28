@@ -77,19 +77,19 @@ EOF
 # as the reason when it refuses.
 cat > "${STUBS}/pulzr-claim" <<'EOF'
 #!/bin/sh
+# redeem: what it was given, then ${REDEEM_RC}, adopted on 0.
+if [ "$1" = redeem ]; then
+    cat > "${SANDBOX}/redeem.json"
+    rc="${REDEEM_RC:-0}"
+    [ "${rc}" != 0 ] || uci set pulzr.adoption.state=adopted
+    exit "${rc}"
+fi
 [ "$1 $2 $3" = "manager set -" ] || exit 2
 cat > "${SANDBOX}/manager.json"
 echo x >> "${SANDBOX}/manager-sets"
 if [ -n "${CLAIM_REFUSE:-}" ]; then echo "${CLAIM_REFUSE}" >&2; exit 1; fi
 EOF
 
-# pulzr-adopt <code>: ${ADOPT_OUT} and failure when set, else adopted.
-cat > "${STUBS}/pulzr-adopt" <<'EOF'
-#!/bin/sh
-echo "$1" >> "${SANDBOX}/adopt-codes"
-if [ -n "${ADOPT_OUT:-}" ]; then echo "${ADOPT_OUT}" >&2; exit 1; fi
-uci set pulzr.adoption.state=adopted
-EOF
 
 chmod +x "${STUBS}"/*
 export PATH="${STUBS}:${PATH}"
@@ -112,10 +112,10 @@ seed() { sh "${SEED}" "$@" > "${SANDBOX}/out" 2>&1; }
 
 fresh() {
     rm -rf "${SANDBOX}/boot" "${SANDBOX}/state" "${SANDBOX}/log" "${SANDBOX}/manager.json" \
-        "${SANDBOX}/manager-sets" "${SANDBOX}/adopt-codes" "${SANDBOX}/etc-seed.json"
+        "${SANDBOX}/manager-sets" "${SANDBOX}/redeem.json" "${SANDBOX}/etc-seed.json"
     mkdir -p "${SANDBOX}/boot"
     printf '%s\n' 'pulzr.adoption.state=unadopted' 'network.wwan=interface' > "${UCI_DB}"
-    unset CLAIM_REFUSE ADOPT_OUT
+    unset CLAIM_REFUSE REDEEM_RC
 }
 
 # A seed with these top-level fields over a whole one; `field=` drops it.
@@ -128,7 +128,7 @@ s = {
     'manager': {'url': 'https://manager.dealer.example', 'sshUserCAs': [], 'fleetKeys': [],
                 'recoveryPublicKey': 'ssh-ed25519 AAAA recovery'},
     'claim': {'code': 'ABCD-EFGH-JKLM'},
-    'name': 'Lot 4 north',
+    'name': 'Lot "4" north',
     'location': {'description': 'Pole 12', 'latitude': 34.02, 'longitude': -118.28},
     'uplink': {'wifi': {'ssid': 'site-ops', 'psk': 'a passphrase'}, 'cellular': {'apn': 'iot.example'}},
     'labels': {'site': 'lot-4', 'crew/lead': 'sam'},
@@ -158,7 +158,7 @@ check "the manager goes to pulzr-claim" grep -q '"url": "https://manager.dealer.
 check "once" sets 1
 check "the code waits" [ "$(cat "${SANDBOX}/state/code")" = ABCD-EFGH-JKLM ]
 check "and is not world-readable" [ "$(stat -c %a "${SANDBOX}/state/code" 2>/dev/null || stat -f %Lp "${SANDBOX}/state/code")" = 600 ]
-check "its name" is pulzr.seed.name "Lot 4 north"
+check "its name" is pulzr.seed.name 'Lot "4" north'
 check "its location" is pulzr.seed.location "Pole 12"
 check "its coordinates" is pulzr.seed.latitude 34.02
 check "where it came from" is pulzr.seed.from fat
@@ -172,27 +172,33 @@ check "the manager is not set twice" sets 1
 
 # ── spending the code ───────────────────────────────────────────────────────
 
-export ADOPT_OUT="Adoption failed: curl: (6) Could not resolve host: manager.dealer.example"
+export REDEEM_RC=1
 check "offline: not spent" not seed spend
-check "it was tried" grep -qx ABCD-EFGH-JKLM "${SANDBOX}/adopt-codes"
+body() { python3 -c 'import json,sys; print(json.dumps(json.load(open(sys.argv[1]))[sys.argv[2]]))' "${SANDBOX}/redeem.json" "$1"; }
+check "it was tried, with the code" [ "$(body code)" = '"ABCD-EFGH-JKLM"' ]
+check "the name goes with it, escaped" [ "$(body name)" = '"Lot \"4\" north"' ]
+check "and the labels" [ "$(body labels)" = '{"site": "lot-4", "crew/lead": "sam"}' ]
 check "offline: the code is kept" [ -s "${SANDBOX}/state/code" ]
 check "offline: the seed is kept" [ -f "${CARD}" ]
-unset ADOPT_OUT
+unset REDEEM_RC
 check "online: spent" seed spend
 check "adopted" is pulzr.adoption.state adopted
 check "the seed is deleted from the card" [ ! -e "${CARD}" ]
 check "and the code" [ ! -e "${SANDBOX}/state/code" ]
-check "what it said is kept" is pulzr.seed.name "Lot 4 north"
+check "what it said is kept" is pulzr.seed.name 'Lot "4" north'
 
 fresh
-write_seed "${CARD}"
+write_seed "${CARD}" name= labels=
 seed boot
-export ADOPT_OUT="Adoption failed: curl: (22) The requested URL returned error: 404"
+export REDEEM_RC=3
 check "a refused code: not spent" not seed spend
 check "and dropped" [ ! -e "${SANDBOX}/state/code" ]
-check "says so" grep -q "refused (404)" "${SANDBOX}/log"
-unset ADOPT_OUT
+check "says so" grep -q "refused" "${SANDBOX}/log"
+check "with no name or labels, only the code" [ "$(cat "${SANDBOX}/redeem.json")" = '{"code":"ABCD-EFGH-JKLM"}' ]
+unset REDEEM_RC
+rm -f "${SANDBOX}/redeem.json"
 check "with no code, spend has nothing to do" seed spend
+check "and redeems nothing" [ ! -e "${SANDBOX}/redeem.json" ]
 check "and does not adopt" is pulzr.adoption.state unadopted
 
 # ── /etc/pulzr/seed.json, from a config archive ─────────────────────────────

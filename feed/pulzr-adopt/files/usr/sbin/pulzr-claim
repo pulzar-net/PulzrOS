@@ -24,6 +24,8 @@
 #                               while unadopted (the init script's)
 #   pulzr-claim manager [set <file|-> | clear]
 #                               the manager to claim at, before adoption
+#   pulzr-claim redeem        spend a seed's adoption code on this claim
+#                               ({"code": ...} on stdin; pulzr-seed's)
 #
 # ── HOW IT WORKS ───────────────────────────────────────────────────────────
 #
@@ -448,6 +450,59 @@ poll() {
         return $?
     fi
     poll_dir "${STATE}"
+}
+
+# ── a seed's adoption code ─────────────────────────────────────────────────
+
+# Spends an adoption code on this gateway's own claim, which adopts it into
+# the code's organization exactly as a scan does: the answer is the bundle
+# claim/poll gives. pulzr-seed calls it with {"code", "name"?, "labels"?} on
+# stdin, built from a seed it has checked; the claim is registered first,
+# with the manager the seed named. The secret goes to curl on stdin, never on
+# its command line.
+#
+# Exits 0 adopted, 3 when the code is refused (wrong, spent, expired or
+# another gateway's: the claim stays registered and showing, to be scanned),
+# 1 for no answer, which is worth another try.
+redeem() {
+    local input raw status response state
+    ensure_identity
+    adopted && return 0
+    input="$(cat)"
+    case "${input}" in
+        '{"code":"'*'}') ;;
+        *) echo "redeem takes {\"code\": ...} on stdin" >&2; return 2 ;;
+    esac
+    registered || register_dir "${STATE}" || return 1
+
+    raw="$(call /api/v1/gateway-ops/adopt \
+        "$(printf '%s,"eui":"%s","claimId":"%s","secret":"%s"}' \
+              "${input%?}" "$(uci -q get pulzr.identity.gateway_eui || true)" \
+              "$(claim_id)" "$(secret_in "${STATE}")")")" || {
+        mark_unreached
+        return 1
+    }
+    mark_reached
+    status="$(echo "${raw}" | tail -n1)"
+    response="$(echo "${raw}" | sed '$d')"
+    case "${status}" in
+        2??) ;;
+        400|403|404|409|410)
+            log "the seed's adoption code was refused (${status}): $(printf '%s' "${response}" | jsonfilter -e '@.error' 2>/dev/null || true)"
+            return 3 ;;
+        *)
+            log "could not redeem the seed's adoption code (${status})"
+            return 1 ;;
+    esac
+    state="$(echo "${response}" | jsonfilter -e '@.state' 2>/dev/null)" || true
+    [ "${state}" = adopted ] || { log "redeeming answered state '${state}'"; return 1; }
+    log "the seed's adoption code adopted claim $(claim_id) — completing adoption"
+    echo "${response}" > "${STATE}/bundle.json"
+    chmod 0600 "${STATE}/bundle.json"
+    pulzr-adopt --from-bundle "${STATE}/bundle.json"
+    rm -f "${STATE}/bundle.json"
+    echo "adopted" > "${STATE}/state"
+    return 0
 }
 
 # ── a revoked claim ─────────────────────────────────────────────────────────
@@ -1444,5 +1499,6 @@ case "${1:-status}" in
     advert)       advert "$2" ;;
     hello)        hello "$2" "$3" ;;
     manager)      shift; manager_cmd "$@" ;;
-    *)        die "usage: pulzr-claim {status|qr|register|poll|report|radios|lock|broker-password|wifi-networks|wifi-save|syslog|tunnel-test|apply|reset|reclaiming|backoff|note-revoked|advert|hello|manager}" ;;
+    redeem)       redeem ;;
+    *)        die "usage: pulzr-claim {status|qr|register|poll|redeem|report|radios|lock|broker-password|wifi-networks|wifi-save|syslog|tunnel-test|apply|reset|reclaiming|backoff|note-revoked|advert|hello|manager}" ;;
 esac

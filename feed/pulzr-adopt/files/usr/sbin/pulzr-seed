@@ -23,13 +23,14 @@
 #   manager               pulzr-claim manager set: manager.sh's checks, all
 #                         or nothing, exactly as `pulzr-claim manager set`
 #                         takes it by hand
-#   claim.code            pulzr-adopt <code>, tried whenever the claim loop
-#                         ticks, until it is spent or refused
+#   claim.code            pulzr-claim redeem: spent on this gateway's own
+#                         claim, registered with the seed's manager, each
+#                         time the claim loop ticks until spent or refused
 #   uplink.cellular.apn   network.wwan.apn, as the console's cellular page
 #                         sets it
-#   name, location        pulzr.seed, for the manager to read
-#   labels                /etc/pulzr/seed/labels.json, as they came: the
-#                         gateway reads none of them
+#   name, location        pulzr.seed; the name goes with the code
+#   labels                /etc/pulzr/seed/labels.json, as they came, and with
+#                         the code: the gateway reads none of them
 #   uplink.wifi           not applied: joining a network goes through the
 #                         console's join flow, which proves the uplink first
 #
@@ -262,32 +263,44 @@ forget() {
     return 0
 }
 
-# Exits 0 once spent or when there is nothing to spend.
+# The code, with what the manager may keep of the seed, as pulzr-claim
+# redeem takes it. Every value was checked by load(): the code and the label
+# keys are plain, the name has no control characters, so escaping its \ and "
+# is all JSON asks.
+redeem_input() {
+    local name
+    printf '{"code":"%s"' "$(cat "${STATE}/code")"
+    if name="$(uci -q get pulzr.seed.name)"; then
+        printf ',"name":"%s"' "$(printf '%s' "${name}" | sed 's/\\/\\\\/g; s/"/\\"/g')"
+    fi
+    if [ -s "${STATE}/labels.json" ]; then
+        printf ',"labels":%s' "$(cat "${STATE}/labels.json")"
+    fi
+    printf '}'
+}
+
+# Exits 0 once spent or when there is nothing to spend. The code is redeemed
+# on this gateway's own claim, registered with the manager the seed named
+# (pulzr-claim redeem), so a refusal leaves that claim showing to be scanned.
 spend() {
-    local code out
+    local rc
     if adopted; then
         forget
         return 0
     fi
     [ -s "${STATE}/code" ] || return 0
-    code="$(cat "${STATE}/code")"
-    if out="$(pulzr-adopt "${code}" 2>&1)"; then
-        log "adopted with the seed's code"
-        forget
-        return 0
-    fi
-    # curl -f's words for an answer, as against no answer: a 4xx is final
-    # (unknown, used or expired), and the gateway is adopted the ordinary way.
-    case "${out}" in
-        *"returned error: 4"*)
-            rm -f "${STATE}/code"
-            err "the seed's adoption code was refused (${out##*: }); adopt this gateway with its claim code"
-            ;;
-        *)
-            # No answer: offline, which is the normal state before an uplink
-            # comes up. The next tick tries again; nothing worth a log line.
-            ;;
+    redeem_input | pulzr-claim redeem >/dev/null 2>&1
+    rc=$?
+    case "${rc}" in
+        0)  log "adopted with the seed's code"
+            forget
+            return 0 ;;
+        3)  rm -f "${STATE}/code"
+            err "the seed's adoption code was refused; adopt this gateway with its claim code"
+            return 1 ;;
     esac
+    # No answer: offline, which is the normal state before an uplink comes
+    # up. The next tick tries again; nothing worth a log line.
     return 1
 }
 
