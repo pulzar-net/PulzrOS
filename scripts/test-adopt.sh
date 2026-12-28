@@ -329,6 +329,62 @@ check "no manager: the broker's last two labels, as before" [ "$(domains)" = "pu
 "${STUBS}/uci" set pulzr.manager.url=https://x.dealer.co.uk/x
 check "a manager: its host and its broker's whole, not co.uk" [ "$(domains)" = "pulzr.net x.dealer.co.uk mqtt.example.net" ]
 
+# ── pulzr-claim manager: the manager to claim at, before adoption ──────────
+
+CLAIM="${ROOT_DIR}/feed/pulzr-adopt/files/usr/sbin/pulzr-claim"
+if ! command -v hexdump >/dev/null 2>&1; then
+    printf '#!/bin/sh\nod -An -v -tx1 | tr -d " \\n"\n' > "${STUBS}/hexdump"
+    chmod +x "${STUBS}/hexdump"
+fi
+export PULZR_CLAIM_DIR="${SANDBOX}/claim" PULZR_RECOVERY_PUB="${SANDBOX}/recovery.pub" \
+    PULZR_ROM_RECOVERY_PUB="${SANDBOX}/rom-recovery.pub"
+claim() { bash "${CLAIM}" "$@" > "${SANDBOX}/out" 2>&1; }
+echo "image recovery key" > "${SANDBOX}/rom-recovery.pub"
+
+fresh
+cp "${SANDBOX}/rom-recovery.pub" "${SANDBOX}/recovery.pub"
+claim manager
+check "show: the image's manager" grep -qx '{"url":"https://app.pulzr.net","named":false}' "${SANDBOX}/out"
+bash "${CLAIM}" status >/dev/null 2>&1
+old_id="$(cat "${SANDBOX}/claim/id" 2>/dev/null)"
+manager url=https://manager.dealer.example "sshUserCAs=[\"${CA1}\"]" "fleetKeys=[\"${FLEET_ED}\"]" > "${SANDBOX}/m.json"
+check "set: takes the manager" claim manager set "${SANDBOX}/m.json"
+check "and says so" grep -qx '{"url":"https://manager.dealer.example","named":true}' "${SANDBOX}/out"
+check "its URL" is pulzr.manager.url https://manager.dealer.example
+check "its CA" is pulzr.manager.ssh_ca "$(blob "${CA1}")"
+check "its fleet key" is pulzr.manager.fleet_key "$(blob "${FLEET_ED}")"
+check "the image's recovery key is gone" [ ! -e "${SANDBOX}/recovery.pub" ]
+check "what root trusts is recomposed now" called pulzr-fleet-keys
+check "and sshd's CA" called pulzr-ssh-setup
+check "a new claim is minted" [ -s "${SANDBOX}/claim/id" ]
+check "not the old one" [ "$(cat "${SANDBOX}/claim/id")" != "${old_id}" ]
+check "from stdin as well" sh -c 'bash "$1" manager set - < "$2" >/dev/null 2>&1' sh "${CLAIM}" "${SANDBOX}/m.json"
+
+# A claim at the new manager whose bundle brings no recovery key is no adoption:
+# the image's key is gone and the manager's is required.
+bundle "" ""
+check "its bundle without a recovery key: refused" not apply
+check "says why" grep -q "recovery" "${SANDBOX}/out"
+
+manager url=http://manager.dealer.example > "${SANDBOX}/bad.json"
+check "a bad manager: refused" not claim manager set "${SANDBOX}/bad.json"
+check "with only the reason" grep -qx "the manager's URL is not an https:// URL" "${SANDBOX}/out"
+check "and the last manager kept" is pulzr.manager.url https://manager.dealer.example
+echo 'not json' > "${SANDBOX}/bad.json"
+check "not JSON: refused" not claim manager set "${SANDBOX}/bad.json"
+
+check "clear: back to the image's" claim manager clear
+check "no manager" unset_ pulzr.manager.url
+check "no CA of its" unset_ pulzr.manager.ssh_ca
+check "the image's recovery key again" cmp -s "${SANDBOX}/rom-recovery.pub" "${SANDBOX}/recovery.pub"
+
+"${STUBS}/uci" set pulzr.adoption.state=adopted
+check "adopted: set refused" not claim manager set "${SANDBOX}/m.json"
+check "adopted: clear refused" not claim manager clear
+check "and nothing changed" unset_ pulzr.manager.url
+"${STUBS}/uci" set pulzr.adoption.state=adopting
+check "adopting: refused" not claim manager set "${SANDBOX}/m.json"
+
 # ── pulzr-fleet-keys ────────────────────────────────────────────────────────
 
 ROOT="${SANDBOX}/root"

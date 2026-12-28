@@ -148,6 +148,7 @@ const PROVISIONING_ONLY = {
     'GET  /api/claim/qr': true,
     'POST /api/claim/poll': true,
     'POST /api/claim/apply': true,
+    'POST /api/claim/manager': true,
     'GET  /api/setup/identity': true,
     'GET  /api/setup/state': true,
     'POST /api/setup/hello': true,
@@ -548,6 +549,11 @@ const ROUTES = {
     'GET  /api/claim/check-adoption': () => respond(200, claim.adoptionCheckResult()),
     'POST /api/claim/apply':  (env, req) => {
         const result = actions.claimApply(req);
+        return result.error ? error(400, result.error) : respond(200, result);
+    },
+    // Behind a session: on an unadopted gateway, the label's password.
+    'POST /api/claim/manager': (env, req, s) => {
+        const result = actions.claimManager(req, s);
         return result.error ? error(400, result.error) : respond(200, result);
     },
     'GET  /api/setup/identity': (env) => setupAp(env, () => setup.identity()),

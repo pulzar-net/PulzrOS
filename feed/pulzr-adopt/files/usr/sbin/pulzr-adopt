@@ -272,8 +272,9 @@ install_bundle() {
         die "Refusing to adopt: ${why}. Local sign-in is left enabled."
     fi
     # The image's recovery key is the image's manager's: kept, it would sign
-    # console sign-ins and recovery for a gateway another manager adopted.
-    if [ -n "${manager}" ] && [ -z "${recovery}" ]; then
+    # console sign-ins and recovery for a gateway another manager adopted,
+    # named in this bundle or before the claim (pulzr-claim manager).
+    if [ -z "${recovery}" ] && { [ -n "${manager}" ] || [ -n "$(uci -q get pulzr.manager.url)" ]; }; then
         uci -q set pulzr.adoption.state='unadopted'; uci commit pulzr
         die "Refusing to adopt: the manager named no recovery key. Local sign-in is left enabled."
     fi

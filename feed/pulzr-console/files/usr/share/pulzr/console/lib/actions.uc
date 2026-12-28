@@ -87,6 +87,10 @@ const ACTIONS = {
     // ── provisioning ────────────────────────────────────────────────────────
     claimPoll: (req, s) => claim.poll(),
     claimApply: (req, s) => claim.applyBundle(req),
+    claimManager: (req, s) => {
+        auth.audit('claim.manager', { by: s.subject, cleared: req.manager == null });
+        return claim.setManager(req);
+    },
     checkAdoption: (req, s) => claim.checkAdoption(),
 
     // ── access ──────────────────────────────────────────────────────────────

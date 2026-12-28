@@ -112,16 +112,32 @@ recomposes `authorized_keys` and rewrites sshd's CA, restarting it.
 `pulzr.edge.firmware_hosts`, unset, becomes `fw.<the manager's host>`, and
 the LAN's `pulzr_dst` set takes the manager's domain.
 
-The bundle has to reach the gateway first. A gateway on a public image
-claims at the image's manager, and checks an offline bundle against the
-image's recovery key, both Pulzr's. So the first bundle that names another
-manager comes from Pulzr Cloud, or the gateway runs an image built with that
-manager's `PULZR_NET_URL` and keys.
-
 A bundle without `manager` leaves `pulzr.manager` as it is. Pulzr Cloud sends
 none, so its gateways behave as they always have; a gateway given a manager
 keeps it across re-adoptions by that manager and across `pulzr-adopt
---release`. A factory reset returns it to the image's.
+--release`, and every such bundle must carry `recoveryPublicKey`. A factory
+reset returns it to the image's.
+
+### Before the claim
+
+A gateway flashed from the public image claims at the image's manager. To
+claim at another, whoever holds it before the claim pastes that manager's
+settings, the same `manager` object, into **Use Another Manager** on the
+claim page, or runs it through a shell:
+
+```
+pulzr-claim manager set manager.json     # or - for stdin
+pulzr-claim manager                      # {"url":"…","named":true}
+pulzr-claim manager clear                # the image's again
+```
+
+Only while unadopted, through the same checks, all or nothing. The keys it
+names are trusted at once and the image's are not, the image's recovery key
+included: an offline bundle Pulzr signed no longer adopts it. The claim is
+minted again for the new manager, and its bundle has to carry the manager's
+`recoveryPublicKey`, as every bundle to a gateway with a manager does. Whoever
+holds a gateway before its claim already decides whose it becomes; this is
+the same person saying where.
 
 ## When the claim is revoked
 
