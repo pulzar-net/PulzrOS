@@ -1,0 +1,307 @@
+#!/bin/sh
+#
+# A first-boot seed: the manager to trust and the adoption code to spend,
+# written beside stock signed PulzrOS by the provisioning tool.
+#
+#   pulzr-seed boot     at boot (pulzr-bootprov): load a seed on an unadopted
+#                         gateway, forget it on an adopted one
+#   pulzr-seed spend    spend the seed's adoption code (pulzr-claim-loop)
+#   pulzr-seed status   what was loaded, as JSON
+#
+# ── WHERE ──────────────────────────────────────────────────────────────────
+#
+#   pulzr-seed.json at the root of the FAT boot partition   a Pi card
+#   /etc/pulzr/seed.json                                    a sysupgrade
+#                                                             config archive
+#
+# The card's first. A JSON object, at most 16 KiB: seedVersion 1, then any of
+# manager (the adoption bundle's object), claim.code, name, location
+# (description, latitude, longitude), uplink (wifi, cellular.apn) and labels.
+#
+# ── WHAT EACH FIELD DOES ───────────────────────────────────────────────────
+#
+#   manager               pulzr-claim manager set: manager.sh's checks, all
+#                         or nothing, exactly as `pulzr-claim manager set`
+#                         takes it by hand
+#   claim.code            pulzr-adopt <code>, tried whenever the claim loop
+#                         ticks, until it is spent or refused
+#   uplink.cellular.apn   network.wwan.apn, as the console's cellular page
+#                         sets it
+#   name, location        pulzr.seed, for the manager to read
+#   labels                /etc/pulzr/seed/labels.json, as they came: the
+#                         gateway reads none of them
+#   uplink.wifi           not applied: joining a network goes through the
+#                         console's join flow, which proves the uplink first
+#
+# ── THE RULES ──────────────────────────────────────────────────────────────
+#
+# Only an unadopted gateway reads a seed, the same rule pulzr-bootprov keeps
+# for the card's password. A seed with anything wrong in it is refused whole
+# and nothing of it is applied. Each seed is applied once: its sha256 is kept,
+# because setting a manager mints a new claim code and doing it every boot
+# would change the code on screen every boot.
+#
+# Once the gateway is adopted, by the seed's code or by a scan, the seed is
+# deleted from both places: it holds a Wi-Fi passphrase and an adoption code.
+# Nothing here listens on the network: a seed arrives only on the card or
+# inside a config archive, both of which mean holding the device.
+
+set -u
+
+SEED_FAT="pulzr-seed.json"
+SEED_ETC="${PULZR_SEED_ETC:-/etc/pulzr/seed.json}"
+STATE="${PULZR_SEED_DIR:-/etc/pulzr/seed}"
+MAX_BYTES=16384
+# net-api's adoption code: 4-4-4 in ABCDEFGHJKLMNPQRSTUVWXYZ23456789.
+CODE_RE='[A-HJ-NP-Z2-9]{4}-[A-HJ-NP-Z2-9]{4}-[A-HJ-NP-Z2-9]{4}'
+# The console's (network.uc).
+APN_RE='[A-Za-z0-9._-]{1,63}'
+COORD_RE='-?[0-9]{1,3}(\.[0-9]{1,12})?'
+LABEL_KEY_RE='[a-z0-9][a-z0-9._/-]{0,62}'
+
+log() { logger -t seed -p daemon.info "$*"; }
+err() { logger -t seed -p daemon.err "$*"; echo "$*" >&2; }
+adopted() { [ "$(uci -q get pulzr.adoption.state)" = "adopted" ]; }
+field() { jsonfilter -i "$1" -e "$2" 2>/dev/null; }
+
+# ── the boot partition ─────────────────────────────────────────────────────
+
+# Where it is mounted, as pulzr-bootprov finds it: the system's own mount on
+# a Pi, else one of ours. BOOT is empty when there is none.
+BOOT=""
+BOOT_OWNED=""
+BOOT_WAS_RO=""
+boot_open() {
+    local mode="$1" dev
+    BOOT="" BOOT_OWNED="" BOOT_WAS_RO=""
+    if [ -n "${PULZR_SEED_BOOT:-}" ]; then
+        BOOT="${PULZR_SEED_BOOT}"
+        return 0
+    fi
+    BOOT="$(awk '$3 == "vfat" { print $2; exit }' /proc/mounts 2>/dev/null)"
+    if [ -n "${BOOT}" ]; then
+        if [ "${mode}" = rw ] && awk -v m="${BOOT}" '$2 == m && $4 ~ /(^|,)ro(,|$)/' /proc/mounts | grep -q .; then
+            mount -o remount,rw "${BOOT}" 2>/dev/null || { BOOT=""; return 1; }
+            BOOT_WAS_RO=1
+        fi
+        return 0
+    fi
+    BOOT=/tmp/.seedboot
+    mkdir -p "${BOOT}"
+    for dev in /dev/mmcblk0p1 /dev/mmcblk1p1 /dev/sda1 /dev/sdb1; do
+        [ -b "${dev}" ] || continue
+        if mount -t vfat -o "${mode}",noatime "${dev}" "${BOOT}" 2>/dev/null; then
+            BOOT_OWNED=1
+            return 0
+        fi
+    done
+    rmdir "${BOOT}" 2>/dev/null
+    BOOT=""
+    return 1
+}
+
+boot_close() {
+    sync
+    if [ -n "${BOOT_OWNED}" ]; then
+        umount "${BOOT}" 2>/dev/null
+        rmdir "${BOOT}" 2>/dev/null
+    elif [ -n "${BOOT_WAS_RO}" ]; then
+        mount -o remount,ro "${BOOT}" 2>/dev/null
+    fi
+    BOOT=""
+}
+
+# ── reading one ────────────────────────────────────────────────────────────
+
+# Copies the seed to $1 and prints where it came from: fat or etc.
+fetch() {
+    local out="$1"
+    if boot_open ro; then
+        if [ -f "${BOOT}/${SEED_FAT}" ]; then
+            cp "${BOOT}/${SEED_FAT}" "${out}" && { boot_close; echo fat; return 0; }
+        fi
+        boot_close
+    fi
+    if [ -f "${SEED_ETC}" ]; then
+        cp "${SEED_ETC}" "${out}" && { echo etc; return 0; }
+    fi
+    return 1
+}
+
+NL='
+'
+# grep reads lines, so a newline is never one of the characters it matches.
+no_control() {
+    case "$1" in *"${NL}"*) return 1 ;; esac
+    ! printf '%s' "$1" | LC_ALL=C grep -q '[[:cntrl:]]'
+}
+
+# Everything but the manager, which pulzr-claim checks: says why on stderr.
+check() {
+    local f="$1" v lat lon k
+    [ "$(wc -c < "${f}" | tr -d ' ')" -le "${MAX_BYTES}" ] || { echo "it is over 16 KiB"; return 1; }
+    [ "$(field "${f}" '@.seedVersion')" = 1 ] || { echo "it is not a version 1 seed"; return 1; }
+
+    v="$(field "${f}" '@.claim.code')" || v=""
+    if [ -n "$(field "${f}" '@.claim')" ]; then
+        printf '%s' "${v}" | grep -qxE -e "${CODE_RE}" || { echo "its claim code is not XXXX-XXXX-XXXX"; return 1; }
+    fi
+
+    v="$(field "${f}" '@.name')" || v=""
+    if [ -n "${v}" ]; then
+        [ "${#v}" -le 64 ] && no_control "${v}" || { echo "its name is not 1 to 64 plain characters"; return 1; }
+    fi
+    v="$(field "${f}" '@.location.description')" || v=""
+    if [ -n "${v}" ]; then
+        [ "${#v}" -le 128 ] && no_control "${v}" || { echo "its location is not up to 128 plain characters"; return 1; }
+    fi
+    lat="$(field "${f}" '@.location.latitude')" || lat=""
+    lon="$(field "${f}" '@.location.longitude')" || lon=""
+    if [ -n "${lat}${lon}" ]; then
+        printf '%s' "${lat}" | grep -qxE -e "${COORD_RE}" \
+            && printf '%s' "${lon}" | grep -qxE -e "${COORD_RE}" \
+            && awk -v a="${lat}" -v o="${lon}" 'BEGIN { exit !(a >= -90 && a <= 90 && o >= -180 && o <= 180) }' \
+            || { echo "its coordinates are not a latitude and a longitude"; return 1; }
+    fi
+
+    v="$(field "${f}" '@.uplink.cellular.apn')" || v=""
+    if [ -n "$(field "${f}" '@.uplink.cellular')" ]; then
+        printf '%s' "${v}" | grep -qxE -e "${APN_RE}" || { echo "its APN is not one the console would take"; return 1; }
+    fi
+
+    # Keys only: a label's value is the manager's to read, not this gateway's.
+    if [ -n "$(field "${f}" '@.labels')" ]; then
+        for k in $(jsonfilter -i "${f}" -e '@.labels' 2>/dev/null \
+                | tr -d '\n' | grep -oE '"[^"\\]*"[[:space:]]*:' | tr -d '":[:space:]'); do
+            printf '%s' "${k}" | grep -qxE -e "${LABEL_KEY_RE}" || { echo "a label key is not [a-z0-9][a-z0-9._/-]*"; return 1; }
+        done
+    fi
+    return 0
+}
+
+# ── applying it ────────────────────────────────────────────────────────────
+
+load() {
+    local work from sha why m v
+    adopted && return 0
+    work="$(umask 077; mktemp)" || return 1
+    from="$(fetch "${work}")" || { rm -f "${work}"; return 0; }
+    sha="$(sha256sum "${work}" | cut -d' ' -f1)"
+    [ -n "${sha}" ] || { rm -f "${work}"; err "could not hash the seed in ${from}"; return 1; }
+    if [ "$(cat "${STATE}/loaded" 2>/dev/null)" = "${sha}" ]; then
+        rm -f "${work}"
+        return 0
+    fi
+
+    if ! why="$(check "${work}" 2>&1)"; then
+        rm -f "${work}"
+        err "the seed in ${from} was refused: ${why}"
+        return 1
+    fi
+
+    m="$(field "${work}" '@.manager')" || m=""
+    if [ -n "${m}" ]; then
+        if ! why="$(printf '%s' "${m}" | pulzr-claim manager set - 2>&1 >/dev/null)"; then
+            rm -f "${work}"
+            err "the seed in ${from} was refused: ${why}"
+            return 1
+        fi
+    fi
+
+    mkdir -p "${STATE}"
+    chmod 0700 "${STATE}"
+    v="$(field "${work}" '@.claim.code')" || v=""
+    if [ -n "${v}" ]; then
+        ( umask 077; printf '%s\n' "${v}" > "${STATE}/code" )
+    fi
+
+    v="$(field "${work}" '@.uplink.cellular.apn')" || v=""
+    if [ -n "${v}" ] && uci -q get network.wwan >/dev/null; then
+        uci -q set network.wwan.apn="${v}"
+        uci -q commit network
+    fi
+    [ -z "$(field "${work}" '@.uplink.wifi')" ] \
+        || log "the seed's Wi-Fi is not joined from a seed yet; join it from the console"
+
+    uci -q delete pulzr.seed
+    uci -q set pulzr.seed=seed
+    uci -q set pulzr.seed.from="${from}"
+    v="$(field "${work}" '@.name')" && uci -q set pulzr.seed.name="${v}"
+    v="$(field "${work}" '@.location.description')" && uci -q set pulzr.seed.location="${v}"
+    v="$(field "${work}" '@.location.latitude')" && uci -q set pulzr.seed.latitude="${v}"
+    v="$(field "${work}" '@.location.longitude')" && uci -q set pulzr.seed.longitude="${v}"
+    uci -q commit pulzr
+    if v="$(field "${work}" '@.labels')"; then
+        printf '%s\n' "${v}" > "${STATE}/labels.json"
+    else
+        rm -f "${STATE}/labels.json"
+    fi
+
+    echo "${sha}" > "${STATE}/loaded"
+    rm -f "${work}"
+    log "loaded the seed in ${from}$( [ -n "${m}" ] && echo ", for the manager it names")"
+    return 0
+}
+
+# Deletes the seed wherever it is, and its code. Kept: what it said about the
+# gateway (pulzr.seed, labels.json), which holds no secret.
+forget() {
+    local gone=""
+    rm -f "${STATE}/code"
+    if [ -f "${SEED_ETC}" ]; then
+        rm -f "${SEED_ETC}" && gone=1
+    fi
+    if boot_open ro && [ -f "${BOOT}/${SEED_FAT}" ]; then
+        boot_close
+        if boot_open rw; then
+            rm -f "${BOOT}/${SEED_FAT}" && gone=1
+        fi
+    fi
+    [ -z "${BOOT}" ] || boot_close
+    [ -z "${gone}" ] || log "adopted: the seed is deleted"
+    return 0
+}
+
+# Exits 0 once spent or when there is nothing to spend.
+spend() {
+    local code out
+    if adopted; then
+        forget
+        return 0
+    fi
+    [ -s "${STATE}/code" ] || return 0
+    code="$(cat "${STATE}/code")"
+    if out="$(pulzr-adopt "${code}" 2>&1)"; then
+        log "adopted with the seed's code"
+        forget
+        return 0
+    fi
+    # curl -f's words for an answer, as against no answer: a 4xx is final
+    # (unknown, used or expired), and the gateway is adopted the ordinary way.
+    case "${out}" in
+        *"returned error: 4"*)
+            rm -f "${STATE}/code"
+            err "the seed's adoption code was refused (${out##*: }); adopt this gateway with its claim code"
+            ;;
+        *)
+            # No answer: offline, which is the normal state before an uplink
+            # comes up. The next tick tries again; nothing worth a log line.
+            ;;
+    esac
+    return 1
+}
+
+status() {
+    local loaded=false code=false
+    [ -s "${STATE}/loaded" ] && loaded=true
+    [ -s "${STATE}/code" ] && code=true
+    printf '{"loaded":%s,"codeWaiting":%s,"from":"%s"}\n' \
+        "${loaded}" "${code}" "$(uci -q get pulzr.seed.from || true)"
+}
+
+case "${1:-status}" in
+    boot)   if adopted; then forget; else load; fi ;;
+    spend)  spend ;;
+    status) status ;;
+    *)      echo "usage: pulzr-seed {boot|spend|status}" >&2; exit 2 ;;
+esac

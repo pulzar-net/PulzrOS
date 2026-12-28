@@ -13,7 +13,8 @@
 # nothing but a card reader: no ext4 driver, no serial adapter, no Linux box.
 # And the card is in your hand at the moment you flash it.
 #
-# Three things, all optional, all refused once the gateway is adopted:
+# Three things, all optional, all refused once the gateway is adopted (and a
+# fourth, pulzr-seed.json, which pulzr-seed reads):
 #
 #   pulzr-password.txt         you write it. Becomes the initial password,
 #                                then is deleted from the card.
@@ -141,6 +142,12 @@ start() {
 	# starts: its config, the CA and this gateway's principal. See
 	# pulzr-ssh-setup.
 	/usr/sbin/pulzr-ssh-setup
+
+	# A seed from the provisioning tool, on the card or in a config archive: the
+	# manager to trust and the adoption code to spend. Before the checks
+	# below, which a board with no card skips; it keeps their rule itself
+	# (unadopted only). See pulzr-seed.
+	[ ! -x /usr/sbin/pulzr-seed ] || /usr/sbin/pulzr-seed boot
 
 	[ "${PULZR_BOOTPART_KEYS:-1}" = "1" ] || return 0
 
