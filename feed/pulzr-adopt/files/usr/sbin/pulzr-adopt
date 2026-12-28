@@ -23,8 +23,8 @@
 #     "THE MANAGER" below.
 #
 # The adoption code is short-lived and single-use, minted by Pulzr Cloud when
-# an operator starts onboarding. It is not a credential — it authorises exactly
-# one gateway to claim exactly one pending record.
+# an operator starts onboarding. It is spent on this gateway's own registered
+# claim (pulzr-claim redeem), so the code alone adopts nothing.
 
 # Both overridable so scripts/test-adopt.sh can run this against a sandbox.
 . "${PULZR_BOARD_CONF:-/etc/pulzr/board.conf}"
@@ -284,7 +284,11 @@ install_bundle() {
         chmod 0644 "${STATE}/recovery.pub"
     fi
 
-    [ -z "${manager}" ] || { uci -q delete pulzr.manager; printf '%s\n' "${manager}" | uci -q batch; }
+    # A failed batch must not leave the delete staged for the next commit.
+    if [ -n "${manager}" ]; then
+        uci -q delete pulzr.manager || true
+        printf '%s\n' "${manager}" | uci -q batch || { uci -q revert pulzr; die "Could not write the manager."; }
+    fi
     uci -q batch <<EOF
 set pulzr.adoption.state='adopted'
 set pulzr.adoption.org='${org}'
@@ -426,28 +430,18 @@ case "${1:-}" in
     '')             die "usage: pulzr-adopt <adoption-code>" ;;
 esac
 
+# An adoption code is spent on this gateway's own claim, registered first,
+# exactly as a seed's is: the answer is the bundle a scan gives (pulzr-claim
+# redeem). The code alone proves nothing about which gateway sent it.
 CODE="$1"
-EUI="$(uci -q get pulzr.identity.gateway_eui)"
-SERIAL="$(uci -q get pulzr.identity.serial)"
-[ -n "${EUI}" ] || die "This gateway has no EUI. Identity setup did not run."
-
+printf '%s' "${CODE}" | grep -qxE -e '[A-HJ-NP-Z2-9]{4}-[A-HJ-NP-Z2-9]{4}-[A-HJ-NP-Z2-9]{4}' \
+    || die "That is not an adoption code (XXXX-XXXX-XXXX)."
 [ "$(uci -q get pulzr.adoption.state)" = "adopted" ] \
     && die "Already adopted. Release it first if you mean to re-adopt."
 
-uci -q set pulzr.adoption.state='adopting'; uci commit pulzr
-
-# The request carries what Pulzr Cloud needs to create the gateway record, and
-# nothing that would let a bystander impersonate the gateway later. There is no
-# device secret in this direction: the adoption code is the only bearer, which
-# is why it is one-use and short-lived.
-response="$(curl -fsS --max-time 45 \
-    -X POST "${NET_URL}/api/v1/gateway-ops/adopt" \
-    -H 'Content-Type: application/json' \
-    -d "$(printf '{"code":"%s","eui":"%s","serial":"%s","board":"%s","version":"%s"}' \
-          "${CODE}" "${EUI}" "${SERIAL}" "${BOARD_ID}" "${PULZR_VERSION}")" \
-    2>&1)" || {
-    uci -q set pulzr.adoption.state='unadopted'; uci commit pulzr
-    die "Adoption failed: ${response}"
-}
-
-install_bundle "${response}"
+printf '{"code":"%s"}' "${CODE}" | pulzr-claim redeem
+case $? in
+    0) echo "Adopted." ;;
+    3) die "Adoption failed: the code was refused (wrong, spent, expired or another gateway's)." ;;
+    *) die "Adoption failed: the manager did not answer. Try again." ;;
+esac

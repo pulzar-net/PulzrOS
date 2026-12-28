@@ -634,5 +634,58 @@ check "advert: mDNS from the wan zone shut" [ "$(uci -q get firewall.setup_mdns.
 claim advert off
 check "advert: off again changes nothing" [ "$(grep -c 'setup advert' "${SANDBOX}/log")" = 2 ]
 
+# ── a seed's adoption code, spent on this gateway's own claim ───────────────
+
+adopted_gateway
+sed -i.bak 's/^pulzr.adoption.state=.*/pulzr.adoption.state=unadopted/' "${UCI_DB}"
+rm -f "${STATE}/registered" "${SANDBOX}/installed-bundle.json"
+: > "${CURL_LOG}"; : > "${CURL_LOG}.argv"
+answer register 200 '{"state":"pending"}'
+silent adopt
+export PULZR_RUN_DIR="${SANDBOX}/run"
+redeem() { printf '%s' "$1" | bash "${CLAIM}" redeem >/dev/null 2>&1; }
+redeem '{"code":"ABCD-EFGH-JKLM","name":"Lot \"4\""}'; rc=$?
+check "redeem: no answer exits 1" [ "${rc}" = 1 ]
+check "redeem: the claim is registered first" [ -e "${STATE}/registered" ]
+check "redeem: the code" [ "$(field "$(last_body adopt)" code)" = ABCD-EFGH-JKLM ]
+check "redeem: on this claim" [ "$(field "$(last_body adopt)" claimId)" = OLD0-CLAI-M000 ]
+check "redeem: proved by its secret" [ "$(field "$(last_body adopt)" secret)" = oldsecret ]
+check "redeem: for this EUI" [ "$(field "$(last_body adopt)" eui)" = ac1f09fffe0a1b2c ]
+check "redeem: with the seed's name" [ "$(field "$(last_body adopt)" name)" = 'Lot "4"' ]
+check "redeem: the body is JSON" python3 -c 'import json,sys; json.loads(sys.argv[1])' "$(last_body adopt)"
+check "redeem: the secret is on no command line" not grep -q oldsecret "${CURL_LOG}.argv"
+
+answer adopt 403 '{"error":"No such adoption code."}'
+redeem '{"code":"ABCD-EFGH-JKLM"}'; rc=$?
+check "redeem: a refused code exits 3" [ "${rc}" = 3 ]
+check "redeem: the claim stays, to be scanned" [ "$(cat "${STATE}/id")" = OLD0-CLAI-M000 ]
+check "redeem: and registered" [ -e "${STATE}/registered" ]
+check "redeem: nothing installed" [ ! -e "${SANDBOX}/installed-bundle.json" ]
+
+answer adopt 429 '{"error":"Too many requests."}'
+redeem '{"code":"ABCD-EFGH-JKLM"}'; rc=$?
+check "redeem: rate limited is no answer, exits 1" [ "${rc}" = 1 ]
+check "redeem: and waits before the next" [ "$(cat "${PULZR_RUN_DIR}/redeem-after")" -gt "$(date +%s)" ]
+check "redeem: in RAM, not beside the claim" [ ! -e "${STATE}/redeem-after" ]
+before="$(requests adopt)"
+redeem '{"code":"ABCD-EFGH-JKLM"}'
+check "redeem: no request while it waits" [ "$(requests adopt)" = "${before}" ]
+: > "${PULZR_RUN_DIR}/redeem-after"
+redeem '{"code":"ABCD-EFGH-JKLM"}'
+check "redeem: an empty wait file still asks" [ "$(requests adopt)" -gt "${before}" ]
+echo garbage > "${PULZR_RUN_DIR}/redeem-after"
+before="$(requests adopt)"
+redeem '{"code":"ABCD-EFGH-JKLM"}'
+check "redeem: and so does a garbled one" [ "$(requests adopt)" -gt "${before}" ]
+rm -f "${PULZR_RUN_DIR}/redeem-after"
+
+answer adopt 200 '{"state":"adopted","eui":"ac1f09fffe0a1b2c","org":"org-1","recoveryPublicKey":"x","mqtt":{"username":"u","password":"p"}}'
+redeem '{"code":"ABCD-EFGH-JKLM"}'; rc=$?
+check "redeem: adopted exits 0" [ "${rc}" = 0 ]
+check "redeem: the bundle is installed" grep -q '"org-1"' "${SANDBOX}/installed-bundle.json"
+check "redeem: the claim is adopted" [ "$(cat "${STATE}/state")" = adopted ]
+check "redeem: the bundle does not stay on disk" [ ! -e "${STATE}/bundle.json" ]
+check "redeem: anything but pulzr-seed's object is refused" not redeem 'ABCD-EFGH-JKLM'
+
 echo "${pass} passed"
 exit "${fail}"

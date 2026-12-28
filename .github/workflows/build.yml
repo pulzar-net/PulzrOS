@@ -171,6 +171,8 @@ jobs:
         run: |
           ./scripts/test-claim.sh
           ./scripts/test-adopt.sh
+          ./scripts/test-seed.sh
+          ./scripts/test-boards-json.sh
           python3 scripts/test-preclaim.py
           ./scripts/test-report-stats.sh
           ./scripts/test-apply.sh
@@ -1138,9 +1140,24 @@ jobs:
           done
           ls -la release
 
+      # boards.json, for the provisioning tool: the boards this release has images
+      # for and how each is installed (scripts/boards-json.sh). From the board
+      # files, so this job checks those out, and nothing else.
+      - uses: actions/checkout@v4
+        with:
+          path: src
+          sparse-checkout: |
+            boards
+            scripts
+      - name: boards.json
+        run: |
+          src/scripts/boards-json.sh release "${GITHUB_REF_NAME}" > release/boards.json
+          jq -e '.boards | length > 0' release/boards.json >/dev/null
+          jq -c '.boards[] | {id, install: [.install[].method]}' release/boards.json
+
       # The annotated tag's message (git tag -a vX.Y.Z --cleanup=whitespace
       # -F notes.md), else GitHub's generated notes; never none. From the API:
-      # this job has no checkout.
+      # this job's checkout has no history.
       - name: Release notes from the tag
         env:
           GH_TOKEN: ${{ github.token }}

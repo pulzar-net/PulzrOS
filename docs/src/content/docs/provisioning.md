@@ -185,7 +185,7 @@ route:
 |---|---|
 | `POST /claim/register` | nothing, and it grants nothing — it creates a pending row and echoes back the id the caller already sent |
 | `POST /claim/poll` | the claim secret, whose hash was registered above |
-| `POST /adopt` | a single-use adoption code minted by a net-admin |
+| `POST /adopt` | a single-use adoption code minted by a net-admin, spent on a claim the caller proves with its secret (`{code, eui, claimId, secret, name?, labels?}`); the answer is the bundle `claim/poll` gives |
 
 On the device side, only `POST /api/claim/apply` is open: an offline bundle is
 Pulzr Cloud's signature over this gateway's EUI, which nobody gets without

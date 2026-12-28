@@ -47,9 +47,14 @@ while :; do
     if [ "$(uci -q get pulzr.adoption.state)" = "adopted" ]; then
         log "adopted; polling stops"
         # Take the service down rather than looping forever doing nothing.
+        # A seed's code and passphrase are no use to anyone now.
+        [ ! -x /usr/sbin/pulzr-seed ] || pulzr-seed spend >/dev/null 2>&1 || true
         /etc/init.d/pulzr-claim stop >/dev/null 2>&1 &
         exit 0
     fi
+    # A seed's adoption code, while it has one: it adopts this gateway with
+    # nobody scanning anything. See pulzr-seed.
+    [ ! -x /usr/sbin/pulzr-seed ] || pulzr-seed spend >/dev/null 2>&1 || true
 
     pulzr-claim poll >/dev/null 2>&1 || true
     # The advert's `registered` follows the poll (it writes only on a change).

@@ -114,7 +114,17 @@ adopting itself — see [`provisioning.md`](/PulzrOS/provisioning.html).
 
 The console will not let you past the initial password without changing it.
 
-## RAK WisGate — not yet
+## A seed: adopted with nobody scanning
+
+A card can carry a seed, `pulzr-seed.json` at the root of the boot partition:
+the manager the gateway is to trust and an adoption code to spend. On first
+boot an unadopted gateway applies it (`pulzr-seed`), adopts itself with the
+code as soon as it has a route out, and deletes the seed. A sysupgrade config
+archive can carry the same file as `/etc/pulzr/seed.json`. The format is in
+`pulzr-seed`'s header. A seed with anything wrong in it is refused whole, and
+an adopted gateway reads none.
+
+## RAK WisGate and GL.iNet: from flash, not a card
 
 `flash.sh` refuses these, and says so:
 
@@ -122,14 +132,25 @@ The console will not let you past the initial password without changing it.
 rak7268c does not install from an SD card (BOARD_INSTALL=sysupgrade).
 ```
 
-They boot from soldered flash rather than removable media, and OpenWrt has no
-device profile for them, so there is no image to write in the first place. See
-a board folder like `boards/rakwireless/rak7268cv2/openwrt/` ([`boards.md`](/PulzrOS/boards.html)).
+They boot from soldered flash, so their image is a sysupgrade `.bin`, not a
+whole-disk image. Which boards have one is in the release's `boards.json`,
+generated from the board files (`scripts/boards-json.sh`), with the ways each
+is installed, in the order to try them:
 
-When there is one, it will be installed through the vendor's upgrade path or
-from U-Boot over TFTP — not by writing a whole-disk image, which is why
-`BOARD_INSTALL` exists rather than `flash.sh` guessing from the file extension.
+| Board | Ways in |
+|---|---|
+| RAK7268CV2, RAK7289CV2 | `sysupgrade` from PulzrOS; the stock WisGateOS over SSH; the stock U-Boot over serial and TFTP |
+| GL-SFT1200 Opal | `sysupgrade` from PulzrOS; GL.iNet's firmware over SSH; GL's failsafe upload page |
+| Other RAKs with an image | `sysupgrade` from PulzrOS |
 
+The board folders say how each works by hand:
+[`rak7289cv2/openwrt/README.md`](https://github.com/pulzar-net/PulzrOS/blob/main/boards/rakwireless/rak7289cv2/openwrt/README.md)
+for WisGateOS and U-Boot (57600 8N1, menu 1 or 2 only, never 7 or 9; U-Boot's
+MAC on the RAK7268CV2 is multicast, so TFTP from Linux or Windows on a direct
+cable), and
+[`gl-sft1200/openwrt/README.md`](https://github.com/pulzar-net/PulzrOS/blob/main/boards/glinet/gl-sft1200/openwrt/README.md)
+for the Opal. A gateway installed through the failsafe page comes up unseeded
+and is adopted the ordinary way.
 
 ## Re-flashing a card that has run PulzrOS before
 

@@ -41,6 +41,7 @@ while read -r board dir; do
       --arg name "${BOARD_NAME}" \
       --arg status "${BOARD_STATUS:-supported}" \
       --arg install "${BOARD_INSTALL:-}" \
+      --arg routes "${PULZR_PROVISION_ROUTES:-}" \
       --arg openwrt "${OPENWRT_VERSION:-}" \
       --arg target "${OPENWRT_TARGET:-}" \
       --arg subtarget "${OPENWRT_SUBTARGET:-}" \
@@ -66,6 +67,7 @@ while read -r board dir; do
       'def words: split(" ") | map(select(. != ""));
        {
          id: $id, name: $name, status: $status, install: $install,
+         routes: ($routes | words),
          openwrt: $openwrt, target: $target, subtarget: $subtarget,
          profile: $profile, arch: $arch, deviceSupport: $deviceSupport,
          features: ($features | words),

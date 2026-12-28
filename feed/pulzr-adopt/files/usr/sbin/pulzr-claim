@@ -24,6 +24,8 @@
 #                               while unadopted (the init script's)
 #   pulzr-claim manager [set <file|-> | clear]
 #                               the manager to claim at, before adoption
+#   pulzr-claim redeem        spend a seed's adoption code on this claim
+#                               ({"code": ...} on stdin; pulzr-seed's)
 #
 # ── HOW IT WORKS ───────────────────────────────────────────────────────────
 #
@@ -100,6 +102,9 @@ set -e
 . "${PULZR_BOARD_CONF:-/etc/pulzr/board.conf}"
 
 STATE="${PULZR_CLAIM_DIR:-/etc/pulzr/claim}"
+# Not before this time (epoch seconds) does redeem ask again: in RAM, so a
+# reboot, or a clock put right, clears it.
+REDEEM_AFTER="${PULZR_RUN_DIR:-/var/run/pulzr}/redeem-after"
 # The claim waiting to replace a revoked one. Inside STATE so keep.d carries it
 # across an upgrade with the rest.
 NEXT="${STATE}/next"
@@ -448,6 +453,78 @@ poll() {
         return $?
     fi
     poll_dir "${STATE}"
+}
+
+# ── a seed's adoption code ─────────────────────────────────────────────────
+
+# Spends an adoption code on this gateway's own claim, which adopts it into
+# the code's organization exactly as a scan does: the answer is the bundle
+# claim/poll gives. pulzr-seed calls it with {"code", "name"?, "labels"?} on
+# stdin, built from a seed it has checked; the claim is registered first,
+# with the manager the seed named. The secret goes to curl on stdin, never on
+# its command line.
+#
+# Exits 0 adopted, 3 when the code is refused (wrong, spent, expired or
+# another gateway's: the claim stays registered and showing, to be scanned),
+# 1 for no answer, which is worth another try. A 408, a 429 or a 5xx is no
+# answer: the code is kept, and not tried again before its Retry-After (a
+# minute when it gives none, an hour at most).
+redeem() {
+    local input raw status response state hdr wait after
+    ensure_identity
+    adopted && return 0
+    input="$(cat)"
+    after="$(cat "${REDEEM_AFTER}" 2>/dev/null)" || after=0
+    case "${after}" in ''|*[!0-9]*) after=0 ;; esac
+    [ "$(date +%s)" -ge "${after}" ] || return 1
+    case "${input}" in
+        '{"code":"'*'}') ;;
+        *) echo "redeem takes {\"code\": ...} on stdin" >&2; return 2 ;;
+    esac
+    registered || register_dir "${STATE}" || return 1
+
+    # call()'s request, with its headers kept for Retry-After.
+    hdr="$(mktemp)"
+    raw="$(printf '%s,"eui":"%s","claimId":"%s","secret":"%s"}' \
+              "${input%?}" "$(uci -q get pulzr.identity.gateway_eui || true)" \
+              "$(claim_id)" "$(secret_in "${STATE}")" \
+        | curl -sS --max-time 20 -D "${hdr}" -w '\n%{http_code}' -X POST \
+              "${NET_URL}/api/v1/gateway-ops/adopt" \
+              -H 'Content-Type: application/json' --data-binary @- 2>&1)" || {
+        rm -f "${hdr}"
+        mark_unreached
+        return 1
+    }
+    wait="$(tr -d '\r' < "${hdr}" | awk -F': *' 'tolower($1) == "retry-after" && $2 ~ /^[0-9]+$/ { print $2 }' | tail -n1)"
+    rm -f "${hdr}"
+    mark_reached
+    status="$(echo "${raw}" | tail -n1)"
+    response="$(echo "${raw}" | sed '$d')"
+    case "${status}" in
+        408|429|5??)
+            wait="${wait:-60}"
+            [ "${wait}" -le 3600 ] || wait=3600
+            mkdir -p "${REDEEM_AFTER%/*}"
+            echo $(( $(date +%s) + wait )) > "${REDEEM_AFTER}"
+            log "the seed's adoption code was not taken yet (${status}); again in ${wait} s"
+            return 1 ;;
+        2??) rm -f "${REDEEM_AFTER}" ;;
+        400|403|404|409|410)
+            log "the seed's adoption code was refused (${status}): $(printf '%s' "${response}" | jsonfilter -e '@.error' 2>/dev/null || true)"
+            return 3 ;;
+        *)
+            log "could not redeem the seed's adoption code (${status})"
+            return 1 ;;
+    esac
+    state="$(echo "${response}" | jsonfilter -e '@.state' 2>/dev/null)" || true
+    [ "${state}" = adopted ] || { log "redeeming answered state '${state}'"; return 1; }
+    log "the seed's adoption code adopted claim $(claim_id) — completing adoption"
+    echo "${response}" > "${STATE}/bundle.json"
+    chmod 0600 "${STATE}/bundle.json"
+    pulzr-adopt --from-bundle "${STATE}/bundle.json"
+    rm -f "${STATE}/bundle.json"
+    echo "adopted" > "${STATE}/state"
+    return 0
 }
 
 # ── a revoked claim ─────────────────────────────────────────────────────────
@@ -1386,7 +1463,8 @@ manager_cmd() {
         fi
         [ -s "${lines}" ] || { rm -f "${lines}"; die "That names no manager."; }
         uci -q delete pulzr.manager || true
-        uci -q batch < "${lines}"
+        # A failed batch must not leave the delete staged for the next commit.
+        uci -q batch < "${lines}" || { rm -f "${lines}"; uci -q revert pulzr; die "Could not write the manager."; }
         rm -f "${lines}"
         rm -f "${RECOVERY_PUB}"
     else
@@ -1444,5 +1522,6 @@ case "${1:-status}" in
     advert)       advert "$2" ;;
     hello)        hello "$2" "$3" ;;
     manager)      shift; manager_cmd "$@" ;;
-    *)        die "usage: pulzr-claim {status|qr|register|poll|report|radios|lock|broker-password|wifi-networks|wifi-save|syslog|tunnel-test|apply|reset|reclaiming|backoff|note-revoked|advert|hello|manager}" ;;
+    redeem)       redeem ;;
+    *)        die "usage: pulzr-claim {status|qr|register|poll|redeem|report|radios|lock|broker-password|wifi-networks|wifi-save|syslog|tunnel-test|apply|reset|reclaiming|backoff|note-revoked|advert|hello|manager}" ;;
 esac
