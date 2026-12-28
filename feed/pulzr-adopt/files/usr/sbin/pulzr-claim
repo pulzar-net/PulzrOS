@@ -22,6 +22,8 @@
 #   pulzr-claim hello <nonce> [cert-sha256]   the app's proof of proximity
 #   pulzr-claim advert on|off   `_pulzar-setup._tcp` on the uplink networks
 #                               while unadopted (the init script's)
+#   pulzr-claim manager [set <file|-> | clear]
+#                               the manager to claim at, before adoption
 #
 # ── HOW IT WORKS ───────────────────────────────────────────────────────────
 #
@@ -101,7 +103,12 @@ STATE="${PULZR_CLAIM_DIR:-/etc/pulzr/claim}"
 # The claim waiting to replace a revoked one. Inside STATE so keep.d carries it
 # across an upgrade with the rest.
 NEXT="${STATE}/next"
-NET_URL="${PULZR_NET_URL:-https://app.pulzr.net}"
+# The manager an adoption or `manager set` named, else the image's.
+NET_URL="$(uci -q get pulzr.manager.url)" || NET_URL=""
+NET_URL="${NET_URL:-${PULZR_NET_URL:-https://app.pulzr.net}}"
+# The image's recovery key, and where the overlay keeps the one in use.
+RECOVERY_PUB="${PULZR_RECOVERY_PUB:-/etc/pulzr/recovery.pub}"
+ROM_RECOVERY_PUB="${PULZR_ROM_RECOVERY_PUB:-/rom/etc/pulzr/recovery.pub}"
 
 # How far apart the two revoked answers must be. See the header.
 REVOKED_CONFIRM=60
@@ -1335,6 +1342,80 @@ EOF
     log "setup advert ${want}"
 }
 
+# ── the manager, before the first claim ─────────────────────────────────────
+#
+#   pulzr-claim manager                 where this gateway claims, as JSON
+#   pulzr-claim manager set <file|->    claim at another manager: the object
+#                                         an adoption bundle's `manager`
+#                                         carries, through the same checks
+#                                         (manager.sh, pulzr-adopt)
+#   pulzr-claim manager clear           claim at the image's again
+#
+# Only while unadopted. Whoever holds a gateway before it is claimed already
+# decides whose it becomes, by scanning the code; this lets the same person
+# say which manager the code is for, on a box flashed from the public image,
+# without building one. From that moment the manager's keys are trusted and
+# the image's are not: its CA, its fleet keys, and its recovery key, which
+# would otherwise verify an offline bundle Pulzr signed. The claim is minted
+# again, so the code shown is one the new manager registers.
+
+manager_cmd() {
+    local adoption input lines why
+    case "${1:-show}" in
+        show)
+            local named=false
+            [ -z "$(uci -q get pulzr.manager.url)" ] || named=true
+            printf '{"url":"%s","named":%s}\n' "${NET_URL}" "${named}"
+            return 0 ;;
+        set|clear) ;;
+        *) die "usage: pulzr-claim manager [set <file|-> | clear]" ;;
+    esac
+
+    adoption="$(uci -q get pulzr.adoption.state)" || adoption=""
+    [ "${adoption:-unadopted}" = unadopted ] \
+        || die "This gateway is ${adoption}: its manager is its adoption's now."
+
+    if [ "$1" = set ]; then
+        input="$(cat "${2:--}")" || die "Could not read the manager."
+        [ "${#input}" -le 16384 ] || die "That is too long to be a manager."
+        . "${PULZR_SHARE_DIR:-/usr/share/pulzr}/manager.sh" || die "No manager checks on this image."
+        lines="$(mktemp)" || die "Could not stage the manager."
+        if ! why="$(manager_uci "{\"manager\":${input}}" 2>&1 >"${lines}")"; then
+            rm -f "${lines}"
+            die "${why}"
+        fi
+        [ -s "${lines}" ] || { rm -f "${lines}"; die "That names no manager."; }
+        uci -q delete pulzr.manager || true
+        uci -q batch < "${lines}"
+        rm -f "${lines}"
+        rm -f "${RECOVERY_PUB}"
+    else
+        # || true here and below: this script runs under set -e, and a
+        # manager that is not there, or a service that would not restart,
+        # is no reason to stop half way.
+        uci -q delete pulzr.manager || true
+        if [ -s "${ROM_RECOVERY_PUB}" ]; then
+            cp "${ROM_RECOVERY_PUB}" "${RECOVERY_PUB}" && chmod 0644 "${RECOVERY_PUB}"
+        fi
+    fi
+    uci commit pulzr
+    log "manager is now $(uci -q get pulzr.manager.url || echo "the image's")"
+
+    NET_URL="$(uci -q get pulzr.manager.url)" || NET_URL=""
+    NET_URL="${NET_URL:-${PULZR_NET_URL:-https://app.pulzr.net}}"
+    pulzr-fleet-keys >/dev/null 2>&1 || log "could not compose authorized_keys"
+    pulzr-ssh-setup >/dev/null 2>&1 || log "could not rewrite sshd's CA"
+    if [ -f "${PULZR_SHARE_DIR:-/usr/share/pulzr}/pulzr-dst.sh" ]; then
+        . "${PULZR_SHARE_DIR:-/usr/share/pulzr}/pulzr-dst.sh" && { pulzr_dst_refresh || true; }
+    fi
+
+    # A code the old manager registered is no code for the new one.
+    rm -rf "${STATE}"
+    mint
+    /etc/init.d/pulzr-claim restart >/dev/null 2>&1 || true
+    manager_cmd show
+}
+
 reset_claim() {
     rm -rf "${STATE}"
     mint
@@ -1362,5 +1443,6 @@ case "${1:-status}" in
     note-revoked) note_revoked ;;
     advert)       advert "$2" ;;
     hello)        hello "$2" "$3" ;;
-    *)        die "usage: pulzr-claim {status|qr|register|poll|report|radios|lock|broker-password|wifi-networks|wifi-save|syslog|tunnel-test|apply|reset|reclaiming|backoff|note-revoked|advert|hello}" ;;
+    manager)      shift; manager_cmd "$@" ;;
+    *)        die "usage: pulzr-claim {status|qr|register|poll|report|radios|lock|broker-password|wifi-networks|wifi-save|syslog|tunnel-test|apply|reset|reclaiming|backoff|note-revoked|advert|hello|manager}" ;;
 esac

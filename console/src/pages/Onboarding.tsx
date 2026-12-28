@@ -1,6 +1,6 @@
 import { useState, type ReactNode } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { ExternalLink, Settings, WifiOff } from 'lucide-react';
+import { ExternalLink, Server, Settings, WifiOff } from 'lucide-react';
 import { StepCode, StepLink, StepPage, StepQr } from '@pulzr/ui';
 import { api } from '@/services/api';
 import type { ClaimQr, ClaimStatus } from '@/types';
@@ -25,6 +25,7 @@ import button from '@/components/ui/Button.module.css';
 export default function Onboarding({ onBrowse }: { onBrowse?: () => void } = {}) {
   const queryClient = useQueryClient();
   const [offline, setOffline] = useState(false);
+  const [manager, setManager] = useState(false);
 
   const status = useQuery({
     queryKey: ['claim-status'],
@@ -72,6 +73,18 @@ export default function Onboarding({ onBrowse }: { onBrowse?: () => void } = {})
     return <OfflineBundle brand={brand} onBack={() => setOffline(false)} onDone={() => status.refetch()} />;
   }
 
+  // Before the claim only: a manager comes from the adoption after it.
+  if (manager && claim.adoption === 'unadopted') {
+    return (
+      <ManagerSettings brand={brand} named={!!claim.managerNamed} onBack={() => setManager(false)}
+                       onDone={(next) => {
+                         queryClient.setQueryData(['claim-status'], next);
+                         queryClient.invalidateQueries({ queryKey: ['claim-qr'] });
+                         setManager(false);
+                       }} />
+    );
+  }
+
   return (
     <StepPage
       brand={brand}
@@ -100,6 +113,11 @@ export default function Onboarding({ onBrowse }: { onBrowse?: () => void } = {})
               This Gateway Will Never Have Internet
             </StepLink>
           )}
+          {claim.adoption === 'unadopted' && (
+            <StepLink icon={<Server size={13} strokeWidth={2} />} onClick={() => setManager(true)}>
+              Use Another Manager
+            </StepLink>
+          )}
         </>
       }
     >
@@ -107,6 +125,7 @@ export default function Onboarding({ onBrowse }: { onBrowse?: () => void } = {})
       {qr.data && <StepQr svg={qr.data.svg} label="Claim code" />}
       {qr.isError && <Notice tone="error">Could not render the QR. Use the code below.</Notice>}
       <StepCode>{claim.claimId}</StepCode>
+      {claim.managerNamed && claim.platform && <Notice tone="info">Claims at {claim.platform.host}.</Notice>}
       {!claim.online && <Notice tone="warning">No internet. The code still works from a phone with signal.</Notice>}
       {!claim.registered && claim.online && <Notice tone="info">Registering with Pulzr.</Notice>}
     </StepPage>
@@ -142,6 +161,49 @@ function OfflineBundle({ brand, onBack, onDone }: { brand: ReactNode; onBack: ()
       <TextAreaField label="Adoption Bundle" placeholder="Paste the signed bundle from Pulzr" spellCheck={false}
                      autoCapitalize="off" autoCorrect="off" value={bundle}
                      onChange={(event) => setBundle(event.target.value)} />
+      {apply.isError && <Notice tone="error">{(apply.error as Error).message}</Notice>}
+    </StepPage>
+  );
+}
+
+/**
+ * The manager to claim at, for a gateway flashed from the public image: the
+ * settings that manager gives out (its URL and the keys it signs with),
+ * pasted before the claim. The gateway checks them, trusts those keys in
+ * place of the image's, and shows a new code for that manager. pulzr-claim
+ * manager is the same from a shell.
+ */
+function ManagerSettings({ brand, named, onBack, onDone }: {
+  brand: ReactNode; named: boolean; onBack: () => void; onDone: (next: ClaimStatus) => void;
+}) {
+  const [settings, setSettings] = useState('');
+  const apply = useMutation({
+    mutationFn: (value: string | null) =>
+      api.post<{ ok: true; status: ClaimStatus }>('/claim/manager', { manager: value }),
+    onSuccess: (result) => onDone(result.status),
+  });
+  return (
+    <StepPage
+      brand={brand}
+      title="Use Another Manager"
+      actions={
+        <>
+          <Button onClick={onBack}>Back</Button>
+          {named && (
+            <Button loading={apply.isPending && apply.variables === null} onClick={() => apply.mutate(null)}>
+              Use the Default
+            </Button>
+          )}
+          <Button variant="primary" disabled={!settings.trim()} loading={apply.isPending && apply.variables !== null}
+                  onClick={() => apply.mutate(settings.trim())}>
+            Use This Manager
+          </Button>
+        </>
+      }
+    >
+      <TextAreaField label="Manager Settings" placeholder="Paste the settings from your manager" spellCheck={false}
+                     autoCapitalize="off" autoCorrect="off" value={settings}
+                     onChange={(event) => setSettings(event.target.value)} />
       {apply.isError && <Notice tone="error">{(apply.error as Error).message}</Notice>}
     </StepPage>
   );

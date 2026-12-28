@@ -120,12 +120,23 @@ let hostOf = (url) => {
     return split(split(h, '/')[0], ':')[0];
 };
 
-// The registrable domain of each Pulzr endpoint, as 25-pulzr-lan works
-// it out for the pulzr_dst set.
-let pulzrDomains = () => uniq(filter(map([hostOf(board('PULZR_NET_URL')), board('PULZR_MQTT_HOST')], (h) => {
-    let parts = split(lc(h ?? ''), '.');
-    return length(parts) >= 2 ? join('.', slice(parts, -2)) : null;
-}), (d) => d));
+// The names behind the pulzr_dst set, as pulzr-dst.sh works them out: the
+// registrable domain of each of the image's endpoints and of the broker
+// adoption gave; once an adoption named a manager (pulzr-adopt), its host and
+// its broker's whole, since their last two labels could be anybody's.
+let pulzrDomains = () => {
+    let manager = lc(hostOf(cursor.get('pulzr', 'manager', 'url')));
+    let broker = lc(cursor.get('pulzr', 'mqtt', 'host') ?? '');
+    let two = (h) => {
+        let parts = split(lc(h ?? ''), '.');
+        return length(parts) >= 2 ? join('.', slice(parts, -2)) : null;
+    };
+    let whole = (h) => index(h, '.') > 0 ? h : null;
+    let names = [two(hostOf(board('PULZR_NET_URL'))), two(board('PULZR_MQTT_HOST'))];
+    if (length(manager)) push(names, whole(manager), whole(broker));
+    else push(names, two(broker));
+    return uniq(filter(names, (d) => d));
+};
 
 let pulzrName = (name) => {
     name = lc(name);

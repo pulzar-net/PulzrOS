@@ -21,7 +21,7 @@ let _m_util = loadfile('/usr/share/pulzr/console/lib/util.uc', { raw_mode: true 
 // Declaring the names first makes every one of them a known local before any
 // body is compiled, so closures capture the binding rather than a missing
 // global and definition order stops mattering. auth.uc alone had six of these.
-let status, qr, poll, applyBundle, writeBundle, isAdopted, reclaiming, platformUrl;
+let status, qr, poll, applyBundle, writeBundle, isAdopted, reclaiming, platformUrl, setManager;
 let checkAdoption, adoptionCheckResult;
 
 let run = _m_util.run;; let runJson = _m_util.runJson;
@@ -52,6 +52,9 @@ status = function() {
         // already; the console shows whatever this says, so the next move is
         // one line in board.conf and not a hunt through React strings.
         platform: platformUrl(),
+        // Whether the platform above is one named on this gateway (pulzr-claim
+        // manager, or an adoption) rather than the image's.
+        managerNamed: length(uci.get('pulzr', 'manager', 'url') ?? '') > 0,
     };
 };
 
@@ -78,9 +81,12 @@ adoptionCheckResult = function() {
 };
 
 // The platform's base URL, and the bare host for places that want to show
-// something typeable rather than a link.
+// something typeable rather than a link. The manager an adoption named
+// (pulzr-adopt), else board.conf's.
 platformUrl = function() {
-    const url = trim(run("sed -n \"s/^PULZR_NET_URL='\\(.*\\)'$/\\1/p\" /etc/pulzr/board.conf") ?? '');
+    const named = cursor().get('pulzr', 'manager', 'url');
+    const url = (type(named) == 'string' && length(named)) ? named
+        : trim(run("sed -n \"s/^PULZR_NET_URL='\\(.*\\)'$/\\1/p\" /etc/pulzr/board.conf") ?? '');
     const base = length(url) ? url : 'https://app.pulzr.net';
     let host = base;
     host = replace(host, /^https?:\/\//, '');
@@ -145,6 +151,40 @@ applyBundle = function(req) {
     return { ok: true, status: status() };
 };
 
+// The manager to claim at, before adoption: the object an adoption bundle's
+// `manager` carries, pasted from that manager, or null for the image's.
+// pulzr-claim checks it, all or nothing, and mints a claim for it.
+setManager = function(req) {
+    if (isAdopted())
+        return { error: 'This gateway is already adopted.' };
+
+    let out;
+    if (req.manager == null) {
+        out = run('/usr/sbin/pulzr-claim manager clear 2>&1; echo "exit=$?"');
+    } else {
+        let given = type(req.manager) == 'string' ? trim(req.manager) : sprintf('%J', req.manager);
+        if (!length(given)) return { error: 'Paste the manager settings.' };
+        if (length(given) > 16384) return { error: 'That is too long to be a manager.' };
+        // mktemp's, not a fixed name: two requests cannot share it, and a
+        // link made there first cannot send the write elsewhere.
+        const path = run('mktemp /tmp/.claim-manager.XXXXXX');
+        if (!path || !writeBundle(path, given)) {
+            if (path) run(sprintf('rm -f %s', path));
+            return { error: 'Could not stage the manager.' };
+        }
+        out = run(sprintf('/usr/sbin/pulzr-claim manager set %s 2>&1; echo "exit=$?"', path));
+        run(sprintf('rm -f %s', path));
+    }
+
+    const m = match(out ?? '', /^([\s\S]*)\nexit=([0-9]+)$/) ?? match(out ?? '', /^()exit=([0-9]+)$/);
+    if (!m) return { error: 'The claim subsystem did not answer.' };
+    if (m[2] != '0') {
+        const why = trim(m[1]);
+        return { error: length(why) ? why : 'That manager was refused.' };
+    }
+    return { ok: true, status: status() };
+};
+
 writeBundle = function(path, contents) {
     const fd = open(path, 'w', 0o600);
     if (!fd) return false;
@@ -175,4 +215,4 @@ reclaiming = function() {
 // its handler in TEMPLATE mode and loads anything else through loadfile(),
 // neither of which is module mode — `export` is a syntax error there. See the
 // header of api/index.uc for the full contract.
-return { adoptionCheckResult, applyBundle, checkAdoption, isAdopted, poll, qr, reclaiming, status };
+return { adoptionCheckResult, applyBundle, checkAdoption, isAdopted, poll, qr, reclaiming, setManager, status };

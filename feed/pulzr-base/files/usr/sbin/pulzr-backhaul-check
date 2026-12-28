@@ -65,10 +65,16 @@ tunnel_state() {
 #
 # board.conf already calls PULZR_NET_URL the one place a host is named. This
 # makes that true of the probe as well, so the next move is still one line.
-_net_host="${PULZR_NET_URL#*://}"
-CHECK_HOST="${PULZR_HEALTH_HOST:-${_net_host%%/*}}"
+# A manager named at adoption (pulzr-adopt) is the host that matters instead.
+_net_host="$(uci -q get pulzr.manager.url 2>/dev/null)" || _net_host=""
+_net_host="${_net_host:-${PULZR_NET_URL}}"
+_net_host="${_net_host#*://}"
+_net_host="${_net_host%%/*}"
+_net_port=443
+case "${_net_host}" in *:*) _net_port="${_net_host##*:}"; _net_host="${_net_host%%:*}" ;; esac
+CHECK_HOST="${PULZR_HEALTH_HOST:-${_net_host}}"
 CHECK_HOST="${CHECK_HOST:-app.pulzr.net}"
-CHECK_PORT="${PULZR_HEALTH_PORT:-443}"
+CHECK_PORT="${PULZR_HEALTH_PORT:-${_net_port}}"
 
 # time_connect is 0 unless the TCP handshake completed, whatever curl does
 # afterwards — the far end answering plain HTTP on an HTTPS port with an error

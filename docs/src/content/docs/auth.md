@@ -249,10 +249,17 @@ logread | grep pulzr-net          # the key ID of every certificate login
 An image built without `boards/common/ssh/pulzr_user_ca.pub` gets no CA
 configuration and is reached with the fleet key, as before.
 
+A gateway adopted into a manager that named itself trusts that manager's CAs
+and fleet keys instead of the image's, `pulzr.manager.ssh_ca` and
+`pulzr.manager.fleet_key`, and none at all if it named none
+([The manager a bundle names](/PulzrOS/provisioning.html#the-manager-a-bundle-names)).
+The CA file then holds one line per CA.
+
 **Rotating the CA** is a firmware release: put the new public line in
 `boards/common/ssh/`, ship it, and only then switch recovery-service to the
-new private key. A gateway trusts exactly one CA, so a gateway on the old
-release refuses the new CA's certificates until it upgrades.
+new private key. A gateway on the image's CA trusts exactly one, so a gateway
+on the old release refuses the new CA's certificates until it upgrades. A
+manager that names its CAs at adoption can list the old and the new together.
 
 ### The keys in this repo
 

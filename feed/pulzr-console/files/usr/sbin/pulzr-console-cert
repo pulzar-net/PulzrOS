@@ -24,6 +24,13 @@
 # answer, and the next report says it is installed. A month before it lapses,
 # `csr` asks again with the same key.
 #
+# A gateway adopted into a manager that named its console CA (pulzr-adopt,
+# pulzr.manager.console_ca) installs only a certificate that CA issued. The
+# answer that carries it is the manager's own, over TLS, so this is not what
+# keeps a stranger's certificate out; it is what keeps a manager that has
+# moved its console CA, or a misconfigured one, from installing a
+# certificate the manager's own checks will then refuse.
+#
 # Both files are in /etc/pulzr/console, which sysupgrade keeps
 # (keep.d/pulzr), and 30-pulzr-console points uhttpd at them on every
 # boot that finds them. The self-signed pair stays beside them, untouched.
@@ -65,6 +72,21 @@ csr() {
         | openssl base64 -A
 }
 
+# issued_by_pin <pem>: true when no console CA is pinned, or the pinned one
+# issued it. -partial_chain: the pin may be an intermediate.
+issued_by_pin() {
+    local pin ca ok=1
+    pin="$(uci -q get pulzr.manager.console_ca)" || pin=""
+    [ -n "${pin}" ] || return 0
+    ca="$(mktemp)" || return 1
+    printf '%s' "${pin}" | openssl base64 -d -A 2>/dev/null \
+        | openssl x509 -inform DER -out "${ca}" 2>/dev/null \
+        && openssl verify -partial_chain -CAfile "${ca}" "$1" >/dev/null 2>&1 \
+        && ok=0
+    rm -f "${ca}"
+    return "${ok}"
+}
+
 install_cert() {
     [ -n "${1:-}" ] || die "usage: pulzr-console-cert install <base64 DER>"
     [ -s "${KEY}" ] || die "no console key to install a certificate for"
@@ -73,6 +95,7 @@ install_cert() {
         | openssl x509 -inform DER -out "${new}" 2>/dev/null || { rm -f "${new}"; die "not a certificate"; }
     [ "$(openssl x509 -in "${new}" -noout -pubkey 2>/dev/null)" = \
       "$(openssl pkey -in "${KEY}" -pubout 2>/dev/null)" ] || { rm -f "${new}"; die "certificate is not for this key"; }
+    issued_by_pin "${new}" || { rm -f "${new}"; die "certificate is not from this gateway's console CA"; }
     mv "${new}" "${CERT}"
     uci -q batch <<EOF
 set uhttpd.main.cert='${CERT}'

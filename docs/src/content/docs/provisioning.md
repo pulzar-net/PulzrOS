@@ -81,6 +81,64 @@ LAN could adopt it into their own fleet. See `install_fleet_key` in
 `build.sh`; an image built without it warns loudly and can only be adopted
 online.
 
+## The manager a bundle names
+
+An image answers to one manager, Pulzr Cloud unless it was built otherwise
+(`PULZR_NET_URL`), and trusts that manager's keys: the SSH user CA, the fleet
+keys in root's `authorized_keys`, and any console certificate it is handed.
+A gateway flashed from a public image and adopted into another operator's
+manager would still open to Pulzr's certificates, so a bundle may name its
+own:
+
+```json
+"manager": {
+  "url": "https://manager.example.net",
+  "sshUserCAs": ["ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAI… ops-ca-2027"],
+  "fleetKeys": ["ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAI… ops-fleet"],
+  "consoleCa": "<base64 DER certificate>"
+}
+```
+
+| Field | | Written to | Replaces |
+|---|---|---|---|
+| `url` | required, `https://` | `pulzr.manager.url` | `PULZR_NET_URL`: every call to the manager, the console's links, the backhaul probe, the LAN's `pulzr_dst` names |
+| `sshUserCAs` | `ssh-ed25519` lines | `pulzr.manager.ssh_ca` | the image's CA (`pulzr-ssh-setup`) |
+| `fleetKeys` | `ssh-ed25519`, `ssh-rsa` (3072 bits or more) or `ecdsa-sha2-nistp256` lines | `pulzr.manager.fleet_key` | the image's fleet keys (`pulzr-fleet-keys`) |
+| `consoleCa` | optional | `pulzr.manager.console_ca` | nothing: a console certificate is installed only if this CA issued it |
+
+A missing or empty list is none, not the image's. A bad field refuses the
+whole adoption, and nothing is written. Both take effect at once: adoption
+recomposes `authorized_keys` and rewrites sshd's CA, restarting it.
+`pulzr.edge.firmware_hosts`, unset, becomes `fw.<the manager's host>`, and
+the LAN's `pulzr_dst` set takes the manager's domain.
+
+A bundle without `manager` leaves `pulzr.manager` as it is. Pulzr Cloud sends
+none, so its gateways behave as they always have; a gateway given a manager
+keeps it across re-adoptions by that manager and across `pulzr-adopt
+--release`, and every such bundle must carry `recoveryPublicKey`. A factory
+reset returns it to the image's.
+
+### Before the claim
+
+A gateway flashed from the public image claims at the image's manager. To
+claim at another, whoever holds it before the claim pastes that manager's
+settings, the same `manager` object, into **Use Another Manager** on the
+claim page, or runs it through a shell:
+
+```
+pulzr-claim manager set manager.json     # or - for stdin
+pulzr-claim manager                      # {"url":"…","named":true}
+pulzr-claim manager clear                # the image's again
+```
+
+Only while unadopted, through the same checks, all or nothing. The keys it
+names are trusted at once and the image's are not, the image's recovery key
+included: an offline bundle Pulzr signed no longer adopts it. The claim is
+minted again for the new manager, and its bundle has to carry the manager's
+`recoveryPublicKey`, as every bundle to a gateway with a manager does. Whoever
+holds a gateway before its claim already decides whose it becomes; this is
+the same person saying where.
+
 ## When the claim is revoked
 
 Pulzr Cloud revokes every claim a gateway was adopted with when it is

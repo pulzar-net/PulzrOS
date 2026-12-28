@@ -518,6 +518,9 @@ export interface ClaimStatus {
       The UI never spells out a hostname of its own — the deployment has moved
       once already and will again. */
   platform?: { url: string; host: string };
+  /** Whether that platform was named on this gateway (before the claim, or by
+      its adoption) rather than being the image's. */
+  managerNamed?: boolean;
   /** The human-readable code in the QR, e.g. "K7M2-QP4X-9RTB". */
   claimId: string;
   /** 'reclaiming': adopted, but the claim was revoked (the gateway changed

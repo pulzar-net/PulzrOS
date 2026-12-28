@@ -30,9 +30,13 @@ mkdir -p "${STUBS}" "${STATE}"
 cat > "${STUBS}/uci" <<'EOF'
 #!/bin/sh
 [ "$1" = "-q" ] && shift
-[ "$1 $2" = "get pulzr.identity.hostname" ] || exit 1
-[ -n "${HOST:-}" ] || exit 1
-echo "${HOST}"
+case "$1 $2" in
+    "get pulzr.identity.hostname") [ -n "${HOST:-}" ] || exit 1; echo "${HOST}" ;;
+    "get pulzr.manager.console_ca") [ -n "${CONSOLE_CA:-}" ] || exit 1; echo "${CONSOLE_CA}" ;;
+    batch*) cat > /dev/null ;;
+    commit*) ;;
+    *) exit 1 ;;
+esac
 EOF
 cat > "${STUBS}/logger" <<'EOF'
 #!/bin/sh
@@ -149,6 +153,43 @@ rm -f "${STATE}/cert.pem"
 selfsigned
 check "the CA's certificate is left alone" [ "$(cat "${STATE}/signed.pem")" = signed ]
 check "the CA's key is left alone" [ "$(cat "${STATE}/signed.key")" = key ]
+
+# ── a pinned console CA ─────────────────────────────────────────────────────
+# pulzr-adopt stores the manager's console CA as base64 DER; install takes
+# only a certificate it issued. Without a pin, any certificate over the key.
+mkca() {
+    openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 30 \
+        -keyout "${SANDBOX}/$1.key" -out "${SANDBOX}/$1.pem" -subj "/CN=$1" \
+        -addext basicConstraints=critical,CA:TRUE -addext keyUsage=critical,keyCertSign 2>/dev/null
+}
+mkca manager-ca
+mkca other-ca
+rm -f "${STATE}/signed.pem" "${STATE}/signed.key"
+openssl ecparam -name prime256v1 -genkey -noout -out "${STATE}/signed.key" 2>/dev/null
+# issue <ca>: a certificate over the console key from that CA, base64 DER.
+issue() {
+    openssl req -new -key "${STATE}/signed.key" -subj /CN=console 2>/dev/null \
+        | openssl x509 -req -CA "${SANDBOX}/$1.pem" -CAkey "${SANDBOX}/$1.key" -CAcreateserial \
+            -days 10 -outform DER 2>/dev/null | openssl base64 -A
+}
+install_cert() {
+    PATH="${STUBS}:${PATH}" PULZR_CONSOLE_STATE="${STATE}" PULZR_BOARD_CONF="${BOARD}" \
+        sh "${CERT_CMD}" install "$1" 2>/dev/null
+}
+installed_by() { openssl x509 -in "${STATE}/signed.pem" -noout -issuer 2>/dev/null | grep -q "CN *= *$1"; }
+
+export CONSOLE_CA=""
+check "no pin: another CA's certificate installs" install_cert "$(issue other-ca)"
+check "and is the one installed" installed_by other-ca
+CONSOLE_CA="$(openssl x509 -in "${SANDBOX}/manager-ca.pem" -outform DER | openssl base64 -A)"
+check "pinned: the manager's CA's certificate installs" install_cert "$(issue manager-ca)"
+check "and is the one installed" installed_by manager-ca
+check "pinned: another CA's certificate is refused" not install_cert "$(issue other-ca)"
+check "and the installed one is kept" installed_by manager-ca
+check "and nothing is left half-written" [ ! -e "${STATE}/signed.pem.new" ]
+CONSOLE_CA="not base64 DER"
+check "a pin that is not a certificate refuses everything" not install_cert "$(issue manager-ca)"
+unset CONSOLE_CA
 
 # ── first boot and every upgrade ask for it ─────────────────────────────────
 check "30-pulzr-console calls it" grep -q '^/usr/sbin/pulzr-console-cert selfsigned' "${DEFAULTS}"

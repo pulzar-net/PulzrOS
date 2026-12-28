@@ -17,15 +17,22 @@
 #   * Local password sign-in is DISABLED. From here on the way in is SSO while
 #     online and signed challenge-response while offline. See
 #     console/lib/auth.uc for the reasoning.
+#   * If the bundle names a manager, that manager is the one the gateway
+#     answers to from here on, and the only one root trusts: its URL, its SSH
+#     user CAs, its fleet keys and its console CA replace the image's. See
+#     "THE MANAGER" below.
 #
 # The adoption code is short-lived and single-use, minted by Pulzr Cloud when
 # an operator starts onboarding. It is not a credential — it authorises exactly
 # one gateway to claim exactly one pending record.
 
-. /etc/pulzr/board.conf
+# Both overridable so scripts/test-adopt.sh can run this against a sandbox.
+. "${PULZR_BOARD_CONF:-/etc/pulzr/board.conf}"
+STATE="${PULZR_STATE_DIR:-/etc/pulzr}"
 
-NET_URL="${PULZR_NET_URL:-https://app.pulzr.net}"
-STATE=/etc/pulzr
+# The manager an adoption named, else the image's (see THE MANAGER).
+NET_URL="$(uci -q get pulzr.manager.url)" || NET_URL=""
+NET_URL="${NET_URL:-${PULZR_NET_URL:-https://app.pulzr.net}}"
 
 die() { echo "$*" >&2; exit 1; }
 
@@ -185,11 +192,54 @@ check() {
     answer '{"adopted":false,"checked":true,"released":true}'
 }
 
+# ── THE MANAGER ─────────────────────────────────────────────────────────────
+#
+# An image names one manager, Pulzr Cloud unless it was built otherwise
+# (PULZR_NET_URL), and trusts that manager's keys: the SSH user CA, the fleet
+# keys in root's authorized_keys and, implicitly, whatever console certificate
+# it is handed. A public image built that way is fine for Pulzr's gateways and
+# wrong for anybody else's: a box a dealer adopts into the dealer's own manager
+# would still open to a certificate Pulzr signs.
+#
+# So a bundle may carry a `manager` object, and when it does it replaces the
+# image's answer to every one of those questions:
+#
+#   url         https://, the manager's base URL; every call to the manager
+#               goes there (pulzr.manager.url)
+#   sshUserCAs  ssh-ed25519 lines; root takes certificates from these and no
+#               other CA (pulzr.manager.ssh_ca, pulzr-ssh-setup)
+#   fleetKeys   ssh-ed25519, ssh-rsa (3072 bits or more) or
+#               ecdsa-sha2-nistp256 lines; root's
+#               authorized_keys (pulzr.manager.fleet_key, pulzr-fleet-keys)
+#   consoleCa   base64 DER, optional; the console takes a signed certificate
+#               only if this CA issued it (pulzr.manager.console_ca,
+#               pulzr-console-cert)
+#
+# and the bundle's recoveryPublicKey, optional otherwise, is required: the
+# image's is Pulzr's, and it signs console sign-ins and offline recovery.
+#
+# Missing or empty lists mean none, not the image's: a manager that names
+# itself and no CA wants no certificate to open this gateway, and falling back
+# to the image's CA would hand it to the operator the box was taken from.
+#
+# All or nothing. A manager object with one bad field refuses the adoption,
+# rather than adopting into a manager whose keys were half written.
+#
+# A bundle with no manager object leaves pulzr.manager as it was: Pulzr Cloud
+# sends none and its gateways behave exactly as before, and a gateway that
+# was given a manager keeps it across a re-adoption by that manager. Release
+# keeps it too (release is local-only and hands the box to nobody); a factory
+# reset is what returns a gateway to its image's manager.
+
+# The checks and the uci lines are manager.sh's, which pulzr-bootprov will
+# share for a first-boot seed: JSON in, uci lines or a reason out.
+. "${PULZR_SHARE_DIR:-/usr/share/pulzr}/manager.sh"
+
 # ── installing a bundle ─────────────────────────────────────────────────────
 
 install_bundle() {
     local response="$1"
-    local org recovery mqtt_user mqtt_pass mqtt_host mqtt_prefix
+    local org recovery mqtt_user mqtt_pass mqtt_host mqtt_prefix manager
 
     org="$(echo "${response}" | jsonfilter -e '@.org')"
     recovery="$(echo "${response}" | jsonfilter -e '@.recoveryPublicKey')"
@@ -208,11 +258,33 @@ install_bundle() {
         die "No recovery anchor available; refusing to adopt. Local sign-in is left enabled."
     fi
 
+    # Before anything is written: a manager this gateway cannot take is no
+    # adoption at all.
+    # The uci lines to a file and the reason alone to the message.
+    local why lines
+    lines="$(mktemp)" || die "Could not stage the adoption."
+    if why="$(manager_uci "${response}" 2>&1 >"${lines}")"; then
+        manager="$(cat "${lines}")"
+        rm -f "${lines}"
+    else
+        rm -f "${lines}"
+        uci -q set pulzr.adoption.state='unadopted'; uci commit pulzr
+        die "Refusing to adopt: ${why}. Local sign-in is left enabled."
+    fi
+    # The image's recovery key is the image's manager's: kept, it would sign
+    # console sign-ins and recovery for a gateway another manager adopted,
+    # named in this bundle or before the claim (pulzr-claim manager).
+    if [ -z "${recovery}" ] && { [ -n "${manager}" ] || [ -n "$(uci -q get pulzr.manager.url)" ]; }; then
+        uci -q set pulzr.adoption.state='unadopted'; uci commit pulzr
+        die "Refusing to adopt: the manager named no recovery key. Local sign-in is left enabled."
+    fi
+
     if [ -n "${recovery}" ]; then
         echo "${recovery}" > "${STATE}/recovery.pub"
         chmod 0644 "${STATE}/recovery.pub"
     fi
 
+    [ -z "${manager}" ] || { uci -q delete pulzr.manager; printf '%s\n' "${manager}" | uci -q batch; }
     uci -q batch <<EOF
 set pulzr.adoption.state='adopted'
 set pulzr.adoption.org='${org}'
@@ -228,6 +300,17 @@ EOF
     # The cleartext first-boot password is meaningless now that local sign-in
     # is off, and leaving it on disk is a liability with no upside.
     rm -f "${STATE}/console/initial-password" "${STATE}/console/password-is-initial"
+
+    # What root trusts, now rather than at the next boot. pulzr-ssh-setup
+    # restarts sshd if what it trusts changed.
+    if [ -n "${manager}" ]; then
+        pulzr-fleet-keys >/dev/null 2>&1 || logger -t adopt "could not compose authorized_keys"
+        pulzr-ssh-setup >/dev/null 2>&1 || logger -t adopt "could not apply the manager's SSH CA"
+        # The LAN's pulzr_dst names, which otherwise learn the manager only at
+        # the next upgrade.
+        . "${PULZR_SHARE_DIR:-/usr/share/pulzr}/pulzr-dst.sh" && pulzr_dst_refresh
+        logger -t adopt "manager is $(uci -q get pulzr.manager.url)"
+    fi
 
     # Enrols this gateway's WireGuard key and brings the management tunnel up.
     # Backgrounded inside: Pulzr Cloud may not answer straight away.
