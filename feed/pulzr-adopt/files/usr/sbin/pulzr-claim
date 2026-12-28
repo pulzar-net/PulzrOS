@@ -1385,12 +1385,15 @@ manager_cmd() {
             die "${why}"
         fi
         [ -s "${lines}" ] || { rm -f "${lines}"; die "That names no manager."; }
-        uci -q delete pulzr.manager
+        uci -q delete pulzr.manager || true
         uci -q batch < "${lines}"
         rm -f "${lines}"
         rm -f "${RECOVERY_PUB}"
     else
-        uci -q delete pulzr.manager
+        # || true here and below: this script runs under set -e, and a
+        # manager that is not there, or a service that would not restart,
+        # is no reason to stop half way.
+        uci -q delete pulzr.manager || true
         if [ -s "${ROM_RECOVERY_PUB}" ]; then
             cp "${ROM_RECOVERY_PUB}" "${RECOVERY_PUB}" && chmod 0644 "${RECOVERY_PUB}"
         fi
@@ -1403,13 +1406,13 @@ manager_cmd() {
     pulzr-fleet-keys >/dev/null 2>&1 || log "could not compose authorized_keys"
     pulzr-ssh-setup >/dev/null 2>&1 || log "could not rewrite sshd's CA"
     if [ -f "${PULZR_SHARE_DIR:-/usr/share/pulzr}/pulzr-dst.sh" ]; then
-        . "${PULZR_SHARE_DIR:-/usr/share/pulzr}/pulzr-dst.sh" && pulzr_dst_refresh
+        . "${PULZR_SHARE_DIR:-/usr/share/pulzr}/pulzr-dst.sh" && { pulzr_dst_refresh || true; }
     fi
 
     # A code the old manager registered is no code for the new one.
     rm -rf "${STATE}"
     mint
-    /etc/init.d/pulzr-claim restart >/dev/null 2>&1
+    /etc/init.d/pulzr-claim restart >/dev/null 2>&1 || true
     manager_cmd show
 }
 

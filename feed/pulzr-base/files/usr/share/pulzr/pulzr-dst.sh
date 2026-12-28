@@ -46,11 +46,13 @@ pulzr_dst_domains() {
 pulzr_dst_refresh() {
 	local domain
 	uci -q get dhcp.pulzr_dst >/dev/null || return 0
-	uci -q delete dhcp.pulzr_dst.domain
+	# || true: a caller may run under set -e, and an empty list is not there
+	# to delete.
+	uci -q delete dhcp.pulzr_dst.domain || true
 	for domain in $(pulzr_dst_domains); do
-		uci -q add_list dhcp.pulzr_dst.domain="${domain}"
+		uci -q add_list dhcp.pulzr_dst.domain="${domain}" || true
 	done
-	uci commit dhcp
-	/etc/init.d/dnsmasq reload >/dev/null 2>&1
+	uci commit dhcp || true
+	/etc/init.d/dnsmasq reload >/dev/null 2>&1 || true
 	return 0
 }
