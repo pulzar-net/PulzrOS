@@ -21,7 +21,7 @@ let _m_util = loadfile('/usr/share/pulzr/console/lib/util.uc', { raw_mode: true 
 // Declaring the names first makes every one of them a known local before any
 // body is compiled, so closures capture the binding rather than a missing
 // global and definition order stops mattering. auth.uc alone had six of these.
-let status, qr, poll, applyBundle, writeBundle, isAdopted, reclaiming, platformUrl, setManager, takeSeed;
+let status, qr, poll, applyBundle, writeBundle, exitOf, isAdopted, reclaiming, platformUrl, setManager, takeSeed;
 let checkAdoption, adoptionCheckResult;
 
 let run = _m_util.run;; let runJson = _m_util.runJson;
@@ -176,12 +176,10 @@ setManager = function(req) {
         run(sprintf('rm -f %s', path));
     }
 
-    const m = match(out ?? '', /^([\s\S]*)\nexit=([0-9]+)$/) ?? match(out ?? '', /^()exit=([0-9]+)$/);
-    if (!m) return { error: 'The claim subsystem did not answer.' };
-    if (m[2] != '0') {
-        const why = trim(m[1]);
-        return { error: length(why) ? why : 'That manager was refused.' };
-    }
+    const r = exitOf(out);
+    if (!r) return { error: 'The claim subsystem did not answer.' };
+    if (r.code != '0')
+        return { error: length(r.why) ? r.why : 'That manager was refused.' };
     return { ok: true, status: status() };
 };
 
@@ -203,13 +201,22 @@ takeSeed = function(req) {
     const out = run(sprintf('/usr/sbin/pulzr-seed take %s 2>&1; echo "exit=$?"', path));
     run(sprintf('rm -f %s', path));
 
-    const m = match(out ?? '', /^([\s\S]*)\nexit=([0-9]+)$/) ?? match(out ?? '', /^()exit=([0-9]+)$/);
-    if (!m) return { error: 'The seed reader did not answer.' };
-    if (m[2] != '0') {
-        const why = trim(m[1]);
-        return { status: m[2] == '3' ? 403 : 400, error: length(why) ? why : 'That seed was refused.' };
-    }
+    const r = exitOf(out);
+    if (!r) return { error: 'The seed reader did not answer.' };
+    if (r.code != '0')
+        return { status: r.code == '3' ? 403 : 400, error: length(r.why) ? r.why : 'That seed was refused.' };
     return { ok: true, seed: runJson('/usr/sbin/pulzr-seed status') };
+};
+
+// What `cmd 2>&1; echo "exit=$?"` printed: its exit status and the words
+// before it. Split at the last exit=, so no regex has to match a newline.
+exitOf = function(out) {
+    out = out ?? '';
+    const at = rindex(out, 'exit=');
+    if (at < 0) return null;
+    const code = trim(substr(out, at + 5));
+    if (!match(code, /^[0-9]+$/)) return null;
+    return { code: code, why: trim(substr(out, 0, at)) };
 };
 
 writeBundle = function(path, contents) {

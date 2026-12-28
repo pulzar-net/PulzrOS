@@ -1,0 +1,5 @@
+# A seed not yet spent: one posted to the console, and the code it is
+# spending with what it said (pulzr-seed). An upgrade before the uplink came
+# up would otherwise lose the code, and the gateway would wait to be scanned.
+/etc/pulzr/seed.json
+/etc/pulzr/seed/
