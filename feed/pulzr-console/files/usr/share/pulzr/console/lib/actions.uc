@@ -92,6 +92,10 @@ const ACTIONS = {
         return claim.setManager(req);
     },
     checkAdoption: (req, s) => claim.checkAdoption(),
+    claimSeed: (req, s) => {
+        auth.audit('claim.seed', { by: s.subject });
+        return claim.takeSeed(req);
+    },
 
     // ── access ──────────────────────────────────────────────────────────────
     setAp: (req, s) => access.setAp(req),

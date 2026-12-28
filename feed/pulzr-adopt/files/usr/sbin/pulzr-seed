@@ -7,6 +7,10 @@
 #                         gateway, forget it on an adopted one
 #   pulzr-seed spend    spend the seed's adoption code (pulzr-claim-loop)
 #   pulzr-seed status   what was loaded, as JSON
+#   pulzr-seed take <file|->
+#                       a seed posted to the console (POST /api/claim/seed):
+#                         checked, kept as /etc/pulzr/seed.json in place of
+#                         any other, and loaded. Exits 3 when adopted.
 #
 # ── WHERE ──────────────────────────────────────────────────────────────────
 #
@@ -323,6 +327,39 @@ spend() {
     return 1
 }
 
+# A seed handed over now, by whoever signed in to the console: it becomes the
+# one seed on this gateway, where boot finds it again until it is spent.
+take() {
+    local src="${1:--}" work why
+    if adopted; then
+        echo "This gateway is already adopted." >&2
+        return 3
+    fi
+    work="$(umask 077; mktemp)" || return 1
+    if [ "${src}" = - ]; then
+        head -c $((MAX_BYTES + 1)) > "${work}"
+    else
+        head -c $((MAX_BYTES + 1)) < "${src}" > "${work}" || { rm -f "${work}"; return 1; }
+    fi
+    if ! why="$(check "${work}" 2>&1)"; then
+        rm -f "${work}"
+        echo "${why}" >&2
+        return 1
+    fi
+    mkdir -p "${SEED_ETC%/*}"
+    ( umask 077; cp "${work}" "${SEED_ETC}" ) || { rm -f "${work}"; return 1; }
+    rm -f "${work}"
+    # A card's seed would be read first at the next boot.
+    if boot_open rw; then
+        rm -f "${BOOT}/${SEED_FAT}"
+        boot_close
+    fi
+    if ! load; then
+        rm -f "${SEED_ETC}"
+        return 1
+    fi
+}
+
 status() {
     local loaded=false code=false
     [ -s "${STATE}/loaded" ] && loaded=true
@@ -335,5 +372,6 @@ case "${1:-status}" in
     boot)   if adopted; then forget; else load; fi ;;
     spend)  spend ;;
     status) status ;;
+    take)   take "${2:--}" ;;
     *)      echo "usage: pulzr-seed {boot|spend|status}" >&2; exit 2 ;;
 esac

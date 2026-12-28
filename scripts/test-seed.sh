@@ -293,5 +293,50 @@ check "adopted: no code" [ ! -e "${SANDBOX}/state/code" ]
 check "adopted: the card's seed is deleted" [ ! -e "${CARD}" ]
 check "adopted: and the archive's" [ ! -e "${SANDBOX}/etc-seed.json" ]
 
+# ── a seed posted to the console (pulzr-seed take) ──────────────────────────
+
+fresh
+write_seed "${CARD}" 'name="the card"'
+write_seed "${SANDBOX}/posted.json" 'name="posted"'
+check "take: from a file" seed take "${SANDBOX}/posted.json"
+check "take: it is applied" is pulzr.seed.name posted
+check "take: from /etc" is pulzr.seed.from etc
+check "take: kept where boot reads it" cmp -s "${SANDBOX}/posted.json" "${SANDBOX}/etc-seed.json"
+check "take: the card's is gone, so boot does not read it first" [ ! -e "${CARD}" ]
+check "take: its code waits" [ -s "${SANDBOX}/state/code" ]
+check "take: boot again changes nothing" seed boot
+check "take: still the posted one" is pulzr.seed.name posted
+check "take: once" sets 1
+
+fresh
+write_seed "${SANDBOX}/posted.json" 'name="from stdin"'
+check "take: from stdin" sh -c 'sh "$1" take - < "$2" >/dev/null 2>&1' sh "${SEED}" "${SANDBOX}/posted.json"
+check "take: applied" is pulzr.seed.name "from stdin"
+
+fresh
+write_seed "${SANDBOX}/posted.json" 'seedVersion=2'
+check "take: a bad seed is refused" not seed take "${SANDBOX}/posted.json"
+check "take: with why" grep -q "not a version 1 seed" "${SANDBOX}/out"
+check "take: nothing kept" [ ! -e "${SANDBOX}/etc-seed.json" ]
+check "take: nothing applied" not sets 1
+
+fresh
+write_seed "${SANDBOX}/posted.json"
+export CLAIM_REFUSE="the manager's URL is not an https:// URL"
+check "take: a manager pulzr-claim refuses: refused" not seed take "${SANDBOX}/posted.json"
+unset CLAIM_REFUSE
+check "take: and not kept for the next boot" [ ! -e "${SANDBOX}/etc-seed.json" ]
+
+fresh
+python3 -c "print('{\"seedVersion\":1,\"name\":\"' + 'x' * 17000 + '\"}')" > "${SANDBOX}/posted.json"
+check "take: over 16 KiB: refused" not seed take "${SANDBOX}/posted.json"
+
+fresh
+write_seed "${SANDBOX}/posted.json"
+"${STUBS}/uci" set pulzr.adoption.state=adopted
+seed take "${SANDBOX}/posted.json"; rc=$?
+check "take: adopted exits 3" [ "${rc}" = 3 ]
+check "take: adopted applies nothing" not sets 1
+
 echo "${pass} passed"
 exit "${fail}"

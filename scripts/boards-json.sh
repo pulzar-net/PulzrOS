@@ -13,7 +13,8 @@
 #
 #   card        <id>.img.gz, the seed in the FAT boot partition
 #   sysupgrade  <id>-sysupgrade.img.gz, else <id>.bin, on a box already
-#               running PulzrOS, the seed in the config archive
+#               running PulzrOS, uploaded to its console and the seed
+#               posted there (POST /api/claim/seed)
 #   and the routes a board's PULZR_PROVISION_ROUTES names, each with <id>.bin:
 #   vendor-ssh  the vendor's own firmware, over SSH; config archive
 #   uboot-tftp  U-Boot over serial and TFTP; the seed through the local API
@@ -42,9 +43,9 @@ have="$(ls -1 "${dir}" | jq -R . | jq -s .)"
               {method: "card", image: image($b.id; ".img.gz"), seed: "fat"}
             else empty end ]
         + [ if has($b.id; "-sysupgrade.img.gz") then
-              {method: "sysupgrade", image: image($b.id; "-sysupgrade.img.gz"), seed: "config-archive"}
+              {method: "sysupgrade", image: image($b.id; "-sysupgrade.img.gz"), seed: "local-api"}
             elif has($b.id; ".bin") then
-              {method: "sysupgrade", image: image($b.id; ".bin"), seed: "config-archive"}
+              {method: "sysupgrade", image: image($b.id; ".bin"), seed: "local-api"}
             else empty end ]
         + [ $b.routes[] | select(has($b.id; ".bin"))
             | {method: ., image: image($b.id; ".bin"), seed: seed} ]

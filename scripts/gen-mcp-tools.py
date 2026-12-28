@@ -47,6 +47,7 @@ EXCLUDED = {
     'POST /api/claim/check-adoption': 'adoption, done by a person with the claim code',
     'GET /api/claim/check-adoption': 'adoption, done by a person with the claim code',
     'POST /api/claim/manager': 'which manager a gateway trusts is a person\'s to choose, before adoption',
+    'POST /api/claim/seed': 'a seed names the manager to trust and a code to spend: a person\'s, before adoption',
     'GET /api/setup/identity': 'setup from the Pulzar app, before adoption',
     'GET /api/setup/state': 'setup from the Pulzar app, before adoption',
     'GET /api/setup/wifi/scan': 'setup from the Pulzar app, before adoption',
