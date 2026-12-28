@@ -308,7 +308,7 @@ fresh
 printf '%s\n' 'dhcp.pulzr_dst=ipset' 'dhcp.pulzr_dst.domain=pulzr.net' >> "${UCI_DB}"
 bundle "$(manager url=https://manager.dealer.example:8443 "sshUserCAs=[\"${CA1}\"]")"
 check "adopts" apply
-check "the set names the manager's domain beside Pulzr's" is dhcp.pulzr_dst.domain "pulzr.net example.net dealer.example"
+check "the set names the manager's host beside Pulzr's domain" is dhcp.pulzr_dst.domain "pulzr.net manager.dealer.example mqtt.example.net"
 
 fresh
 printf '%s\n' 'dhcp.pulzr_dst=ipset' 'dhcp.pulzr_dst.domain=pulzr.net' >> "${UCI_DB}"
@@ -325,8 +325,9 @@ domains() { sh -c '. "$1"; . "$2"; pulzr_dst_domains' sh "${BOARD}" "${PULZR_SHA
 fresh
 check "no manager: the image's" [ "$(domains)" = "pulzr.net" ]
 "${STUBS}/uci" set pulzr.mqtt.host=mqtt.example.net
-"${STUBS}/uci" set pulzr.manager.url=https://a.b.dealer.example/x
-check "the broker and the manager too, once each" [ "$(domains)" = "pulzr.net example.net dealer.example" ]
+check "no manager: the broker's last two labels, as before" [ "$(domains)" = "pulzr.net example.net" ]
+"${STUBS}/uci" set pulzr.manager.url=https://x.dealer.co.uk/x
+check "a manager: its host and its broker's whole, not co.uk" [ "$(domains)" = "pulzr.net x.dealer.co.uk mqtt.example.net" ]
 
 # ── pulzr-fleet-keys ────────────────────────────────────────────────────────
 

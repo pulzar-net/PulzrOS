@@ -6,20 +6,39 @@
 # manager, which would otherwise wait for the next upgrade to be reachable.
 # pulzr-dns works out the same list for itself.
 
-# The registrable domain of each endpoint: the image's, the broker the
-# gateway was given, and the manager adoption named. dnsmasq matches a
-# domain's subdomains too.
+_pulzr_dst_add() {
+	case " ${_pulzr_dst} " in *" $1 "*) ;; *) _pulzr_dst="${_pulzr_dst} $1" ;; esac
+}
+
+_pulzr_dst_host() {
+	local host="${1#*://}"
+	host="${host%%/*}"
+	echo "${host%%:*}"
+}
+
+# The registrable domain of each of the image's endpoints and of the broker
+# the gateway was given, taken as the last two labels. Once an adoption named
+# a manager, its host and its broker's go in whole instead: they may be
+# anybody's, and their last two labels could be co.uk or herokuapp.com.
+# dnsmasq matches a name's subdomains too.
 pulzr_dst_domains() {
-	local host domain domains=""
-	for host in "${PULZR_NET_URL:-}" "${PULZR_MQTT_HOST:-}" \
-	            "$(uci -q get pulzr.mqtt.host)" "$(uci -q get pulzr.manager.url)"; do
+	local host domain manager broker
+	_pulzr_dst=""
+	manager="$(_pulzr_dst_host "$(uci -q get pulzr.manager.url)")"
+	broker="$(uci -q get pulzr.mqtt.host)"
+	set -- "${PULZR_NET_URL:-}" "${PULZR_MQTT_HOST:-}"
+	[ -n "${manager}" ] || set -- "$@" "${broker}"
+	for host in "$@"; do
 		[ -n "${host}" ] || continue
-		host="${host#*://}"; host="${host%%/*}"; host="${host%%:*}"
-		domain="$(echo "${host}" | awk -F. 'NF >= 2 { print $(NF-1) "." $NF }')"
-		[ -n "${domain}" ] || continue
-		case " ${domains} " in *" ${domain} "*) ;; *) domains="${domains} ${domain}" ;; esac
+		domain="$(_pulzr_dst_host "${host}" | awk -F. 'NF >= 2 { print $(NF-1) "." $NF }')"
+		[ -z "${domain}" ] || _pulzr_dst_add "${domain}"
 	done
-	echo "${domains# }"
+	if [ -n "${manager}" ]; then
+		for host in "${manager}" "$(_pulzr_dst_host "${broker}")"; do
+			case "${host}" in *.*) _pulzr_dst_add "${host}" ;; esac
+		done
+	fi
+	echo "${_pulzr_dst# }"
 }
 
 # Rewrites the set's names on a gateway that has it (pulzr-lan), and has
