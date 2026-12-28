@@ -149,6 +149,7 @@ const PROVISIONING_ONLY = {
     'POST /api/claim/poll': true,
     'POST /api/claim/apply': true,
     'POST /api/claim/manager': true,
+    'POST /api/claim/seed': true,
     'GET  /api/setup/identity': true,
     'GET  /api/setup/state': true,
     'POST /api/setup/hello': true,
@@ -555,6 +556,11 @@ const ROUTES = {
     'POST /api/claim/manager': (env, req, s) => {
         const result = actions.claimManager(req, s);
         return result.error ? error(400, result.error) : respond(200, result);
+    },
+    // A seed, as a card would carry one (lib/claim.uc takeSeed).
+    'POST /api/claim/seed': (env, req, s) => {
+        const result = actions.claimSeed(req, s);
+        return result.error ? error(result.status ?? 400, result.error) : respond(200, result);
     },
     'GET  /api/setup/identity': (env) => setupAp(env, () => setup.identity()),
     'GET  /api/setup/state':    (env) => setupAp(env, () => setup.state()),

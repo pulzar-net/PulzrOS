@@ -7,6 +7,10 @@
 #                         gateway, forget it on an adopted one
 #   pulzr-seed spend    spend the seed's adoption code (pulzr-claim-loop)
 #   pulzr-seed status   what was loaded, as JSON
+#   pulzr-seed take <file|->
+#                       a seed posted to the console (POST /api/claim/seed):
+#                         checked, kept as /etc/pulzr/seed.json in place of
+#                         any other, and loaded. Exits 3 when adopted.
 #
 # ── WHERE ──────────────────────────────────────────────────────────────────
 #
@@ -44,8 +48,13 @@
 #
 # Once the gateway is adopted, by the seed's code or by a scan, the seed is
 # deleted from both places: it holds a Wi-Fi passphrase and an adoption code.
-# Nothing here listens on the network: a seed arrives only on the card or
-# inside a config archive, both of which mean holding the device.
+# A seed arrives on the card, inside a config archive, or posted to the
+# console (take) by someone signed in to it with the gateway's password; the
+# console route stops answering once the gateway is adopted.
+#
+# A new seed replaces the old one's code, spent or not: the code waits
+# aside while the new manager is set, so the claim loop never spends an old
+# code with a new manager, and comes back only if that manager is refused.
 
 set -u
 
@@ -219,17 +228,20 @@ load() {
         return 1
     fi
 
+    mkdir -p "${STATE}"
+    chmod 0700 "${STATE}"
+    # Out of the claim loop's reach while the manager changes.
+    [ -e "${STATE}/code" ] && mv -f "${STATE}/code" "${STATE}/code.old"
     m="$(field "${work}" '@.manager')" || m=""
     if [ -n "${m}" ]; then
         if ! why="$(printf '%s' "${m}" | pulzr-claim manager set - 2>&1 >/dev/null)"; then
+            [ -e "${STATE}/code.old" ] && mv -f "${STATE}/code.old" "${STATE}/code"
             rm -f "${work}"
             err "the seed in ${from} was refused: ${why}"
             return 1
         fi
     fi
-
-    mkdir -p "${STATE}"
-    chmod 0700 "${STATE}"
+    rm -f "${STATE}/code.old"
     v="$(field "${work}" '@.claim.code')" || v=""
     if [ -n "${v}" ]; then
         ( umask 077; printf '%s\n' "${v}" > "${STATE}/code" )
@@ -323,6 +335,55 @@ spend() {
     return 1
 }
 
+# A seed handed over now, by whoever signed in to the console: it becomes the
+# one seed on this gateway, where boot finds it again until it is spent.
+take() {
+    local src="${1:--}" work why
+    if adopted; then
+        echo "This gateway is already adopted." >&2
+        return 3
+    fi
+    work="$(umask 077; mktemp)" || return 1
+    if [ "${src}" = - ]; then
+        head -c $((MAX_BYTES + 1)) > "${work}"
+    else
+        head -c $((MAX_BYTES + 1)) < "${src}" > "${work}" || { rm -f "${work}"; return 1; }
+    fi
+    if ! why="$(check "${work}" 2>&1)"; then
+        rm -f "${work}"
+        echo "${why}" >&2
+        return 1
+    fi
+    mkdir -p "${SEED_ETC%/*}"
+    ( umask 077; cp "${work}" "${SEED_ETC}" ) || { rm -f "${work}"; return 1; }
+    rm -f "${work}"
+    # A card's seed would be read first at the next boot: it goes, or this
+    # one is not taken.
+    if boot_open ro; then
+        if [ -e "${BOOT}/${SEED_FAT}" ]; then
+            boot_close
+            if boot_open rw; then
+                rm -f "${BOOT}/${SEED_FAT}" 2>/dev/null
+                boot_close
+            fi
+            if boot_open ro && [ -e "${BOOT}/${SEED_FAT}" ]; then
+                boot_close
+                rm -f "${SEED_ETC}"
+                echo "The card's ${SEED_FAT} could not be deleted, and the next boot would read it instead: delete it from the card." >&2
+                return 1
+            fi
+        fi
+        [ -z "${BOOT}" ] || boot_close
+    fi
+    # The same seed posted again, say after its code was refused, is applied
+    # again rather than taken for one already loaded.
+    rm -f "${STATE}/loaded"
+    if ! load; then
+        rm -f "${SEED_ETC}"
+        return 1
+    fi
+}
+
 status() {
     local loaded=false code=false
     [ -s "${STATE}/loaded" ] && loaded=true
@@ -335,5 +396,6 @@ case "${1:-status}" in
     boot)   if adopted; then forget; else load; fi ;;
     spend)  spend ;;
     status) status ;;
-    *)      echo "usage: pulzr-seed {boot|spend|status}" >&2; exit 2 ;;
+    take)   take "${2:--}" ;;
+    *)      echo "usage: pulzr-seed {boot|spend|status|take <file|->}" >&2; exit 2 ;;
 esac
