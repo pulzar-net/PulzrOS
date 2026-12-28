@@ -17,7 +17,9 @@
 #               posted there (POST /api/claim/seed)
 #   and the routes a board's PULZR_PROVISION_ROUTES names, each with <id>.bin:
 #   vendor-ssh  the vendor's own firmware, over SSH; config archive
-#   uboot-tftp  U-Boot over serial and TFTP; the seed through the local API
+#   uboot-tftp  U-Boot over serial and TFTP; no seed: a RAK's initial
+#               password is only in root's login banner, so nothing signs in
+#               to post one
 #   gl-failsafe GL.iNet's failsafe upload page; no seed
 #
 # Not signed: an asset named here is used only once its own .pulzr.json has
@@ -34,7 +36,7 @@ have="$(ls -1 "${dir}" | jq -R . | jq -s .)"
 "${ROOT_DIR}/scripts/board-facts.sh" | jq --arg v "${tag#v}" --argjson have "${have}" '
   def has($id; $suffix): ($have | index("PulzrOS-\($v)-\($id)\($suffix)")) != null;
   def image($id; $suffix): "PulzrOS-{version}-\($id)\($suffix)";
-  def seed: {"vendor-ssh": "config-archive", "uboot-tftp": "local-api", "gl-failsafe": "none"}[.];
+  def seed: {"vendor-ssh": "config-archive", "uboot-tftp": "none", "gl-failsafe": "none"}[.];
   {
     schema: 1,
     boards: [

@@ -150,8 +150,8 @@ for WisGateOS and U-Boot (57600 8N1, menu 1 or 2 only, never 7 or 9; U-Boot's
 MAC on the RAK7268CV2 is multicast, so TFTP from Linux or Windows on a direct
 cable), and
 [`gl-sft1200/openwrt/README.md`](https://github.com/pulzar-net/PulzrOS/blob/main/boards/glinet/gl-sft1200/openwrt/README.md)
-for the Opal. A gateway installed through the failsafe page comes up unseeded
-and is adopted the ordinary way.
+for the Opal. A gateway installed through U-Boot or the failsafe page comes up
+unseeded and is adopted the ordinary way.
 
 ## Re-flashing a card that has run PulzrOS before
 
