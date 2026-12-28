@@ -463,30 +463,46 @@ poll() {
 #
 # Exits 0 adopted, 3 when the code is refused (wrong, spent, expired or
 # another gateway's: the claim stays registered and showing, to be scanned),
-# 1 for no answer, which is worth another try.
+# 1 for no answer, which is worth another try. A 408, a 429 or a 5xx is no
+# answer: the code is kept, and not tried again before its Retry-After (a
+# minute when it gives none, an hour at most).
 redeem() {
-    local input raw status response state
+    local input raw status response state hdr wait
     ensure_identity
     adopted && return 0
     input="$(cat)"
+    [ "$(date +%s)" -ge "$(cat "${STATE}/redeem-after" 2>/dev/null || echo 0)" ] || return 1
     case "${input}" in
         '{"code":"'*'}') ;;
         *) echo "redeem takes {\"code\": ...} on stdin" >&2; return 2 ;;
     esac
     registered || register_dir "${STATE}" || return 1
 
-    raw="$(call /api/v1/gateway-ops/adopt \
-        "$(printf '%s,"eui":"%s","claimId":"%s","secret":"%s"}' \
+    # call()'s request, with its headers kept for Retry-After.
+    hdr="$(mktemp)"
+    raw="$(printf '%s,"eui":"%s","claimId":"%s","secret":"%s"}' \
               "${input%?}" "$(uci -q get pulzr.identity.gateway_eui || true)" \
-              "$(claim_id)" "$(secret_in "${STATE}")")")" || {
+              "$(claim_id)" "$(secret_in "${STATE}")" \
+        | curl -sS --max-time 20 -D "${hdr}" -w '\n%{http_code}' -X POST \
+              "${NET_URL}/api/v1/gateway-ops/adopt" \
+              -H 'Content-Type: application/json' --data-binary @- 2>&1)" || {
+        rm -f "${hdr}"
         mark_unreached
         return 1
     }
+    wait="$(tr -d '\r' < "${hdr}" | awk -F': *' 'tolower($1) == "retry-after" && $2 ~ /^[0-9]+$/ { print $2 }' | tail -n1)"
+    rm -f "${hdr}"
     mark_reached
     status="$(echo "${raw}" | tail -n1)"
     response="$(echo "${raw}" | sed '$d')"
     case "${status}" in
-        2??) ;;
+        408|429|5??)
+            wait="${wait:-60}"
+            [ "${wait}" -le 3600 ] || wait=3600
+            echo $(( $(date +%s) + wait )) > "${STATE}/redeem-after"
+            log "the seed's adoption code was not taken yet (${status}); again in ${wait} s"
+            return 1 ;;
+        2??) rm -f "${STATE}/redeem-after" ;;
         400|403|404|409|410)
             log "the seed's adoption code was refused (${status}): $(printf '%s' "${response}" | jsonfilter -e '@.error' 2>/dev/null || true)"
             return 3 ;;

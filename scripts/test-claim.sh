@@ -661,6 +661,15 @@ check "redeem: the claim stays, to be scanned" [ "$(cat "${STATE}/id")" = OLD0-C
 check "redeem: and registered" [ -e "${STATE}/registered" ]
 check "redeem: nothing installed" [ ! -e "${SANDBOX}/installed-bundle.json" ]
 
+answer adopt 429 '{"error":"Too many requests."}'
+redeem '{"code":"ABCD-EFGH-JKLM"}'; rc=$?
+check "redeem: rate limited is no answer, exits 1" [ "${rc}" = 1 ]
+check "redeem: and waits before the next" [ "$(cat "${STATE}/redeem-after")" -gt "$(date +%s)" ]
+before="$(requests adopt)"
+redeem '{"code":"ABCD-EFGH-JKLM"}'
+check "redeem: no request while it waits" [ "$(requests adopt)" = "${before}" ]
+rm -f "${STATE}/redeem-after"
+
 answer adopt 200 '{"state":"adopted","eui":"ac1f09fffe0a1b2c","org":"org-1","recoveryPublicKey":"x","mqtt":{"username":"u","password":"p"}}'
 redeem '{"code":"ABCD-EFGH-JKLM"}'; rc=$?
 check "redeem: adopted exits 0" [ "${rc}" = 0 ]
