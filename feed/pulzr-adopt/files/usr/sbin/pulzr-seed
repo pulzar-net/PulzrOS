@@ -139,7 +139,7 @@ no_control() {
 
 # Everything but the manager, which pulzr-claim checks: says why on stderr.
 check() {
-    local f="$1" v lat lon k
+    local f="$1" v lat lon keys
     [ "$(wc -c < "${f}" | tr -d ' ')" -le "${MAX_BYTES}" ] || { echo "it is over 16 KiB"; return 1; }
     [ "$(field "${f}" '@.seedVersion')" = 1 ] || { echo "it is not a version 1 seed"; return 1; }
 
@@ -172,10 +172,12 @@ check() {
 
     # Keys only: a label's value is the manager's to read, not this gateway's.
     if [ -n "$(field "${f}" '@.labels')" ]; then
-        for k in $(jsonfilter -i "${f}" -e '@.labels' 2>/dev/null \
-                | tr -d '\n' | grep -oE '"[^"\\]*"[[:space:]]*:' | sed 's/^"//; s/"[^"]*$//'); do
-            printf '%s' "${k}" | grep -qxE -e "${LABEL_KEY_RE}" || { echo "a label key is not [a-z0-9][a-z0-9._/-]*"; return 1; }
-        done
+        # One key a line, every line matched whole: no word splitting.
+        keys="$(jsonfilter -i "${f}" -e '@.labels' 2>/dev/null \
+            | tr -d '\n' | grep -oE '"[^"\\]*"[[:space:]]*:' | sed 's/^"//; s/"[^"]*$//')"
+        if printf '%s\n' "${keys}" | grep -qvxE -e "${LABEL_KEY_RE}"; then
+            echo "a label key is not [a-z0-9][a-z0-9._/-]*"; return 1
+        fi
     fi
     return 0
 }
