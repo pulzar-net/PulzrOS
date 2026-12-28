@@ -173,7 +173,7 @@ check() {
     # Keys only: a label's value is the manager's to read, not this gateway's.
     if [ -n "$(field "${f}" '@.labels')" ]; then
         for k in $(jsonfilter -i "${f}" -e '@.labels' 2>/dev/null \
-                | tr -d '\n' | grep -oE '"[^"\\]*"[[:space:]]*:' | tr -d '":[:space:]'); do
+                | tr -d '\n' | grep -oE '"[^"\\]*"[[:space:]]*:' | sed 's/^"//; s/"[^"]*$//'); do
             printf '%s' "${k}" | grep -qxE -e "${LABEL_KEY_RE}" || { echo "a label key is not [a-z0-9][a-z0-9._/-]*"; return 1; }
         done
     fi

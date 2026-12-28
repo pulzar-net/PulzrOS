@@ -233,6 +233,7 @@ refused "half a coordinate" 'location={"latitude":34.0}'
 refused "a latitude off the earth" 'location={"latitude":134.0,"longitude":1}'
 refused "an APN with a space" 'uplink={"cellular":{"apn":"iot example"}}'
 refused "an upper-case label key" 'labels={"Site":"x"}'
+refused "a label key with a space" 'labels={"a b":"x"}'
 fresh
 python3 -c "print('{\"seedVersion\":1,\"name\":\"' + 'x' * 17000 + '\"}')" > "${CARD}"
 check "over 16 KiB: refused" not seed boot
