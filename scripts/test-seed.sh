@@ -250,6 +250,9 @@ refused "a label key with a space" 'labels={"a b":"x"}'
 refused "a number for a label" 'labels={"site":4}'
 refused "a label over 256 characters" "labels={\"site\":\"$(printf 'x%.0s' $(seq 257))\"}"
 refused "labels that are a list" 'labels=["site"]'
+fresh
+write_seed "${CARD}" 'labels={}'
+check "no labels at all: loaded" seed boot
 refused "33 labels" "labels={$(for i in $(seq 33); do printf '"k%s":"v",' "$i"; done | sed 's/,$//')}"
 
 # Keys made of the letters BusyBox's tr took '[:space:]' to mean, and an

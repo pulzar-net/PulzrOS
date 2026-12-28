@@ -180,6 +180,10 @@ check() {
         keys="$(jsonfilter -i "${f}" -e '@.labels' 2>/dev/null \
             | tr -d '\n' | grep -oE '"[^"\\]*"[[:space:]]*:' | sed 's/^"//; s/"[^"]*$//')"
         [ "$(jsonfilter -i "${f}" -t -e '@.labels')" = object ] || { echo "its labels are not an object"; return 1; }
+    fi
+    # An empty object is no labels; any other with no key read is refused.
+    if [ -n "$(field "${f}" '@.labels')" ] \
+        && [ "$(field "${f}" '@.labels' | tr -d ' \t\n')" != '{}' ]; then
         if printf '%s\n' "${keys}" | grep -qvxE -e "${LABEL_KEY_RE}"; then
             echo "a label key is not [a-z0-9][a-z0-9._/-]*"; return 1
         fi
