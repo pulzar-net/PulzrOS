@@ -2,6 +2,9 @@ import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { BrowserRouter } from 'react-router';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { PulzrProvider } from '@pulzr/ui';
+import '@astryxdesign/core/reset.css';
+import '@astryxdesign/core/astryx.css';
 import { SessionProvider } from '@/contexts/SessionContext';
 import App from './App';
 import './index.css';
@@ -49,15 +52,17 @@ const queryClient = new QueryClient({
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
-    <QueryClientProvider client={queryClient}>
-      <SessionProvider>
-        {/* BrowserRouter, not HashRouter: uhttpd is configured with
-            error_page=/index.html so a deep link survives a reload, and clean
-            URLs are what somebody pastes into a ticket. */}
-        <BrowserRouter>
-          <App />
-        </BrowserRouter>
-      </SessionProvider>
-    </QueryClientProvider>
+    <PulzrProvider>
+      <QueryClientProvider client={queryClient}>
+        <SessionProvider>
+          {/* BrowserRouter, not HashRouter: uhttpd is configured with
+              error_page=/index.html so a deep link survives a reload, and clean
+              URLs are what somebody pastes into a ticket. */}
+          <BrowserRouter>
+            <App />
+          </BrowserRouter>
+        </SessionProvider>
+      </QueryClientProvider>
+    </PulzrProvider>
   </StrictMode>,
 );

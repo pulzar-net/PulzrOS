@@ -1,0 +1,60 @@
+# A console change tried on a check/ branch before main, without the image
+# builds build.yml runs. npm does not run where such a change is written, so
+# this writes the branch's console/package-lock.json and pushes it back (a
+# push with this token starts no second run), then typechecks and builds the
+# console, says how big it came out, and leaves the build as an artifact.
+name: console-check
+on:
+  push:
+    branches: ['check/**']
+    paths: [console/**, .github/workflows/console-check.yml]
+
+concurrency:
+  group: console-check-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  console:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: write
+    defaults:
+      run:
+        working-directory: console
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Refresh the lock
+        run: |
+          npm install --package-lock-only --ignore-scripts --no-audit --no-fund
+          # A dependency on a branch (git+https...#check/x) is locked to the commit
+          # it had then; take its newest.
+          if grep -q '"git+https' package.json; then
+            npm update --package-lock-only --ignore-scripts --no-audit --no-fund $(node -p "Object.entries(require('./package.json').dependencies).filter(([, v]) => v.startsWith('git+')).map(([k]) => k).join(' ')")
+          fi
+          if ! git diff --quiet package-lock.json; then
+            git config user.name 'github-actions[bot]'
+            git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+            git commit -m 'console: refresh package-lock.json for the branch' package-lock.json
+            git push
+          fi
+      - run: npm ci --no-audit --no-fund
+      - run: npm run typecheck
+      - run: npx vite build
+      - name: Size
+        run: |
+          {
+            echo '| File | Bytes | Gzip |'
+            echo '|---|---:|---:|'
+            for f in dist/assets/*; do
+              echo "| $(basename "$f") | $(wc -c < "$f") | $(gzip -9c "$f" | wc -c) |"
+            done
+          } | tee -a "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: gateway-console
+          path: console/dist
+          retention-days: 7

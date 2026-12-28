@@ -1,31 +1,19 @@
 import type { ButtonHTMLAttributes, ReactNode } from 'react';
-import styles from './Button.module.css';
+import { Button as SharedButton } from '@pulzr/ui';
 
 type Variant = 'default' | 'primary' | 'danger' | 'quiet';
 
-export default function Button({
-  variant = 'default',
-  size,
-  loading,
-  children,
-  ...rest
-}: ButtonHTMLAttributes<HTMLButtonElement> & {
+/**
+ * @pulzr/ui's button (Astryx's underneath), under the prop names this
+ * console's pages pass: `size="small"` is the shared `row`.
+ */
+export default function Button({ size, ...props }: Omit<ButtonHTMLAttributes<HTMLButtonElement>, 'color'> & {
   variant?: Variant;
   /** small fits a table row at the table's own height. */
   size?: 'small';
-  /** Disables and shows a spinner. A submit that can be pressed twice will be. */
+  /** Spins and blocks a second press. A submit that can be pressed twice will be. */
   loading?: boolean;
   children: ReactNode;
 }) {
-  return (
-    <button
-      type="button"
-      {...rest}
-      className={`${styles.btn} ${styles[variant]} ${size ? styles.small : ''} ${rest.className ?? ''}`}
-      disabled={rest.disabled || loading}
-    >
-      {loading && <span className={styles.spinner} aria-hidden />}
-      {children}
-    </button>
-  );
+  return <SharedButton {...props} size={size ? 'row' : undefined} />;
 }

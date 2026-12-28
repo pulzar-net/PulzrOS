@@ -1,4 +1,4 @@
-import styles from './Segmented.module.css';
+import { Segmented as SharedSegmented } from '@pulzr/ui';
 
 export interface SegmentedOption<V extends string | number> {
   value: V;
@@ -26,20 +26,7 @@ export default function Segmented<V extends string | number>({
   size?: 'small';
   'aria-label': string;
 }) {
-  return (
-    <div className={`${styles.segmented} ${size ? styles.small : ''}`} role="group" aria-label={ariaLabel}>
-      {options.map((option) => (
-        <button
-          key={option.value}
-          type="button"
-          className={option.value === value ? styles.on : undefined}
-          aria-pressed={option.value === value}
-          disabled={disabled}
-          onClick={() => option.value !== value && onChange(option.value)}
-        >
-          {option.label}
-        </button>
-      ))}
-    </div>
-  );
+  // Astryx sizes the segments; `size` is kept for the pages that pass it.
+  void size;
+  return <SharedSegmented value={value} options={options} onChange={onChange} disabled={disabled} aria-label={ariaLabel} />;
 }
