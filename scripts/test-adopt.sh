@@ -236,13 +236,13 @@ check "what root trusts is not recomposed" [ ! -e "${SANDBOX}/calls" ]
 # ── a bundle that names a manager ───────────────────────────────────────────
 
 fresh
-bundle "$(manager url=https://manager.dealer.example/ \
+bundle "$(manager url=https://manager.example.org/ \
     "sshUserCAs=[\"${CA1}\", \"${CA2}\"]" \
     "fleetKeys=[\"${FLEET_ED}\", \"${FLEET_RSA}\", \"${FLEET_P256}\"]" \
     "consoleCa=\"${CONSOLE_CA}\"")"
 check "adopts" apply
 check "adopted" is pulzr.adoption.state adopted
-check "the URL, without its trailing slash" is pulzr.manager.url https://manager.dealer.example
+check "the URL, without its trailing slash" is pulzr.manager.url https://manager.example.org
 check "both CAs, as their base64" is pulzr.manager.ssh_ca "$(blob "${CA1}") $(blob "${CA2}")"
 check "every fleet key, as its base64" is pulzr.manager.fleet_key "$(blob "${FLEET_ED}") $(blob "${FLEET_RSA}") $(blob "${FLEET_P256}")"
 check "the console CA" is pulzr.manager.console_ca "${CONSOLE_CA}"
@@ -252,7 +252,7 @@ check "sshd's CA is rewritten now" called pulzr-ssh-setup
 
 # The next adoption call goes to the manager, not the image's URL.
 sh "${ADOPT}" --release >/dev/null 2>&1
-check "release keeps the manager" is pulzr.manager.url https://manager.dealer.example
+check "release keeps the manager" is pulzr.manager.url https://manager.example.org
 bundle
 cp "${SANDBOX}/bundle.json" "${SANDBOX}/answer.json"
 sh "${ADOPT}" ABCD-EFGH-JKLM >/dev/null 2>&1
@@ -261,7 +261,7 @@ check "and posts nothing itself" not grep -q "gateway-ops/adopt" "${SANDBOX}/cur
 rm -f "${SANDBOX}/redeem.json"
 check "a malformed code is refused" not sh "${ADOPT}" 'ABCD-EFGH-JKL"' >/dev/null 2>&1
 check "before redeeming" [ ! -e "${SANDBOX}/redeem.json" ]
-check "a re-adoption with no manager keeps it" is pulzr.manager.url https://manager.dealer.example
+check "a re-adoption with no manager keeps it" is pulzr.manager.url https://manager.example.org
 check "and its CAs" is pulzr.manager.ssh_ca "$(blob "${CA1}") $(blob "${CA2}")"
 
 # A new manager replaces the old one whole: no CA of the last survives.
@@ -286,11 +286,11 @@ check "nor its CA" is pulzr.manager.ssh_ca "$(blob "${CA2}")"
 
 # Named and empty: none, never the image's.
 fresh
-bundle "$(manager url=https://manager.dealer.example "sshUserCAs=[]")"
+bundle "$(manager url=https://manager.example.org "sshUserCAs=[]")"
 check "a manager with no keys adopts" apply
 check "with no CA" unset_ pulzr.manager.ssh_ca
 check "and no fleet key" unset_ pulzr.manager.fleet_key
-check "and is still the manager" is pulzr.manager.url https://manager.dealer.example
+check "and is still the manager" is pulzr.manager.url https://manager.example.org
 
 # ── one bad field refuses the adoption ──────────────────────────────────────
 
@@ -308,9 +308,9 @@ refused() {
 }
 
 refused "no URL" "$(manager "sshUserCAs=[\"${CA1}\"]")"
-refused "an http:// URL" "$(manager url=http://manager.dealer.example)"
-refused "a URL with a quote" "$(manager "url=https://manager.dealer.example/'x")"
-refused "a URL with a space" "$(manager "url=https://manager.dealer.example/ x")"
+refused "an http:// URL" "$(manager url=http://manager.example.org)"
+refused "a URL with a quote" "$(manager "url=https://manager.example.org/'x")"
+refused "a URL with a space" "$(manager "url=https://manager.example.org/ x")"
 refused "an RSA CA" "$(manager url=https://m.example "sshUserCAs=[\"${FLEET_RSA}\"]")"
 refused "a CA with a short key" "$(manager url=https://m.example "sshUserCAs=[\"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIA\"]")"
 refused "a CA whose type and key disagree" "$(manager url=https://m.example "sshUserCAs=[\"ssh-ed25519 $(blob "${FLEET_P256}")\"]")"
@@ -338,9 +338,9 @@ check "no manager and no recovery key, with the image's: adopts as before" apply
 
 fresh
 printf '%s\n' 'dhcp.pulzr_dst=ipset' 'dhcp.pulzr_dst.domain=pulzr.net' >> "${UCI_DB}"
-bundle "$(manager url=https://manager.dealer.example:8443 "sshUserCAs=[\"${CA1}\"]")"
+bundle "$(manager url=https://manager.example.org:8443 "sshUserCAs=[\"${CA1}\"]")"
 check "adopts" apply
-check "the set names the manager's host beside Pulzr's domain" is dhcp.pulzr_dst.domain "pulzr.net manager.dealer.example mqtt.example.net"
+check "the set names the manager's host beside Pulzr's domain" is dhcp.pulzr_dst.domain "pulzr.net manager.example.org mqtt.example.net"
 
 fresh
 printf '%s\n' 'dhcp.pulzr_dst=ipset' 'dhcp.pulzr_dst.domain=pulzr.net' >> "${UCI_DB}"
@@ -349,7 +349,7 @@ check "a bundle with no manager adopts" apply
 check "and leaves the set alone" is dhcp.pulzr_dst.domain pulzr.net
 
 fresh
-bundle "$(manager url=https://manager.dealer.example)"
+bundle "$(manager url=https://manager.example.org)"
 check "a gateway without the LAN add-on adopts" apply
 check "and gets no set" unset_ dhcp.pulzr_dst.domain
 
@@ -358,8 +358,8 @@ fresh
 check "no manager: the image's" [ "$(domains)" = "pulzr.net" ]
 "${STUBS}/uci" set pulzr.mqtt.host=mqtt.example.net
 check "no manager: the broker's last two labels, as before" [ "$(domains)" = "pulzr.net example.net" ]
-"${STUBS}/uci" set pulzr.manager.url=https://x.dealer.co.uk/x
-check "a manager: its host and its broker's whole, not co.uk" [ "$(domains)" = "pulzr.net x.dealer.co.uk mqtt.example.net" ]
+"${STUBS}/uci" set pulzr.manager.url=https://x.example.co.uk/x
+check "a manager: its host and its broker's whole, not co.uk" [ "$(domains)" = "pulzr.net x.example.co.uk mqtt.example.net" ]
 
 # ── pulzr-claim manager: the manager to claim at, before adoption ──────────
 
@@ -379,10 +379,10 @@ claim manager
 check "show: the image's manager" grep -qx '{"url":"https://app.pulzr.net","named":false}' "${SANDBOX}/out"
 bash "${CLAIM}" status >/dev/null 2>&1
 old_id="$(cat "${SANDBOX}/claim/id" 2>/dev/null)"
-manager url=https://manager.dealer.example "sshUserCAs=[\"${CA1}\"]" "fleetKeys=[\"${FLEET_ED}\"]" > "${SANDBOX}/m.json"
+manager url=https://manager.example.org "sshUserCAs=[\"${CA1}\"]" "fleetKeys=[\"${FLEET_ED}\"]" > "${SANDBOX}/m.json"
 check "set: takes the manager" claim manager set "${SANDBOX}/m.json"
-check "and says so" grep -qx '{"url":"https://manager.dealer.example","named":true}' "${SANDBOX}/out"
-check "its URL" is pulzr.manager.url https://manager.dealer.example
+check "and says so" grep -qx '{"url":"https://manager.example.org","named":true}' "${SANDBOX}/out"
+check "its URL" is pulzr.manager.url https://manager.example.org
 check "its CA" is pulzr.manager.ssh_ca "$(blob "${CA1}")"
 check "its fleet key" is pulzr.manager.fleet_key "$(blob "${FLEET_ED}")"
 check "the image's recovery key is gone" [ ! -e "${SANDBOX}/recovery.pub" ]
@@ -396,7 +396,7 @@ export UCI_BATCH_FAIL=1
 check "a manager uci cannot write: refused" not claim manager set "${SANDBOX}/m2.json"
 unset UCI_BATCH_FAIL
 check "says so" grep -q "Could not write the manager" "${SANDBOX}/out"
-check "the last manager is not left deleted" is pulzr.manager.url https://manager.dealer.example
+check "the last manager is not left deleted" is pulzr.manager.url https://manager.example.org
 check "nor its CA" is pulzr.manager.ssh_ca "$(blob "${CA1}")"
 
 # A claim at the new manager whose bundle brings no recovery key is no adoption:
@@ -405,10 +405,10 @@ bundle "" ""
 check "its bundle without a recovery key: refused" not apply
 check "says why" grep -q "recovery" "${SANDBOX}/out"
 
-manager url=http://manager.dealer.example > "${SANDBOX}/bad.json"
+manager url=http://manager.example.org > "${SANDBOX}/bad.json"
 check "a bad manager: refused" not claim manager set "${SANDBOX}/bad.json"
 check "with only the reason" grep -qx "the manager's URL is not an https:// URL" "${SANDBOX}/out"
-check "and the last manager kept" is pulzr.manager.url https://manager.dealer.example
+check "and the last manager kept" is pulzr.manager.url https://manager.example.org
 echo 'not json' > "${SANDBOX}/bad.json"
 check "not JSON: refused" not claim manager set "${SANDBOX}/bad.json"
 
@@ -438,7 +438,7 @@ check "no manager: runs" compose
 check "no manager: the image's fleet key" [ "$(authorized)" = "$(grep -hE '^(ssh-|ecdsa-)' "${SHIPPED_FLEET}")" ]
 check "and dropbear's copy" cmp -s "${ROOT}/etc/dropbear/authorized_keys" "${ROOT}/root/.ssh/authorized_keys"
 
-"${STUBS}/uci" set pulzr.manager.url=https://manager.dealer.example
+"${STUBS}/uci" set pulzr.manager.url=https://manager.example.org
 "${STUBS}/uci" add_list pulzr.manager.fleet_key="$(blob "${FLEET_ED}")"
 "${STUBS}/uci" add_list pulzr.manager.fleet_key="$(blob "${FLEET_RSA}")"
 "${STUBS}/uci" add_list pulzr.manager.fleet_key="$(blob "${FLEET_P256}")"

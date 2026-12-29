@@ -229,7 +229,7 @@ CA_B="AAAAC3NzaC1lZDI1NTE5AAAAIBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB"
 SHIPPED_BLOB="$(awk '{ print $2 }' "${SHIPPED_CA}")"
 
 fresh
-export EUI=ac1f09fffe0a1b2c MANAGER_URL=https://manager.dealer.example MANAGER_CA="${CA_A} ${CA_B}"
+export EUI=ac1f09fffe0a1b2c MANAGER_URL=https://manager.example.org MANAGER_CA="${CA_A} ${CA_B}"
 setup
 check "the manager's CAs are trusted" [ "$(cat "${SSH}/pulzr_user_ca.pub")" = "ssh-ed25519 ${CA_A}
 ssh-ed25519 ${CA_B}" ]

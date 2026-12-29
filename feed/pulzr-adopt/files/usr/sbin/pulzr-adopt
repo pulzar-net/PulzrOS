@@ -198,7 +198,7 @@ check() {
 # (PULZR_NET_URL), and trusts that manager's keys: the SSH user CA, the fleet
 # keys in root's authorized_keys and, implicitly, whatever console certificate
 # it is handed. A public image built that way is fine for Pulzr's gateways and
-# wrong for anybody else's: a box a dealer adopts into the dealer's own manager
+# wrong for anybody else's: a box an operator adopts into its own manager
 # would still open to a certificate Pulzr signs.
 #
 # So a bundle may carry a `manager` object, and when it does it replaces the
