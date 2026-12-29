@@ -138,7 +138,7 @@ import json, sys
 out, *edits = sys.argv[1:]
 s = {
     'seedVersion': 1,
-    'manager': {'url': 'https://manager.dealer.example', 'sshUserCAs': [], 'fleetKeys': [],
+    'manager': {'url': 'https://manager.example.org', 'sshUserCAs': [], 'fleetKeys': [],
                 'recoveryPublicKey': 'ssh-ed25519 AAAA recovery'},
     'claim': {'code': 'ABCD-EFGH-JKLM'},
     'name': 'Lot "4" north',
@@ -167,7 +167,7 @@ check "no seed: no manager set" not sets 1
 fresh
 write_seed "${CARD}"
 check "a card's seed: loads" seed boot
-check "the manager goes to pulzr-claim" grep -q '"url": "https://manager.dealer.example"' "${SANDBOX}/manager.json"
+check "the manager goes to pulzr-claim" grep -q '"url": "https://manager.example.org"' "${SANDBOX}/manager.json"
 check "once" sets 1
 check "the code waits" [ "$(cat "${SANDBOX}/state/code")" = ABCD-EFGH-JKLM ]
 check "and is not world-readable" [ "$(stat -c %a "${SANDBOX}/state/code" 2>/dev/null || stat -f %Lp "${SANDBOX}/state/code")" = 600 ]
