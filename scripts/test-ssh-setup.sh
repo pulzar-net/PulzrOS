@@ -158,6 +158,8 @@ check "with its public half (rsa)" [ -s "${SSH}/ssh_host_rsa_key.pub" ]
 check "dropbear's keys stay for a rollback" [ -s "${DROPBEAR}/dropbear_ed25519_host_key" ]
 check "the shipped config includes the CA config first" \
     [ "$(grep -v '^#' "${SSH}/sshd_config" | grep . | head -n1)" = "Include /etc/ssh/sshd_config.d/*.conf" ]
+check "no account may forward a unix socket" \
+    [ "$(awk '/^Match /{ exit } $1 == "AllowStreamLocalForwarding" { print $2 }' "${SSH}/sshd_config")" = no ]
 check "the shipped config offers only ed25519 and rsa" \
     [ "$(grep '^HostKey' "${SSH}/sshd_config" | tr '\n' ' ')" = "HostKey /etc/ssh/ssh_host_ed25519_key HostKey /etc/ssh/ssh_host_rsa_key " ]
 

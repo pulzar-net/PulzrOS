@@ -233,6 +233,9 @@ uses a certificate only for a gateway marked as trusting the CA, and only with
 `sshCa: true` once the running sshd trusts the CA, for the cloud to mark it
 itself.
 
+sshd forwards TCP for a certificate that permits it and never a unix socket: a
+socket forwarded as root is ubus as root, which can start any command.
+
 **Host keys.** Pulzr Cloud pins the key a gateway reports, so the first boot
 without dropbear converts dropbear's keys (`dropbearconvert`) and sshd presents
 the key already pinned. dropbear's files stay, and keep.d carries both, so a
