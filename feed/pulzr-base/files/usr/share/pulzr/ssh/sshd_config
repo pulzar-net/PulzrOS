@@ -40,6 +40,11 @@ MaxAuthTries 4
 ClientAliveInterval 60
 ClientAliveCountMax 3
 
+# Forwards are for TCP: a tunnel to a host on the site network. A unix socket
+# forwarded as root is ubus as root, so a certificate that permits forwarding
+# and no command would be able to run one after all.
+AllowStreamLocalForwarding no
+
 # The login banner and the claim QR come from /etc/profile.d, as they did
 # under dropbear. sshd printing its own would be the banner twice.
 PrintMotd no
