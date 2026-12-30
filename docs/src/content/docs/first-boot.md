@@ -37,7 +37,7 @@ An adopted gateway serves the certificate Pulzr Cloud's console CA signed for it
 
 | Press | Result |
 |---|---|
-| One, under 2 s | status on the cloud LED, or the status LED without one |
+| One, under 2 s | status on the cloud LED, or the status LED without one. Unadopted: shows the gateway to whoever is [adding one](/PulzrOS/provisioning.html#adding-it-by-its-button) |
 | Four, under 2 s each, at most 2.5 s apart | setup mode |
 | Held past 10 s (every light comes on) | factory reset |
 | Anything else | nothing |

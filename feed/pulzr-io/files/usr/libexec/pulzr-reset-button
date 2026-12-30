@@ -2,7 +2,9 @@
 #
 # The reset button.
 #
-#   one short press          report status on the LEDs, and nothing else
+#   one short press          report status on the LEDs, and nothing else. On a
+#                            gateway nobody has adopted, show it to whoever is
+#                            adding one in the console (pulzr-claim press)
 #   four short presses       setup mode: raise the setup AP, or refuse (below)
 #   any other count          nothing
 #   held 2s to hold-threshold  nothing: the release window, so a slip is harmless
@@ -101,6 +103,22 @@ status_report() {
     logger -t button "status requested from reset button"
 }
 
+# One press: what it means depends on whether this gateway is anybody's.
+pressed_once() {
+    if [ -x /usr/sbin/pulzr-claim ]; then
+        /usr/sbin/pulzr-claim press >/dev/null 2>&1
+        case "$?" in
+            0)  logger -t button "asked to be added, from the reset button"
+                signal setup 5
+                return 0 ;;
+            1)  logger -t button "asked to be added, and the manager did not answer"
+                signal alert 6
+                return 0 ;;
+        esac
+    fi
+    status_report
+}
+
 setup_mode() {
     local answer rc=3
     logger -t button "setup mode requested from reset button"
@@ -126,7 +144,7 @@ settle() {
     rm -f "${RUN}/taps"
 
     case "${count}" in
-        1)       status_report ;;
+        1)       pressed_once ;;
         "${TAPS}") setup_mode ;;
         *)       logger -t button "${count} presses of the reset button: no action" ;;
     esac

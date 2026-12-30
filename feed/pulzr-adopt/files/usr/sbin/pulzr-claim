@@ -24,6 +24,9 @@
 #                               while unadopted (the init script's)
 #   pulzr-claim manager [set <file|-> | clear]
 #                               the manager to claim at, before adoption
+#   pulzr-claim press         the button was pressed: say so to the manager, so
+#                               the gateway shows in the console of whoever is
+#                               waiting to add it (pulzr-reset-button)
 #   pulzr-claim redeem        spend a seed's adoption code on this claim
 #                               ({"code": ...} on stdin; pulzr-seed's)
 #
@@ -455,6 +458,41 @@ poll() {
     poll_dir "${STATE}"
 }
 
+# ── the button ──────────────────────────────────────────────────────────────
+
+# Somebody pressed the button of a gateway nobody has adopted. The manager
+# shows it to whoever has its console's Add by Button open, and the press is
+# their proof that they have it, as reading its code would be: for a gateway
+# with no screen, whose code is behind a sign-in nobody was given a password
+# for, there is no other. Said on the poll, which proves the claim.
+#
+# Exits 0 shown, 1 for no answer, 2 when the manager does not know presses,
+# 3 when there is nothing to add: adopted, whether or not its claim was
+# revoked since (a revoked one is polled from the report loop, hourly by then).
+press() {
+    local raw status response
+    adopted && return 3
+    ensure_identity
+    registered || register_dir "${STATE}" || return 1
+    raw="$(call /api/v1/gateway-ops/claim/poll \
+        "$(printf '{"claimId":"%s","secret":"%s","pressed":true}' "$(claim_id)" "$(secret_in "${STATE}")")")" || {
+        mark_unreached
+        return 1
+    }
+    mark_reached
+    status="$(echo "${raw}" | tail -n1)"
+    response="$(echo "${raw}" | sed '$d')"
+    [ "${status}" = 200 ] || { log "the press was not taken (${status})"; return 1; }
+    # Whatever the claim is now, the next poll is due at once, and then every
+    # five seconds while they are standing here: the loop's first two minutes.
+    # An adopted answer is a bundle, which that poll is handed again.
+    /etc/init.d/pulzr-claim restart >/dev/null 2>&1 || true
+    [ "$(echo "${response}" | jsonfilter -e '@.state' 2>/dev/null)" = pending ] || return 0
+    [ "$(echo "${response}" | jsonfilter -e '@.pressed' 2>/dev/null)" = true ] || return 2
+    log "button pressed: shown to whoever is adding a gateway"
+    return 0
+}
+
 # ── a seed's adoption code ─────────────────────────────────────────────────
 
 # Spends an adoption code on this gateway's own claim, which adopts it into
@@ -677,8 +715,10 @@ facts() {
     apply_support=0
     command -v pulzr-apply >/dev/null 2>&1 && apply_support=1
 
-    printf '{"board":"%s","osVersion":"%s","modemPresent":%s,"modemModel":"%s","modemKind":"%s","simIccid":"%s","simSlots":%s,"sshHostKey":"%s","wiredUsable":%s,"tunnelVia":"%s","tunnelState":"%s","wifiUplink":"%s","consolePort":443,"consoleScheme":"https","tunnelConsolePort":8080,"sshPort":22,"apply":%s,"sshCa":%s,"system":%s,"rakPower":%s,"setupAp":%s,"wifi":%s,"speedtest":%s,"wiredRouters":%s,"activeUplink":"%s","stats":%s,"addons":%s,"radios":%s,"thread":%s,"consoleCertificate":%s,"lock":%s,"listening":%s,"reboots":%s,"watchdog":%s,"power":%s%s}' \
-        "${board_id}" "${version}" "${modem_present}" "${modem_model:-}" "${modem_kind:-}" "${iccid:-}" "${sim_slots}" \
+    # The serial, as registering a claim says it: a gateway adopted with a
+    # carried bundle never registered one.
+    printf '{"board":"%s","serial":"%s","osVersion":"%s","modemPresent":%s,"modemModel":"%s","modemKind":"%s","simIccid":"%s","simSlots":%s,"sshHostKey":"%s","wiredUsable":%s,"tunnelVia":"%s","tunnelState":"%s","wifiUplink":"%s","consolePort":443,"consoleScheme":"https","tunnelConsolePort":8080,"sshPort":22,"apply":%s,"sshCa":%s,"system":%s,"rakPower":%s,"setupAp":%s,"wifi":%s,"speedtest":%s,"wiredRouters":%s,"activeUplink":"%s","stats":%s,"addons":%s,"radios":%s,"thread":%s,"consoleCertificate":%s,"lock":%s,"listening":%s,"reboots":%s,"watchdog":%s,"power":%s%s}' \
+        "${board_id}" "$(uci -q get pulzr.identity.serial || true)" "${version}" "${modem_present}" "${modem_model:-}" "${modem_kind:-}" "${iccid:-}" "${sim_slots}" \
         "${host_key:-}" "${wired_usable}" "${tunnel_via:-none}" "${tunnel:-none}" "${wifi_uplink:-unchecked}" "${apply_support}" "${ssh_ca}" "$(system_facts)" "$(rak_power_facts)" "$(setup_ap_facts)" "$(wifi_facts)" "$(speedtest_facts)" "$(router_facts)" "$(active_uplink)" "$(stats_facts)" \
         "$(addon_facts)" "$(radio_facts)" "$(thread_facts)" "$(console_cert_facts)" "$(lock_facts)" "$(listening_facts)" "$(reboot_facts)" "$(watchdog_facts)" "$(power_facts)" "$(console_csr_field)"
 }
@@ -1523,5 +1563,6 @@ case "${1:-status}" in
     hello)        hello "$2" "$3" ;;
     manager)      shift; manager_cmd "$@" ;;
     redeem)       redeem ;;
-    *)        die "usage: pulzr-claim {status|qr|register|poll|redeem|report|radios|lock|broker-password|wifi-networks|wifi-save|syslog|tunnel-test|apply|reset|reclaiming|backoff|note-revoked|advert|hello|manager}" ;;
+    press)        press ;;
+    *)        die "usage: pulzr-claim {status|qr|register|poll|redeem|report|radios|lock|broker-password|wifi-networks|wifi-save|syslog|tunnel-test|apply|reset|reclaiming|backoff|note-revoked|advert|hello|manager|press}" ;;
 esac
