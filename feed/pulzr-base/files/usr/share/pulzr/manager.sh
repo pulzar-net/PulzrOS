@@ -104,8 +104,9 @@ EOF
 # that --cacert, or CURL_CA_BUNDLE, adds to rather than replaces. In RAM and
 # made from uci each time it differs, so nothing can be left behind.
 #
-# A CA that cannot be written out leaves a curlrc naming a file that is not
-# there, and curl refuses every connection: closed, not open.
+# A CA that cannot be written out leaves a file with none in it, and curl
+# refuses every connection. The file has to be there: curl warns about a
+# curlrc naming one that is not, skips it, and goes on with the public CAs.
 manager_tls() {
     local ca dir="${PULZR_RUN_DIR:-/var/run/pulzr}/manager-tls"
     ca="$(uci -q get pulzr.manager.tls_ca)" || ca=""
@@ -118,8 +119,13 @@ manager_tls() {
         mkdir -p "${dir}/none"
         printf 'cacert = "%s/ca.pem"\ncapath = "%s/none"\n' "${dir}" "${dir}" > "${dir}/.curlrc"
         printf '%s' "${ca}" | openssl base64 -d -A 2>/dev/null \
-            | openssl x509 -inform DER -out "${dir}/ca.pem" 2>/dev/null || rm -f "${dir}/ca.pem"
-        [ ! -s "${dir}/ca.pem" ] || printf '%s' "${ca}" > "${dir}/from"
+            | openssl x509 -inform DER -out "${dir}/ca.new" 2>/dev/null || rm -f "${dir}/ca.new"
+        if [ -s "${dir}/ca.new" ]; then
+            mv "${dir}/ca.new" "${dir}/ca.pem"
+            printf '%s' "${ca}" > "${dir}/from"
+        else
+            echo "no CA" > "${dir}/ca.pem"
+        fi
     fi
     export CURL_HOME="${dir}"
 }

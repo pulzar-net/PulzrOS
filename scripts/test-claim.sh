@@ -753,6 +753,13 @@ check "redirect: its own CA is what curl trusts" grep -qxF "cacert = \"${PULZR_R
 check "redirect: and no other" grep -qxF "capath = \"${PULZR_RUN_DIR}/manager-tls/none\"" "${curlrc}"
 check "redirect: that CA" [ "$(openssl x509 -in "${PULZR_RUN_DIR}/manager-tls/ca.pem" -outform DER | openssl base64 -A)" = "${TLS_CA}" ]
 
+# curl skips a curlrc's file that is not there and trusts the public CAs.
+uci set pulzr.manager.tls_ca=bm8=
+claim poll
+check "a CA that cannot be read: its file is there" [ -s "${PULZR_RUN_DIR}/manager-tls/ca.pem" ]
+check "a CA that cannot be read: with no CA in it" not grep -q CERTIFICATE "${PULZR_RUN_DIR}/manager-tls/ca.pem"
+uci set pulzr.manager.tls_ca="${TLS_CA}"
+
 here="$(cat "${STATE}/id")"
 answer poll 200 '{"state":"redirect","manager":{"url":"https://third.example"},"code":"AAAA-2345-ABCD"}'
 claim poll; rc=$?

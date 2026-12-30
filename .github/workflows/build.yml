@@ -199,6 +199,10 @@ jobs:
       - name: Reset button and setup mode
         run: ./scripts/test-setup-mode.sh
 
+      # What curl trusts for a manager with a CA of its own is curl's to do.
+      - name: A manager's own CA, with OpenWrt's curl
+        run: ./scripts/test-manager-tls.sh
+
       # The RAK hardware descriptor (never letting its passwords out), the
       # named reset lines, and /dev/lora<n> following a card across resets.
       - name: Hardware descriptor and lines
