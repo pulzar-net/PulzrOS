@@ -235,11 +235,25 @@ check() {
 # share for a first-boot seed: JSON in, uci lines or a reason out.
 . "${PULZR_SHARE_DIR:-/usr/share/pulzr}/manager.sh"
 
+# ── THE EUI IT HAD ──────────────────────────────────────────────────────────
+#
+# A factory reset makes a new EUI (10-pulzr-identity), and to its manager an
+# EUI is a gateway: added again, it was another one, with none of its history
+# and a dead one beside it. A manager that knows the hardware, and that the
+# gateway of the old EUI is this one, sends that EUI in `restore`:
+#
+#   "eui": "<the one this gateway has now>", "restore": {"eui": "<the one it had>"}
+#
+# `eui` still has to be this gateway's own, so a bundle for another gateway is
+# refused as ever. The old one is written with the adoption, and the gateway
+# restarts once afterwards: the concentrator, the forwarder, sshd's principals
+# and every adapter read the EUI as they start.
+
 # ── installing a bundle ─────────────────────────────────────────────────────
 
 install_bundle() {
     local response="$1"
-    local org recovery mqtt_user mqtt_pass mqtt_host mqtt_prefix manager
+    local org recovery mqtt_user mqtt_pass mqtt_host mqtt_prefix manager restore
 
     org="$(echo "${response}" | jsonfilter -e '@.org')"
     recovery="$(echo "${response}" | jsonfilter -e '@.recoveryPublicKey')"
@@ -247,6 +261,11 @@ install_bundle() {
     mqtt_pass="$(echo "${response}" | jsonfilter -e '@.mqtt.password')"
     mqtt_host="$(echo "${response}" | jsonfilter -e '@.mqtt.host')"
     mqtt_prefix="$(echo "${response}" | jsonfilter -e '@.mqtt.topicPrefix')"
+
+    restore="$(echo "${response}" | jsonfilter -e '@.restore.eui' 2>/dev/null)" || restore=""
+    if [ -n "${restore}" ] && ! printf '%s' "${restore}" | grep -qE '^[0-9a-f]{16}$'; then
+        die "Refusing to adopt: that is not an EUI to go back to. Local sign-in is left enabled."
+    fi
 
     # The recovery anchor is not optional. Without it this gateway can never be
     # recovered offline, and we would only find that out on the day it matters.
@@ -299,6 +318,7 @@ set pulzr.mqtt.username='${mqtt_user}'
 set pulzr.mqtt.password='${mqtt_pass}'
 set pulzr.mqtt.topic_prefix='${mqtt_prefix}'
 EOF
+    [ -z "${restore}" ] || uci -q set pulzr.identity.gateway_eui="${restore}"
     uci commit pulzr
 
     # The cleartext first-boot password is meaningless now that local sign-in
@@ -338,6 +358,12 @@ EOF
     # And its system log starts going where its page can show it.
     /etc/init.d/pulzr-logship enable >/dev/null 2>&1
     /etc/init.d/pulzr-logship start >/dev/null 2>&1
+
+    if [ -n "${restore}" ]; then
+        # Late enough for pulzr-claim, which called this, to finish with it.
+        logger -t adopt "this gateway is ${restore} again; restarting as it"
+        ( sleep "${PULZR_RESTORE_WAIT:-8}"; pulzr-reboot now asked "back to the EUI it had" "adoption" ) >/dev/null 2>&1 &
+    fi
 
     logger -t adopt "adopted into ${org}"
     echo "Adopted into ${org}. Local sign-in is now disabled; manage this gateway from Pulzr Cloud."

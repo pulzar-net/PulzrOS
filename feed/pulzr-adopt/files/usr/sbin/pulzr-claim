@@ -305,12 +305,16 @@ register_dir() {
     # is looking at a gateway they have never touched, over a backhaul that
     # is itself the SIM, and the adopt should not have to wait on a later
     # report to know which one it was.
+    #
+    # `features` is what this release can do when it is adopted, for a manager
+    # that must not count on more: `restore`, taking back the EUI it had
+    # before a reset (pulzr-adopt).
     local iccid
     iccid="$(pulzr-modem-detect --status 2>/dev/null | jsonfilter -e '@.iccid' 2>/dev/null)" || true
 
     local raw status response
     raw="$(call /api/v1/gateway-ops/claim/register \
-        "$(printf '{"claimId":"%s","commitment":"%s","eui":"%s","serial":"%s","board":"%s","version":"%s","simIccid":"%s"}' \
+        "$(printf '{"claimId":"%s","commitment":"%s","eui":"%s","serial":"%s","board":"%s","version":"%s","simIccid":"%s","features":["restore"]}' \
               "$(id_in "${dir}")" "$(commitment_in "${dir}")" \
               "$(uci -q get pulzr.identity.gateway_eui || true)" \
               "$(uci -q get pulzr.identity.serial || true)" \
