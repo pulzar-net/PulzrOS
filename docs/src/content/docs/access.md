@@ -129,7 +129,7 @@ then leave the button alone for three seconds.
 
 | Press | Result |
 |---|---|
-| One, under 2s | status on the cloud LED, or the status LED without one |
+| One, under 2s | status on the cloud LED, or the status LED without one. Unadopted: shows the gateway to whoever is [adding one](/PulzrOS/provisioning.html#adding-it-by-its-button) |
 | Four, under 2s each, no more than 2.5s apart | setup mode |
 | Any other count | nothing |
 | Held 2s up to the threshold | nothing |

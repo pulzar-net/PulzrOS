@@ -215,6 +215,7 @@ claim report; rc=$?
 check "accepted report exits 0" [ "${rc}" = 0 ]
 check "accepted report leaves no revoked marker" [ ! -e "${STATE}/revoked" ]
 check "the report is valid JSON" python3 -c 'import json,sys; json.loads(sys.argv[1])' "$(last_body report)"
+check "report carries the serial" [ "$(field "$(last_body report)" facts.serial)" = 1234abcd ]
 check "report carries sshCa" [ "$(field "$(last_body report)" facts.sshCa)" = true ]
 check "report carries the host key" \
     [ "$(field "$(last_body report)" facts.sshHostKey)" = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAITEST" ]
@@ -686,6 +687,35 @@ check "redeem: the bundle is installed" grep -q '"org-1"' "${SANDBOX}/installed-
 check "redeem: the claim is adopted" [ "$(cat "${STATE}/state")" = adopted ]
 check "redeem: the bundle does not stay on disk" [ ! -e "${STATE}/bundle.json" ]
 check "redeem: anything but pulzr-seed's object is refused" not redeem 'ABCD-EFGH-JKLM'
+
+# ── the button ──────────────────────────────────────────────────────────────
+
+rm -rf "${STATE}" "${CURL_DIR}"/*
+printf 'pulzr.identity.gateway_eui=ac1f09fffe0a1b2c\npulzr.identity.serial=1234abcd\n' > "${UCI_DB}"
+claim press; rc=$?
+check "press: no answer exits 1" [ "${rc}" = 1 ]
+answer register 200 '{"state":"pending"}'
+answer poll 200 '{"state":"pending","pressed":true}'
+claim press; rc=$?
+check "press: shown exits 0" [ "${rc}" = 0 ]
+check "press: it registers first" [ -e "${STATE}/registered" ]
+check "press: and says so with the claim's proof" python3 -c '
+import json,sys; b=json.loads(sys.argv[1]); assert b["pressed"] is True and b["claimId"] and len(b["secret"]) == 64' "$(last_body poll)"
+answer poll 200 '{"state":"pending"}'
+claim press; rc=$?
+check "press: a manager that does not know presses exits 2" [ "${rc}" = 2 ]
+answer poll 404 '{"error":"No such claim."}'
+claim press; rc=$?
+check "press: a claim it does not know is no answer" [ "${rc}" = 1 ]
+rm -f "${SANDBOX}/installed-bundle.json"
+answer poll 200 '{"state":"adopted","eui":"ac1f09fffe0a1b2c","org":"org-1","recoveryPublicKey":"x"}'
+claim press; rc=$?
+check "press: an adopted answer is left to the poll" [ "${rc}" = 0 ]
+check "press: which installs it" [ ! -e "${SANDBOX}/installed-bundle.json" ]
+adopted_gateway
+claim press; rc=$?
+check "press: an adopted gateway asks nothing" [ "${rc}" = 3 ]
+check "press: nor polls" [ "$(requests poll)" = 0 ]
 
 echo "${pass} passed"
 exit "${fail}"

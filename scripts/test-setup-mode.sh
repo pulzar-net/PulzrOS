@@ -71,7 +71,7 @@ EOF
     chmod +x "${BIN}/$1"
 }
 
-for name in logger reboot factoryreset jffs2reset pulzr-adopt pulzr-backhaul-check wifi; do
+for name in logger reboot factoryreset jffs2reset pulzr-adopt pulzr-backhaul-check pulzr-claim wifi; do
     stub "${name}"
 done
 
@@ -145,10 +145,27 @@ check "four presses do not release the gateway" 0 "$(called 'pulzr-adopt')"
 check "four presses do not reboot" 0 "$(called 'reboot')"
 check "a raised AP is not signalled as a refusal" 0 "$(called 'pulzr-led status alert')"
 
+# Adopted, unless a case says otherwise: pulzr-claim press exits 3.
+export PULZR_CLAIM_RC=3
 fresh; tap; leave_alone
 check "one press reports status" 1 "$(called 'pulzr-backhaul-check')"
 check "one press is not setup mode" 0 "$(called 'pulzr-ap button')"
 check "one press does not reboot, as stock did" 0 "$(called 'reboot')"
+
+export PULZR_CLAIM_RC=0
+fresh; tap; leave_alone
+check "one press of an unadopted gateway asks to be added" 1 "$(called 'pulzr-claim press')"
+check "and the lights say it was heard" 1 "$(called 'pulzr-led status setup')"
+check "in place of its status" 0 "$(called 'pulzr-backhaul-check')"
+export PULZR_CLAIM_RC=1
+fresh; tap; leave_alone
+check "one the manager did not answer lights the alert" 1 "$(called 'pulzr-led status alert')"
+export PULZR_CLAIM_RC=2
+fresh; tap; leave_alone
+check "one the manager does not know reports status" 1 "$(called 'pulzr-backhaul-check')"
+export PULZR_CLAIM_RC=3
+fresh; tap; tap; leave_alone
+check "two presses ask nothing" 0 "$(called 'pulzr-claim')"
 
 fresh; tap; tap; tap; leave_alone
 check "three presses do nothing" 0 "$(called 'pulzr-ap')"

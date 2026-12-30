@@ -32,6 +32,28 @@ Steps 1–3 take about fifteen seconds. The gateway polls every 5s for the first
 two minutes, so the console turns green while the installer is still holding
 the phone.
 
+## Adding it by its button
+
+A RAK or an Opal has no screen, and its code is behind a sign-in whose first
+password only root can read. So it can be added without either: open **Add by
+Button** in Pulzr Cloud, press the gateway's reset button once, and it is there
+to add.
+
+- One short press of an unadopted gateway's button makes `pulzr-claim press`
+  poll with `"pressed": true`. The claim's secret proves which gateway it is.
+- The lights flash once a second for five seconds when the manager took it, and
+  fast for six when it did not answer. An adopted gateway shows its status, as
+  it always has.
+- The manager shows it only to somebody who was already waiting, on the same
+  internet connection or with the end of its MAC typed in, and to nobody when
+  two organizations wait for the same one. That is Wi-Fi's push button rule
+  (WPS), and what makes a press on a shared network safe.
+- The gateway then polls every five seconds for two minutes, so it is adopted
+  while they are still standing there.
+
+A manager that does not know presses ignores the field, and the press shows the
+gateway's status.
+
 ## The two secrets
 
 | | Where it lives | What knowing it gets you |
