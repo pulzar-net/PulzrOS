@@ -127,6 +127,7 @@ own:
 | `sshUserCAs` | `ssh-ed25519` lines | `pulzr.manager.ssh_ca` | the image's CA (`pulzr-ssh-setup`) |
 | `fleetKeys` | `ssh-ed25519`, `ssh-rsa` (3072 bits or more) or `ecdsa-sha2-nistp256` lines | `pulzr.manager.fleet_key` | the image's fleet keys (`pulzr-fleet-keys`) |
 | `consoleCa` | optional | `pulzr.manager.console_ca` | nothing: a console certificate is installed only if this CA issued it |
+| `tlsCa` | optional | `pulzr.manager.tls_ca` | the public CAs, for this manager's HTTPS |
 
 A missing or empty list is none, not the image's. A bad field refuses the
 whole adoption, and nothing is written. Both take effect at once: adoption
@@ -139,6 +140,31 @@ none, so its gateways behave as they always have; a gateway given a manager
 keeps it across re-adoptions by that manager and across `pulzr-adopt
 --release`, and every such bundle must carry `recoveryPublicKey`. A factory
 reset returns it to the image's.
+
+### Sent there by the image's manager
+
+An organization that runs its own manager can say so to the one the image names.
+A gateway claimed there, by any of the ways above, is then not adopted but told
+where to go, as the answer to its poll or its code:
+
+```json
+{"state": "redirect", "manager": {"url": "https://manager.example.net", "tlsCa": "…"}, "code": "WXYZ-2345-ABCD"}
+```
+
+`manager` is the object above, through the same checks. The gateway trusts that
+manager's keys and no longer the image's, mints a new claim there and spends
+`code` on it, so nobody has to touch it. With no code the new claim waits to be
+scanned.
+
+- `tlsCa`, a base64 DER certificate, is the CA that signs the manager's HTTPS
+  certificate. The gateway then trusts no other CA for it, the public ones
+  included. It is in `pulzr.manager.tls_ca`.
+- Only while unadopted, only from the manager the image was built to trust, and
+  once: a manager named by a redirect, a seed or a person cannot redirect again.
+- A factory reset brings the gateway back to the image's manager, which can send
+  it on again.
+- The gateway says it can follow with `"features": ["redirect"]` when it
+  registers.
 
 ### Before the claim
 

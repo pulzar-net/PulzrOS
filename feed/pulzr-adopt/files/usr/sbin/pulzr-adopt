@@ -214,6 +214,8 @@ check() {
 #   consoleCa   base64 DER, optional; the console takes a signed certificate
 #               only if this CA issued it (pulzr.manager.console_ca,
 #               pulzr-console-cert)
+#   tlsCa       base64 DER, optional; the CA that signs its HTTPS certificate.
+#               The gateway then trusts no other for it (manager_tls)
 #
 # and the bundle's recoveryPublicKey, optional otherwise, is required: the
 # image's is Pulzr's, and it signs console sign-ins and offline recovery.
@@ -234,6 +236,7 @@ check() {
 # The checks and the uci lines are manager.sh's, which pulzr-bootprov will
 # share for a first-boot seed: JSON in, uci lines or a reason out.
 . "${PULZR_SHARE_DIR:-/usr/share/pulzr}/manager.sh"
+manager_tls
 
 # ── THE EUI IT HAD ──────────────────────────────────────────────────────────
 #

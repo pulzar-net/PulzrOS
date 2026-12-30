@@ -158,6 +158,8 @@ od -An -v -tx1 | tr -d ' \n'
 EOF
 fi
 
+printf '#!/bin/sh\nexec bash "%s" "$@"\n' "${CLAIM}" > "${STUBS}/pulzr-claim"
+
 chmod +x "${STUBS}"/*
 
 cat > "${SANDBOX}/board.conf" <<'EOF'
@@ -168,6 +170,7 @@ EOF
 export PATH="${STUBS}:${PATH}"
 export SANDBOX UCI_DB="${SANDBOX}/uci" CURL_DIR="${SANDBOX}/curl" CURL_LOG="${SANDBOX}/curl.log"
 export PULZR_CLAIM_DIR="${STATE}" PULZR_BOARD_CONF="${SANDBOX}/board.conf"
+export PULZR_SHARE_DIR="${ROOT_DIR}/feed/pulzr-base/files/usr/share/pulzr"
 export PULZR_UMDNS_DIR="${SANDBOX}"
 export PULZR_NET_URL="https://net.test"
 
@@ -699,7 +702,7 @@ answer poll 200 '{"state":"pending","pressed":true}'
 claim press; rc=$?
 check "press: shown exits 0" [ "${rc}" = 0 ]
 check "press: it registers first" [ -e "${STATE}/registered" ]
-check "registering says what this release can do" [ "$(field "$(last_body register)" features)" = '["restore"]' ]
+check "registering says what this release can do" [ "$(field "$(last_body register)" features)" = '["redirect", "restore"]' ]
 check "press: and says so with the claim's proof" python3 -c '
 import json,sys; b=json.loads(sys.argv[1]); assert b["pressed"] is True and b["claimId"] and len(b["secret"]) == 64' "$(last_body poll)"
 answer poll 200 '{"state":"pending"}'
@@ -717,6 +720,81 @@ adopted_gateway
 claim press; rc=$?
 check "press: an adopted gateway asks nothing" [ "${rc}" = 3 ]
 check "press: nor polls" [ "$(requests poll)" = 0 ]
+
+# ── sent to its owner's own manager ─────────────────────────────────────────
+
+export PULZR_SEED_DIR="${SANDBOX}/seed" PULZR_RUN_DIR="${SANDBOX}/run-redirect" \
+    PULZR_RECOVERY_PUB="${SANDBOX}/recovery.pub"
+openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 30 \
+    -keyout "${SANDBOX}/tls.key" -out "${SANDBOX}/tls.pem" -subj /CN=private-ca 2>/dev/null
+TLS_CA="$(openssl x509 -in "${SANDBOX}/tls.pem" -outform DER | openssl base64 -A)"
+waiting() {
+    rm -rf "${STATE}" "${PULZR_SEED_DIR}" "${PULZR_RUN_DIR}" "${CURL_DIR}"/* "${SANDBOX}/log"
+    printf 'pulzr.identity.gateway_eui=ac1f09fffe0a1b2c\npulzr.identity.serial=1234abcd\n' > "${UCI_DB}"
+    answer register 200 '{"state":"pending"}'
+    claim register
+    before="$(cat "${STATE}/id")"
+}
+manager_is() { [ "$(uci -q get pulzr.manager.url)" = "$1" ]; }
+SENT="{\"state\":\"redirect\",\"manager\":{\"url\":\"https://manager.example.net\",\"tlsCa\":\"${TLS_CA}\"},\"code\":\"WXYZ-2345-ABCD\"}"
+
+waiting
+answer poll 200 "${SENT}"
+claim poll; rc=$?
+check "redirect: followed" [ "${rc}" = 0 ]
+check "redirect: that manager is the one it answers to" manager_is https://manager.example.net
+check "redirect: with a new claim, for it" [ "$(cat "${STATE}/id")" != "${before}" ]
+check "redirect: not registered there yet" [ ! -e "${STATE}/registered" ]
+check "redirect: its code waits for the claim loop" [ "$(cat "${PULZR_SEED_DIR}/code")" = WXYZ-2345-ABCD ]
+answer poll 200 '{"state":"pending"}'
+claim poll
+curlrc="${PULZR_RUN_DIR}/manager-tls/.curlrc"
+check "redirect: its own CA is what curl trusts" grep -qxF "cacert = \"${PULZR_RUN_DIR}/manager-tls/ca.pem\"" "${curlrc}"
+check "redirect: and no other" grep -qxF "capath = \"${PULZR_RUN_DIR}/manager-tls/none\"" "${curlrc}"
+check "redirect: that CA" [ "$(openssl x509 -in "${PULZR_RUN_DIR}/manager-tls/ca.pem" -outform DER | openssl base64 -A)" = "${TLS_CA}" ]
+
+# curl skips a curlrc's file that is not there and trusts the public CAs.
+uci set pulzr.manager.tls_ca=bm8=
+claim poll
+check "a CA that cannot be read: its file is there" [ -s "${PULZR_RUN_DIR}/manager-tls/ca.pem" ]
+check "a CA that cannot be read: with no CA in it" not grep -q CERTIFICATE "${PULZR_RUN_DIR}/manager-tls/ca.pem"
+uci set pulzr.manager.tls_ca="${TLS_CA}"
+
+here="$(cat "${STATE}/id")"
+answer poll 200 '{"state":"redirect","manager":{"url":"https://third.example"},"code":"AAAA-2345-ABCD"}'
+claim poll; rc=$?
+check "redirect: not a second time" [ "${rc}" != 0 ]
+check "redirect: it stays where it is" manager_is https://manager.example.net
+check "redirect: on the same claim" [ "$(cat "${STATE}/id")" = "${here}" ]
+
+waiting
+answer poll 200 '{"state":"redirect","manager":{"url":"https://manager.example.net"}}'
+mkdir -p "${PULZR_SEED_DIR}"; echo OLD0-2345-ABCD > "${PULZR_SEED_DIR}/code"
+claim poll
+check "redirect: with no code, none is left" [ ! -e "${PULZR_SEED_DIR}/code" ]
+check "redirect: with no CA of its own, the public ones" [ ! -e "${curlrc}" ]
+
+for bad in '{"url":"http://manager.example.net"}' '{"url":"https://manager.example.net","tlsCa":"bm8="}' '{}' '7'; do
+    waiting
+    answer poll 200 "{\"state\":\"redirect\",\"manager\":${bad},\"code\":\"WXYZ-2345-ABCD\"}"
+    claim poll; rc=$?
+    check "redirect: ${bad}: refused" [ "${rc}" != 0 ]
+    check "redirect: ${bad}: still the image's" not uci -q get pulzr.manager.url
+    check "redirect: ${bad}: on its own claim" [ "$(cat "${STATE}/id")" = "${before}" ]
+    check "redirect: ${bad}: no code kept" [ ! -e "${PULZR_SEED_DIR}/code" ]
+done
+waiting
+answer poll 200 '{"state":"redirect","manager":{"url":"https://manager.example.net"},"code":"a b"}'
+claim poll; rc=$?
+check "redirect: a code that is not one: refused" [ "${rc}" != 0 ]
+check "redirect: and nothing followed" not uci -q get pulzr.manager.url
+
+waiting
+answer adopt 200 "${SENT}"
+redeem '{"code":"ABCD-EFGH-JKLM"}'; rc=$?
+check "redirect: the answer to a code: exits 4" [ "${rc}" = 4 ]
+check "redirect: and is followed" manager_is https://manager.example.net
+check "redirect: with that manager's code" [ "$(cat "${PULZR_SEED_DIR}/code")" = WXYZ-2345-ABCD ]
 
 echo "${pass} passed"
 exit "${fail}"

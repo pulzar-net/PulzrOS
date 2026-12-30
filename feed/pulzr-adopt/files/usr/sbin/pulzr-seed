@@ -279,7 +279,7 @@ load() {
 # gateway (pulzr.seed, labels.json), which holds no secret.
 forget() {
     local gone=""
-    rm -f "${STATE}/code"
+    [ "${1:-}" = "but its code" ] || rm -f "${STATE}/code"
     if [ -f "${SEED_ETC}" ]; then
         rm -f "${SEED_ETC}" && gone=1
     fi
@@ -290,7 +290,7 @@ forget() {
         fi
     fi
     [ -z "${BOOT}" ] || boot_close
-    [ -z "${gone}" ] || log "adopted: the seed is deleted"
+    [ -z "${gone}" ] || log "the seed is spent and deleted"
     return 0
 }
 
@@ -325,6 +325,10 @@ spend() {
     case "${rc}" in
         0)  log "adopted with the seed's code"
             forget
+            return 0 ;;
+        4)  # To its owner's own manager, whose code took this one's place.
+            log "the seed's code led to another manager"
+            forget "but its code"
             return 0 ;;
         3)  rm -f "${STATE}/code"
             err "the seed's adoption code was refused; adopt this gateway with its claim code"
