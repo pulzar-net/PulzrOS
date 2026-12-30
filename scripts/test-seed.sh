@@ -177,7 +177,6 @@ check "its coordinates" is pulzr.seed.latitude 34.02
 check "where it came from" is pulzr.seed.from fat
 check "its APN" is network.wwan.apn iot.example
 check "its labels, as they came" grep -q '"crew/lead": "sam"' "${SANDBOX}/state/labels.json"
-check "the Wi-Fi is said to be left to the console" grep -q "Wi-Fi" "${SANDBOX}/log"
 check "the card's seed stays until adoption" [ -f "${CARD}" ]
 
 check "the next boot: loads nothing again" seed boot
@@ -213,6 +212,52 @@ rm -f "${SANDBOX}/redeem.json"
 check "with no code, spend has nothing to do" seed spend
 check "and redeems nothing" [ ! -e "${SANDBOX}/redeem.json" ]
 check "and does not adopt" is pulzr.adoption.state unadopted
+
+# ── its Wi-Fi, joined by the claim loop (pulzr-setup wifi-set) ──────────────
+
+cat > "${STUBS}/pulzr-setup" <<'EOF'
+#!/bin/sh
+echo "$*" >> "${SANDBOX}/setup-calls"
+cat > "${SANDBOX}/wifi.json"
+[ -z "${WIFI_FAILS:-}" ] || { echo '{"error":"This board has no WiFi radio."}'; exit 1; }
+echo '{"ok":true}'
+EOF
+chmod +x "${STUBS}/pulzr-setup"
+joins() { cat "${SANDBOX}/setup-calls" 2>/dev/null | grep -c wifi-set || true; }
+wifi() { python3 -c 'import json,sys; print(json.dumps(json.load(open(sys.argv[1])), sort_keys=True, ensure_ascii=False))' "${SANDBOX}/wifi.json"; }
+
+fresh
+rm -f "${SANDBOX}/setup-calls"
+write_seed "${CARD}" 'uplink={"wifi":{"ssid":"Site \\ \"9\"","psk":"pass \\ \"word\""}}'
+seed boot
+check "wifi: not joined while loading" [ "$(joins)" = 0 ]
+check "wifi: its passphrase is root's alone" [ "$(ls -l "${SANDBOX}/state/wifi" | cut -c1-10)" = "-rw-------" ]
+export REDEEM_RC=1
+seed spend
+check "wifi: joined on the first tick, before the code" [ "$(joins)" = 1 ]
+check "wifi: as it was written" [ "$(wifi)" = '{"key": "pass \\ \"word\"", "saveToOrg": false, "ssid": "Site \\ \"9\""}' ]
+check "wifi: not on a command line" [ "$(cat "${SANDBOX}/setup-calls")" = wifi-set ]
+seed spend
+check "wifi: once" [ "$(joins)" = 1 ]
+check "wifi: and its passphrase is not kept here" [ ! -e "${SANDBOX}/state/wifi" ]
+unset REDEEM_RC
+
+fresh
+rm -f "${SANDBOX}/setup-calls"
+write_seed "${CARD}" 'uplink={"wifi":{"ssid":"open"}}' claim=
+seed boot
+seed spend
+check "wifi: an open network, with no code to spend" [ "$(wifi)" = '{"allowOpen": true, "saveToOrg": false, "ssid": "open"}' ]
+
+fresh
+rm -f "${SANDBOX}/setup-calls"
+write_seed "${CARD}" 'uplink={"wifi":{"ssid":"site","psk":"a passphrase"}}' claim=
+seed boot
+export WIFI_FAILS=1
+for _ in $(seq 25); do seed spend; done
+check "wifi: a board with no radio is not asked forever" [ "$(joins)" = 20 ]
+check "wifi: and says why" grep -q "no WiFi radio" "${SANDBOX}/log"
+unset WIFI_FAILS
 
 # ── a code that led to another manager (pulzr-claim redeem exits 4) ─────────
 

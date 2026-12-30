@@ -122,7 +122,7 @@ boot an unadopted gateway applies it (`pulzr-seed`), adopts itself with the
 code as soon as it has a route out, and deletes the seed. A sysupgrade config
 archive can carry the same file as `/etc/pulzr/seed.json`, and a gateway
 already on PulzrOS takes one through its console (`POST /api/claim/seed`,
-signed in with its password). The format is in `pulzr-seed`'s header. A seed with anything wrong in it is refused whole, and
+signed in with its password). Wi-Fi in it is joined on the first tick of the claim loop, as the Pulzar app has a gateway join one, so a card is enough for a gateway with no cable. The format is in `pulzr-seed`'s header. A seed with anything wrong in it is refused whole, and
 an adopted gateway reads none.
 
 ## RAK WisGate and GL.iNet: from flash, not a card
