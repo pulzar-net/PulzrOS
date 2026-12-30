@@ -161,6 +161,22 @@ minted again for the new manager, and its bundle has to carry the manager's
 holds a gateway before its claim already decides whose it becomes; this is
 the same person saying where.
 
+## After a factory reset
+
+A reset makes a new EUI and a new claim, and the gateway waits to be added like
+a new one. Its hardware serial, which it sends when it registers its claim, is
+what says it is not:
+
+- Pulzr Cloud lets nobody but the organization that holds it add it, until they
+  remove or transfer it.
+- Added again by them, it is the gateway it was. The bundle names the EUI it has
+  and, in `restore.eui`, the one it had. It takes that back and restarts once,
+  so its page, its history and its LNS record carry on.
+
+A gateway says it can do this with `"features": ["restore"]` when it registers.
+Two units can carry one serial, so a manager offers it only when the gateway of
+the old EUI has gone quiet.
+
 ## When the claim is revoked
 
 Pulzr Cloud revokes every claim a gateway was adopted with when it is

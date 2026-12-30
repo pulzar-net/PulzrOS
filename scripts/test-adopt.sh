@@ -130,6 +130,8 @@ EOF
 for cmd in pulzr-ssh-setup pulzr-fleet-keys; do
     printf '#!/bin/sh\necho %s >> "${SANDBOX}/calls"\n' "${cmd}" > "${STUBS}/${cmd}"
 done
+printf '#!/bin/sh\necho "pulzr-reboot $1 $2" >> "${SANDBOX}/calls"\n' > "${STUBS}/pulzr-reboot"
+export PULZR_RESTORE_WAIT=0
 
 chmod +x "${STUBS}"/*
 export PATH="${STUBS}:${PATH}"
@@ -232,6 +234,31 @@ check "adopted" is pulzr.adoption.state adopted
 check "no manager is written" unset_ pulzr.manager.url
 check "no CA is written" unset_ pulzr.manager.ssh_ca
 check "what root trusts is not recomposed" [ ! -e "${SANDBOX}/calls" ]
+check "its EUI is its own" is pulzr.identity.gateway_eui 0016c001f1500abc
+
+# ── added again after a reset ───────────────────────────────────────────────
+
+restoring() {
+    python3 - "$1" "${SANDBOX}/bundle.json" <<'PY'
+import json, sys
+b = json.load(open(sys.argv[2])); b['restore'] = {'eui': sys.argv[1]}
+json.dump(b, open(sys.argv[2], 'w'))
+PY
+}
+fresh
+bundle
+restoring 0016c001f1500111
+check "a bundle with the EUI it had: adopts" apply
+check "takes that EUI" is pulzr.identity.gateway_eui 0016c001f1500111
+check "with the rest of the adoption" is pulzr.mqtt.username gw
+for _ in 1 2 3 4 5 6 7 8 9 10; do called "pulzr-reboot now asked" && break; sleep 0.2; done
+check "and restarts once, as it" called "pulzr-reboot now asked"
+fresh
+bundle
+restoring "0016'; x"
+check "an EUI that is not one: refused" not apply
+check "with nothing written" is pulzr.identity.gateway_eui 0016c001f1500abc
+check "and not adopted" is pulzr.adoption.state unadopted
 
 # ── a bundle that names a manager ───────────────────────────────────────────
 

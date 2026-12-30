@@ -699,6 +699,7 @@ answer poll 200 '{"state":"pending","pressed":true}'
 claim press; rc=$?
 check "press: shown exits 0" [ "${rc}" = 0 ]
 check "press: it registers first" [ -e "${STATE}/registered" ]
+check "registering says what this release can do" [ "$(field "$(last_body register)" features)" = '["restore"]' ]
 check "press: and says so with the claim's proof" python3 -c '
 import json,sys; b=json.loads(sys.argv[1]); assert b["pressed"] is True and b["claimId"] and len(b["secret"]) == 64' "$(last_body poll)"
 answer poll 200 '{"state":"pending"}'
