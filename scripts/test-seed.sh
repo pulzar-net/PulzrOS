@@ -214,6 +214,18 @@ check "with no code, spend has nothing to do" seed spend
 check "and redeems nothing" [ ! -e "${SANDBOX}/redeem.json" ]
 check "and does not adopt" is pulzr.adoption.state unadopted
 
+# ── a code that led to another manager (pulzr-claim redeem exits 4) ─────────
+
+fresh
+write_seed "${CARD}" name= labels=
+seed boot
+export REDEEM_RC=4
+check "another manager: done with" seed spend
+check "the seed is deleted from the card" [ ! -e "${CARD}" ]
+check "and that manager's code is left to spend" [ -e "${SANDBOX}/state/code" ]
+check "it is not adopted yet" is pulzr.adoption.state unadopted
+unset REDEEM_RC
+
 # ── /etc/pulzr/seed.json, from a config archive ─────────────────────────────
 
 fresh

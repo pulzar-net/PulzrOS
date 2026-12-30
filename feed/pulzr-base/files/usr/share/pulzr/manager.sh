@@ -3,6 +3,7 @@
 #
 #   . /usr/share/pulzr/manager.sh
 #   manager_uci "<JSON with a .manager object>"
+#   manager_tls      before calling it with curl: trust its own CA, if it has one
 #
 # Prints the uci batch lines for pulzr.manager, or nothing when the JSON
 # names no manager; fails with the reason alone on stderr when it names one
@@ -85,4 +86,40 @@ EOF
             || { echo "the manager's console CA is not a base64 DER certificate" >&2; return 1; }
         echo "set pulzr.manager.console_ca='${console}'"
     fi
+
+    console="$(echo "${response}" | jsonfilter -e '@.manager.tlsCa' 2>/dev/null)" || console=""
+    if [ -n "${console}" ]; then
+        printf '%s' "${console}" | grep -qxE '[A-Za-z0-9+/]+={0,2}' \
+            && printf '%s' "${console}" | openssl base64 -d -A 2>/dev/null \
+                | openssl x509 -inform DER -noout 2>/dev/null \
+            || { echo "the manager's HTTPS CA is not a base64 DER certificate" >&2; return 1; }
+        echo "set pulzr.manager.tls_ca='${console}'"
+    fi
+}
+
+# A manager may have an HTTPS certificate from a CA of its own (tlsCa). Every
+# curl from here on then trusts that CA and no other: a public one that signed
+# a certificate for the manager's name would be somebody in between. Through a
+# curlrc, because the image's curl is built with a directory of public CAs
+# that --cacert, or CURL_CA_BUNDLE, adds to rather than replaces. In RAM and
+# made from uci each time it differs, so nothing can be left behind.
+#
+# A CA that cannot be written out leaves a curlrc naming a file that is not
+# there, and curl refuses every connection: closed, not open.
+manager_tls() {
+    local ca dir="${PULZR_RUN_DIR:-/var/run/pulzr}/manager-tls"
+    ca="$(uci -q get pulzr.manager.tls_ca)" || ca=""
+    if [ -z "${ca}" ]; then
+        unset CURL_HOME
+        return 0
+    fi
+    if [ "$(cat "${dir}/from" 2>/dev/null)" != "${ca}" ]; then
+        rm -rf "${dir}"
+        mkdir -p "${dir}/none"
+        printf 'cacert = "%s/ca.pem"\ncapath = "%s/none"\n' "${dir}" "${dir}" > "${dir}/.curlrc"
+        printf '%s' "${ca}" | openssl base64 -d -A 2>/dev/null \
+            | openssl x509 -inform DER -out "${dir}/ca.pem" 2>/dev/null || rm -f "${dir}/ca.pem"
+        [ ! -s "${dir}/ca.pem" ] || printf '%s' "${ca}" > "${dir}/from"
+    fi
+    export CURL_HOME="${dir}"
 }

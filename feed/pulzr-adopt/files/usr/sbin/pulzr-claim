@@ -114,6 +114,8 @@ NEXT="${STATE}/next"
 # The manager an adoption or `manager set` named, else the image's.
 NET_URL="$(uci -q get pulzr.manager.url)" || NET_URL=""
 NET_URL="${NET_URL:-${PULZR_NET_URL:-https://app.pulzr.net}}"
+. "${PULZR_SHARE_DIR:-/usr/share/pulzr}/manager.sh"
+manager_tls
 # The image's recovery key, and where the overlay keeps the one in use.
 RECOVERY_PUB="${PULZR_RECOVERY_PUB:-/etc/pulzr/recovery.pub}"
 ROM_RECOVERY_PUB="${PULZR_ROM_RECOVERY_PUB:-/rom/etc/pulzr/recovery.pub}"
@@ -308,13 +310,14 @@ register_dir() {
     #
     # `features` is what this release can do when it is adopted, for a manager
     # that must not count on more: `restore`, taking back the EUI it had
-    # before a reset (pulzr-adopt).
+    # before a reset (pulzr-adopt); `redirect`, going to another manager when
+    # this one says so (follow).
     local iccid
     iccid="$(pulzr-modem-detect --status 2>/dev/null | jsonfilter -e '@.iccid' 2>/dev/null)" || true
 
     local raw status response
     raw="$(call /api/v1/gateway-ops/claim/register \
-        "$(printf '{"claimId":"%s","commitment":"%s","eui":"%s","serial":"%s","board":"%s","version":"%s","simIccid":"%s","features":["restore"]}' \
+        "$(printf '{"claimId":"%s","commitment":"%s","eui":"%s","serial":"%s","board":"%s","version":"%s","simIccid":"%s","features":["redirect","restore"]}' \
               "$(id_in "${dir}")" "$(commitment_in "${dir}")" \
               "$(uci -q get pulzr.identity.gateway_eui || true)" \
               "$(uci -q get pulzr.identity.serial || true)" \
@@ -444,6 +447,10 @@ poll_dir() {
         pending)
             # Normal. Somebody has not scanned it yet.
             ;;
+        redirect)
+            [ "${dir}" = "${STATE}" ] || { log "an adopted gateway is not redirected"; return 1; }
+            follow "${response}" || return 1
+            ;;
         *)
             log "unexpected claim state '${state}'"
             return 1
@@ -460,6 +467,52 @@ poll() {
         return $?
     fi
     poll_dir "${STATE}"
+}
+
+# ── another manager's ───────────────────────────────────────────────────────
+
+# The image's manager says this gateway belongs on its owner's own:
+#
+#   {"state": "redirect", "manager": {...}, "code": "..."}
+#
+# `manager` is a seed's object, and is taken as one is: the same checks, all or
+# nothing, the image's keys no longer trusted, a new claim there. `code` is one
+# of that manager's, and takes a seed's code's place, so the claim loop spends
+# it on the new claim (pulzr-seed). Without one the new claim waits to be
+# scanned.
+#
+# Believed because it came over TLS from the manager the image was built to
+# trust, and only from that one: a manager named by a seed, a person or a
+# redirect does not get to pass the gateway on. Only while unadopted, which
+# manager_cmd holds it to.
+follow() {
+    local manager code why seed="${PULZR_SEED_DIR:-/etc/pulzr/seed}"
+    if [ -n "$(uci -q get pulzr.manager.url)" ]; then
+        log "a manager named here may not redirect this gateway"
+        return 1
+    fi
+    manager="$(echo "$1" | jsonfilter -e '@.manager' 2>/dev/null)" || manager=""
+    code="$(echo "$1" | jsonfilter -e '@.code' 2>/dev/null)" || code=""
+    if [ -n "${code}" ] && ! printf '%s' "${code}" | grep -qxE '[A-Za-z0-9-]{1,64}'; then
+        log "redirected with a code that is not one; not followed"
+        return 1
+    fi
+    # In a shell of its own: it ends the script when the manager is refused.
+    # It leaves the loop alone, which must not start again before the code is
+    # there: this one is running under it.
+    if ! why="$(printf '%s' "${manager}" | PULZR_LOOP_RESTART=0 pulzr-claim manager set - 2>&1 >/dev/null)"; then
+        log "redirected to a manager this gateway cannot take: ${why}"
+        return 1
+    fi
+    rm -f "${seed}/code"
+    if [ -n "${code}" ]; then
+        mkdir -p "${seed}"
+        chmod 0700 "${seed}"
+        ( umask 077; printf '%s\n' "${code}" > "${seed}/code" )
+    fi
+    log "sent to $(uci -q get pulzr.manager.url)"
+    /etc/init.d/pulzr-claim restart >/dev/null 2>&1 || true
+    return 0
 }
 
 # ── the button ──────────────────────────────────────────────────────────────
@@ -508,6 +561,7 @@ press() {
 #
 # Exits 0 adopted, 3 when the code is refused (wrong, spent, expired or
 # another gateway's: the claim stays registered and showing, to be scanned),
+# 4 when the answer was to go to another manager, which it did,
 # 1 for no answer, which is worth another try. A 408, a 429 or a 5xx is no
 # answer: the code is kept, and not tried again before its Retry-After (a
 # minute when it gives none, an hour at most).
@@ -559,6 +613,10 @@ redeem() {
             return 1 ;;
     esac
     state="$(echo "${response}" | jsonfilter -e '@.state' 2>/dev/null)" || true
+    if [ "${state}" = redirect ]; then
+        follow "${response}" || return 1
+        return 4
+    fi
     [ "${state}" = adopted ] || { log "redeeming answered state '${state}'"; return 1; }
     log "the seed's adoption code adopted claim $(claim_id) — completing adoption"
     echo "${response}" > "${STATE}/bundle.json"
@@ -1499,7 +1557,6 @@ manager_cmd() {
     if [ "$1" = set ]; then
         input="$(cat "${2:--}")" || die "Could not read the manager."
         [ "${#input}" -le 16384 ] || die "That is too long to be a manager."
-        . "${PULZR_SHARE_DIR:-/usr/share/pulzr}/manager.sh" || die "No manager checks on this image."
         lines="$(mktemp)" || die "Could not stage the manager."
         if ! why="$(manager_uci "{\"manager\":${input}}" 2>&1 >"${lines}")"; then
             rm -f "${lines}"
@@ -1534,7 +1591,7 @@ manager_cmd() {
     # A code the old manager registered is no code for the new one.
     rm -rf "${STATE}"
     mint
-    /etc/init.d/pulzr-claim restart >/dev/null 2>&1 || true
+    [ "${PULZR_LOOP_RESTART:-1}" = 0 ] || /etc/init.d/pulzr-claim restart >/dev/null 2>&1 || true
     manager_cmd show
 }
 

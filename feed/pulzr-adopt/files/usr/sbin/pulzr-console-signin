@@ -23,6 +23,8 @@ STATE=/etc/pulzr/claim
 # The manager an adoption named, else the image's (pulzr-adopt).
 NET_URL="$(uci -q get pulzr.manager.url)" || NET_URL=""
 NET_URL="${NET_URL:-${PULZR_NET_URL:-https://app.pulzr.net}}"
+. "${PULZR_SHARE_DIR:-/usr/share/pulzr}/manager.sh"
+manager_tls
 
 fail() { printf '{"error":"%s"}\n' "$1"; exit 1; }
 
