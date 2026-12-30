@@ -35,8 +35,9 @@
 #   name, location        pulzr.seed; the name goes with the code
 #   labels                /etc/pulzr/seed/labels.json, as they came, and with
 #                         the code: the gateway reads none of them
-#   uplink.wifi           not applied: joining a network goes through the
-#                         console's join flow, which proves the uplink first
+#   uplink.wifi           joined as the Pulzar app has a gateway join one
+#                         (pulzr-setup wifi-set), by the claim loop's first
+#                         tick: the radio is not up yet when a seed is loaded
 #
 # ── THE RULES ──────────────────────────────────────────────────────────────
 #
@@ -252,8 +253,10 @@ load() {
         uci -q set network.wwan.apn="${v}"
         uci -q commit network
     fi
-    [ -z "$(field "${work}" '@.uplink.wifi')" ] \
-        || log "the seed's Wi-Fi is not joined from a seed yet; join it from the console"
+    rm -f "${STATE}/wifi" "${STATE}/wifi.tries"
+    if v="$(field "${work}" '@.uplink.wifi.ssid')" && [ -n "${v}" ]; then
+        ( umask 077; wifi_input "${v}" "$(field "${work}" '@.uplink.wifi.psk')" > "${STATE}/wifi" )
+    fi
 
     uci -q delete pulzr.seed
     uci -q set pulzr.seed=seed
@@ -275,11 +278,46 @@ load() {
     return 0
 }
 
+# A string checked by check(), so with no control characters in it, as JSON.
+quoted() { printf '"%s"' "$(printf '%s' "$1" | sed 's/\\/\\\\/g; s/"/\\"/g')"; }
+
+# What pulzr-setup wifi-set takes. Not saved to the organization: the seed is
+# one gateway's, and whoever wrote it can add the network there.
+wifi_input() {
+    printf '{"ssid":%s,' "$(quoted "$1")"
+    if [ -n "$2" ]; then printf '"key":%s,' "$(quoted "$2")"; else printf '"allowOpen":true,'; fi
+    printf '"saveToOrg":false}\n'
+}
+
+# Joins the seed's network, once. Its passphrase is on stdin and never a
+# command line. A board whose radio is not there yet is asked again on the
+# next ticks, and one with no radio not forever.
+WIFI_TRIES=20
+join_wifi() {
+    local tries why
+    [ -s "${STATE}/wifi" ] || return 0
+    if why="$(pulzr-setup wifi-set < "${STATE}/wifi" 2>/dev/null)"; then
+        rm -f "${STATE}/wifi" "${STATE}/wifi.tries"
+        log "joining the seed's Wi-Fi"
+        return 0
+    fi
+    tries="$(cat "${STATE}/wifi.tries" 2>/dev/null)" || tries=0
+    case "${tries}" in ''|*[!0-9]*) tries=0 ;; esac
+    tries=$((tries + 1))
+    if [ "${tries}" -ge "${WIFI_TRIES}" ]; then
+        rm -f "${STATE}/wifi" "${STATE}/wifi.tries"
+        err "the seed's Wi-Fi was not joined: $(printf '%s' "${why}" | jsonfilter -e '@.error' 2>/dev/null)"
+        return 0
+    fi
+    echo "${tries}" > "${STATE}/wifi.tries"
+}
+
 # Deletes the seed wherever it is, and its code. Kept: what it said about the
 # gateway (pulzr.seed, labels.json), which holds no secret.
 forget() {
     local gone=""
     [ "${1:-}" = "but its code" ] || rm -f "${STATE}/code"
+    rm -f "${STATE}/wifi" "${STATE}/wifi.tries"
     if [ -f "${SEED_ETC}" ]; then
         rm -f "${SEED_ETC}" && gone=1
     fi
@@ -296,13 +334,12 @@ forget() {
 
 # The code, with what the manager may keep of the seed, as pulzr-claim
 # redeem takes it. Every value was checked by load(): the code and the label
-# keys are plain, the name has no control characters, so escaping its \ and "
-# is all JSON asks.
+# keys are plain, and the name has no control characters (quoted).
 redeem_input() {
     local name
     printf '{"code":"%s"' "$(cat "${STATE}/code")"
     if name="$(uci -q get pulzr.seed.name)"; then
-        printf ',"name":"%s"' "$(printf '%s' "${name}" | sed 's/\\/\\\\/g; s/"/\\"/g')"
+        printf ',"name":%s' "$(quoted "${name}")"
     fi
     if [ -s "${STATE}/labels.json" ]; then
         printf ',"labels":%s' "$(cat "${STATE}/labels.json")"
@@ -319,6 +356,7 @@ spend() {
         forget
         return 0
     fi
+    join_wifi
     [ -s "${STATE}/code" ] || return 0
     redeem_input | pulzr-claim redeem >/dev/null 2>&1
     rc=$?
