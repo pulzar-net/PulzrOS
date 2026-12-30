@@ -1,0 +1,4 @@
+# The accessories attached beyond a wired uplink (ip-accessory): without the
+# list an upgraded gateway could not reach a device a person attached until
+# Pulzr Net next changed its accessories.
+/etc/pulzr/ip-accessories

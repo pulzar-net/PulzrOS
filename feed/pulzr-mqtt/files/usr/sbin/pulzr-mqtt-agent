@@ -422,6 +422,30 @@ dispatch() {
                 out="$(lan tunnel set "${name}" "$(field endpoint)" "$(field publicKey)" "$(field address)")"
             fi || { echo "${out}"; return 1; } ;;
 
+        # The addresses beyond a wired uplink that pulzr-edge-ip may reach
+        # (ip-accessory, pulzr-ip's), for an accessory a person attached in
+        # Pulzr: `accessories`, every one attached as {address, iface},
+        # replacing the list; or `probe` {address, iface, seconds}, one for
+        # an identify round. ip-accessory checks each address is private and
+        # each iface one of the wired uplinks. Five read, so a sixth is
+        # refused there rather than dropped here.
+        ip-accessory)
+            [ -x /usr/libexec/pulzr/ip-accessory ] || { echo '{"error":"this gateway makes no IP requests"}'; return 1; }
+            if [ -n "$(field probe)" ]; then
+                out="$(bounded 20 /usr/libexec/pulzr/ip-accessory probe \
+                    "$(field probe.address)" "$(field probe.iface)" "$(field probe.seconds)")"
+            else
+                set --
+                n=0
+                while [ "${n}" -lt 5 ] && [ -n "$(field "accessories[${n}].address")" ]; do
+                    set -- "$@" "$(field "accessories[${n}].address")" "$(field "accessories[${n}].iface")"
+                    n=$((n + 1))
+                done
+                out="$(bounded 20 /usr/libexec/pulzr/ip-accessory set "$@")"
+            fi
+            # bounded answers 0 whatever ran: a refusal is said in the answer.
+            case "${out}" in '{"error"'*) echo "${out}"; return 1 ;; esac ;;
+
         # A broker password rotation asked for in Pulzr, fetched now over
         # HTTPS instead of on the next report, up to six hours away. Pulzr
         # answers only while one is pending, so this can rotate nothing by

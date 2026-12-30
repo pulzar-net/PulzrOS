@@ -15,7 +15,17 @@
 # address, not its subnet, which is the stick's and holds nothing else of
 # ours. It is given with usbwan's device, and pulzr-ip asks it out of that
 # device only: a stick's LAN out of the box is often the site's own
-# (192.168.1.0/24), and the stick's login must never reach the site's router. [ip] wifi_join, where the board has a radio and wpa_supplicant, lets
+# (192.168.1.0/24), and the stick's login must never reach the site's router.
+#
+# [ip] accessory also holds each address a person attached beyond a wired
+# uplink (ip-accessory, from Pulzr Net), with that uplink's device: a device
+# with a local API at a fixed address behind the gateway's WAN, such as a
+# satellite dish's. The uplink's subnet is the site's network, never [ip]
+# lan, so that one address is all of it pulzr-ip may reach, and out of that
+# uplink only: the site's router stays out of reach unless it is the very
+# address named. An identify round adds one for its few minutes from tmpfs.
+#
+# [ip] wifi_join, where the board has a radio and wpa_supplicant, lets
 # a codec join a stick's own Wi-Fi for one round, which is how a stick in its
 # modem mode is reached at all (wifi-join).
 #
@@ -24,7 +34,7 @@
 # through usb.smp.*, fetching the image under [firmware] (edge_firmware).
 # The bluetooth hotplug reloads this when one comes or goes.
 #
-# A gateway with any of the four runs this; one with none does not.
+# A gateway with any of these runs this; one with none does not.
 #
 # START=97, after the management agent (96), which wants the same credentials.
 
@@ -34,6 +44,8 @@ STOP=10
 USE_PROCD=1
 
 CONFIG=/var/run/pulzr-edge/ip.toml
+WAN_LIST=/etc/pulzr/ip-accessories
+WAN_PROBE=/var/run/pulzr-edge/ip-probe
 
 . /usr/libexec/pulzr/edge-config
 
@@ -51,6 +63,20 @@ accessories() {
 	case "${hop}" in ''|*[!0-9.]*) return 0 ;; esac
 	case "${dev}" in ''|*[!A-Za-z0-9._-]*) return 0 ;; esac
 	printf '{ address = "%s", device = "%s" }' "${hop}" "${dev}"
+}
+
+# Each attached address beyond a wired uplink, and a probe's while its window
+# lasts, with the uplink's device while it is up: one entry a line.
+wan_accessories() {
+	local now a i u dev
+	now="$(date +%s)"
+	{ cat "${WAN_LIST}" 2>/dev/null; cat "${WAN_PROBE}" 2>/dev/null; } | while read -r a i u; do
+		[ -z "${u}" ] || [ "${u}" -gt "${now}" ] 2>/dev/null || continue
+		case "${a}" in ''|*[!0-9.]*) continue ;; esac
+		dev="$(ifstatus "${i}" 2>/dev/null | jsonfilter -e '@.l3_device' 2>/dev/null)"
+		case "${dev}" in ''|*[!A-Za-z0-9._-]*) continue ;; esac
+		printf '{ address = "%s", device = "%s" }\n' "${a}" "${dev}"
+	done
 }
 
 can_join() {
@@ -82,7 +108,7 @@ write_config() {
 	local top lan acc join="" usb=""
 	top="$(edge_common)" || return 1
 	lan="$(quoted $(lan_subnets))"
-	acc="$(accessories)"
+	acc="$( { accessories; echo; wan_accessories; } | awk 'NF { printf "%s%s", sep, $0; sep = ", " }')"
 	can_join && join=/usr/libexec/pulzr/wifi-join
 	update_port && usb=1
 	[ -n "${lan}${acc}${join}${usb}" ] || return 1
@@ -91,7 +117,9 @@ write_config() {
 		printf '%s\n' "${top}"
 		edge_firmware
 		printf '[ip]\nlan = [%s]\naccessory = [%s]\n' "${lan}" "${acc}"
-		[ -n "${join}" ] && printf 'wifi_join = "%s"\n' "${join}"
+		# Not `[ -n ] && printf`: its false would be write_config's answer,
+		# and a board with no Wi-Fi to join would never start this.
+		[ -z "${join}" ] || printf 'wifi_join = "%s"\n' "${join}"
 	} > "${CONFIG}"
 }
 
@@ -130,6 +158,13 @@ service_triggers() {
 	procd_add_interface_trigger "interface.*" devlan /etc/init.d/pulzr-edge-ip reload
 	procd_add_interface_trigger "interface.*" devlan_extra /etc/init.d/pulzr-edge-ip reload
 	procd_add_interface_trigger "interface.*" usbwan /etc/init.d/pulzr-edge-ip reload
+	# The uplinks an attached accessory is beyond (ip-accessory set starts
+	# this again, which registers a new one's).
+	local a i
+	[ -f "${WAN_LIST}" ] && while read -r a i; do
+		case "${i}" in ''|*[!A-Za-z0-9_.-]*) continue ;; esac
+		procd_add_interface_trigger "interface.*" "${i}" /etc/init.d/pulzr-edge-ip reload
+	done < "${WAN_LIST}"
 }
 
 stop_service() {

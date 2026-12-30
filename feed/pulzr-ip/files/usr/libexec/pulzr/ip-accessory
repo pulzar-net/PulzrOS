@@ -1,0 +1,117 @@
+#!/bin/sh
+#
+# ip-accessory: the addresses beyond a wired uplink that pulzr-edge-ip may
+# reach, as Pulzr Net names them (pulzr-mqtt-agent `ip-accessory`).
+#
+#   ip-accessory set [<address> <iface>]...          every one attached, the whole list
+#   ip-accessory probe <address> <iface> <seconds>   one, for an identify round
+#   ip-accessory list
+#
+# Each prints the list as JSON: {"accessories":[{address, iface}], "probe"}.
+#
+# A device on the far side of a wired uplink, on the site's network or
+# beyond it, is an accessory only by a person's choice: Pulzr Net offers one
+# whose uplink's router has a MAC its type names and whose type's identify
+# matched, and a person attaches it. Only then is its address here, the one
+# its type names and nothing around it, given to pulzr-edge-ip as an
+# accessory bound to that uplink's device. The uplink's subnet is the site's
+# own network (its router, its printers, its cameras), so it is never one of
+# [ip] lan, and the site's router is never reachable unless it is itself the
+# named address: an address beside the accessory's is no more allowed than
+# any other. The identify round before the offer needs the address for its
+# few requests, so `probe` adds it for at most five minutes, from tmpfs, and
+# reloads pulzr-edge-ip once the window ends.
+#
+# Replacing the whole list, rather than adding and removing one, means an
+# accessory removed in Pulzr while the gateway was off is gone here at the
+# next change.
+
+set -u
+
+LIST="${PULZR_IP_ACCESSORIES:-/etc/pulzr/ip-accessories}"
+PROBE="${PULZR_IP_PROBE:-/var/run/pulzr-edge/ip-probe}"
+PORTS="${PULZR_PORTS:-/usr/sbin/pulzr-ports}"
+INIT="${PULZR_EDGE_IP_INIT:-/etc/init.d/pulzr-edge-ip}"
+# As many as Pulzr Net attaches to a gateway (gateway_accessories MAX_PER_GATEWAY).
+MAX=4
+
+die() { printf '{"error":"%s"}\n' "$1"; exit 1; }
+
+# A private IPv4 address (10/8, 172.16/12, 192.168/16), in dotted quad.
+private() {
+	echo "$1" | awk -F. '
+		NF != 4 { exit 1 }
+		{ for (i = 1; i <= 4; i++) if ($i !~ /^[0-9]+$/ || length($i) > 3 || $i > 255) exit 1 }
+		$1 == 10 || ($1 == 172 && $2 >= 16 && $2 <= 31) || ($1 == 192 && $2 == 168) { exit 0 }
+		{ exit 1 }'
+}
+
+# One of the gateway's wired uplinks (pulzr-ports), a port's or a VLAN's.
+wired() {
+	"${PORTS}" status 2>/dev/null \
+		| jsonfilter -e '@.ports[*].uplink.iface' -e '@.ports[*].vlans[*].uplink.iface' 2>/dev/null \
+		| grep -Fqx "$1"
+}
+
+check() {
+	private "$1" || die "$1 is not a private IPv4 address"
+	case "$2" in ''|*[!A-Za-z0-9_.-]*) die "the uplink is an interface name" ;; esac
+	[ "${#2}" -le 15 ] || die "the uplink is an interface name"
+	wired "$2" || die "$2 is not one of this gateway's wired uplinks"
+}
+
+list() {
+	local sep="" a i u now
+	printf '{"accessories":['
+	if [ -f "${LIST}" ]; then
+		while read -r a i; do
+			[ -n "${a}" ] || continue
+			printf '%s{"address":"%s","iface":"%s"}' "${sep}" "${a}" "${i}"
+			sep=,
+		done < "${LIST}"
+	fi
+	printf '],"probe":'
+	now="$(date +%s)"
+	if read -r a i u 2>/dev/null < "${PROBE}" && [ "${u:-0}" -gt "${now}" ] 2>/dev/null; then
+		printf '{"address":"%s","iface":"%s","until":%s}}\n' "${a}" "${i}" "${u}"
+	else
+		printf 'null}\n'
+	fi
+}
+
+case "${1:-}" in
+	set)
+		shift
+		[ $(($# % 2)) -eq 0 ] || die "set takes an address and an uplink each"
+		[ $(($# / 2)) -le "${MAX}" ] || die "at most ${MAX} accessories"
+		tmp="${LIST}.new"
+		mkdir -p "$(dirname "${LIST}")"
+		: > "${tmp}" || die "the list could not be written"
+		while [ $# -gt 0 ]; do
+			check "$1" "$2"
+			printf '%s %s\n' "$1" "$2" >> "${tmp}"
+			shift 2
+		done
+		mv "${tmp}" "${LIST}"
+		# start registers a trigger for each uplink named (a lease moving
+		# the device), or starts the service if this is all it serves;
+		# reload hands the new list to the running process.
+		"${INIT}" start >/dev/null 2>&1
+		"${INIT}" reload >/dev/null 2>&1
+		list
+		;;
+	probe)
+		[ $# -eq 4 ] || die "probe takes an address, an uplink and seconds"
+		check "$2" "$3"
+		case "$4" in ''|*[!0-9]*) die "seconds is a number" ;; esac
+		[ "$4" -ge 10 ] && [ "$4" -le 300 ] || die "a probe window is 10 to 300 seconds"
+		mkdir -p "$(dirname "${PROBE}")"
+		printf '%s %s %s\n' "$2" "$3" "$(($(date +%s) + $4))" > "${PROBE}"
+		"${INIT}" reload >/dev/null 2>&1
+		# The window ends here whatever Pulzr Net does next.
+		( sleep "$4"; "${INIT}" reload ) </dev/null >/dev/null 2>&1 &
+		list
+		;;
+	list) list ;;
+	*) echo "usage: ip-accessory set [<address> <iface>]... | probe <address> <iface> <seconds> | list" >&2; exit 2 ;;
+esac

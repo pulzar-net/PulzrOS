@@ -188,6 +188,7 @@ jobs:
           ./scripts/test-ble-config.sh
           ./scripts/test-ble-watch.sh
           ./scripts/test-lan-push.sh
+          ./scripts/test-ip-accessory.sh
           ./scripts/test-push-changed.sh
           ./scripts/test-logship.sh
           ./scripts/test-lora-profile.sh
